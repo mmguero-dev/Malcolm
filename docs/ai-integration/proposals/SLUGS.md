@@ -1,0 +1,14 @@
+# Proposal Slug Registry — Malcolm (SMART fork)
+
+This file is the single source of truth for proposal slugs in this project.
+Slugs are permanent identifiers — never recycle.
+Format: `prop-<short>-<MMDD>` (see SOP at
+`docs/ai-integration/sops/research-and-proposal-authoring/Standard Procedure.md`).
+
+## Active
+
+- prop-langgraph-0513 — LangGraph migration of the AI agent loop — allocated 2026-05-13 — Status: Stable (stabilized 2026-05-13; handed off to hierarchical-initiative-planning)
+
+## Withdrawn / Superseded
+
+- (none yet)
