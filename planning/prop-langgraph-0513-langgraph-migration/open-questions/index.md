@@ -8,7 +8,7 @@ last-regenerated: 2026-05-20
 
 # Open Questions Index
 
-**Last regenerated:** 2026-05-21 (post-OQ-003 spike resolution)
+**Last regenerated:** 2026-05-26 (OQ-004 and OQ-005 resolved via read-only spikes)
 
 This file is **auto-generated** from the individual `OQ-NNN-<slug>.md` files in this folder and its `resolved/` and `deferred/` subfolders. **Do not hand-edit.** Regenerate at the end of each planning session and before tracker export (Phase 8).
 
@@ -25,6 +25,9 @@ This file is **auto-generated** from the individual `OQ-NNN-<slug>.md` files in 
 | [OQ-001](resolved/OQ-001-milestone-split.md) | How should the 8 proposal phases (P1-P8) be grouped into milestones? | 2026-05-20 | 3-milestone split (M1 substrate / M2 tools-safety-workflow / M3 cutover-and-acceptance) |
 | [OQ-002](resolved/OQ-002-langchain-openai-inclusion.md) | Should langchain-openai ship in requirements.txt despite no OpenAI model cards existing today? | 2026-05-20 | Yes — ship now (3MB wheel; BYOAPI common request) |
 | [OQ-003](resolved/OQ-003-opensearch-otlp-receiver.md) | Does the OpenSearch version in this compose stack ship an OTLP receiver, or do we need a `_bulk` fallback path? | 2026-05-21 | Option B — `_bulk` direct-write path (no OTLP receiver in Malcolm stack; out of scope to add one) |
+| [OQ-006](resolved/OQ-006-investigation-ir-markdown-retention.md) | Should `MALCOLM_INVESTIGATIONS_DIR` keep the markdown drop after `state.investigation` becomes the canonical store? | 2026-05-21 | Option A — keep the markdown export as a projection from `state.investigation` (proposal P5.2 binding text) |
+| [OQ-004](resolved/OQ-004-arkime-hunt-create-tool-shape.md) | Does `arkime:hunt_create` exist as a real tool on the Arkime MCP server today, and if so what is its parameter schema? | 2026-05-26 | Option A — tool exists in `agent/tools.py:L129-L140`; M2-I2-02 is manifest-only |
+| [OQ-005](resolved/OQ-005-prev-field-substitution-source.md) | Should the workflow_executor's `{prev.field}` substitution resolve against the legacy `state.extracted` or the new `state.investigation`? | 2026-05-26 | Option C — path-rewriting table in `workflow_executor.py`; YAMLs unchanged |
 
 ## Deferred
 
@@ -41,4 +44,4 @@ These were raised in the proposal's Phase 7 as residual OQs. They are inherited 
 | OQ-R1 | M1/M2 split — default or capacity-constrained? | promoted (resolved) | [OQ-001](resolved/OQ-001-milestone-split.md) |
 | OQ-R2 | Gemma 4 vs Llama 3.1 8B trade-off — relevant at P7 benchmark | not yet promoted | _M3 Phase 4 will raise when sizing P7 issues_ |
 | OQ-R3 | langchain-openai inclusion in requirements.txt | promoted (resolved) | [OQ-002](resolved/OQ-002-langchain-openai-inclusion.md) |
-| OQ-R4 | Investigation IR markdown export retention | not yet promoted | _M2 Phase 4 will raise when sizing P5 issues_ |
+| OQ-R4 | Investigation IR markdown export retention | promoted (resolved) | [OQ-006](resolved/OQ-006-investigation-ir-markdown-retention.md) |
