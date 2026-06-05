@@ -5,8 +5,8 @@ coexists with the legacy `agent/models.py` AgentState (which the old hand-rolled
 loop uses) during the migration -- they are deleted in M3 (P6.3).
 
 Sub-schemas (AuditEntry, InvestigationDelta, RoutingAttempt, PendingConfirmation,
-WorkflowContext) landed in M1-I1-05. Reducer bodies land in M1-I1-06; they are
-stubbed here for forward references.
+WorkflowContext) landed in M1-I1-05. Reducer bodies (_audit_reducer,
+_investigation_reducer) landed in M1-I1-06.
 
 Derived from proposal docs/ai-integration/proposals/langgraph-migration-05-13-2026.md
 lines L123-L148.
@@ -148,20 +148,73 @@ class WorkflowContext(BaseModel):
     prev_results: dict[str, Any] = Field(default_factory=dict)
 
 
-# --- reducer stubs (real implementations in M1-I1-06) ----------------------
+# --- reducer helpers -------------------------------------------------------
+
+def _dedup_preserve_order(items: list[str]) -> list[str]:
+    """Return ``items`` with duplicates removed, retaining first-seen order.
+
+    Distinct from ``list(set(items))`` which is order-non-deterministic. Used
+    by ``_investigation_reducer`` for ``tools_used`` and the per-key merge of
+    ``artifacts``. Comparison is by equality (works for any hashable items;
+    callers here pass strings).
+    """
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _deep_merge_dict(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge two dicts, returning a new dict.
+
+    Semantics:
+      * Keys present in only one side are kept as-is from that side.
+      * Keys present in both:
+          - both dict values        -> recurse.
+          - both list values        -> concatenate (``left + right``); no
+                                       dedup at any depth (metadata lists are
+                                       typically ordered, e.g. timestamps).
+          - any other shape mix     -> right wins (the newer write replaces
+                                       the structure outright).
+      * Pure: never mutates ``left`` or ``right``. Each merge level returns a
+        freshly built dict/list.
+    """
+    out: dict[str, Any] = {}
+    for key in left:
+        if key not in right:
+            out[key] = left[key]
+    for key, r_val in right.items():
+        if key not in left:
+            out[key] = r_val
+            continue
+        l_val = left[key]
+        if isinstance(l_val, dict) and isinstance(r_val, dict):
+            out[key] = _deep_merge_dict(l_val, r_val)
+        elif isinstance(l_val, list) and isinstance(r_val, list):
+            out[key] = l_val + r_val
+        else:
+            out[key] = r_val
+    return out
+
+
+# --- reducers --------------------------------------------------------------
 
 def _audit_reducer(
     left: list[AuditEntry],
     right: list[AuditEntry],
 ) -> list[AuditEntry]:
-    """Stub append reducer for ``audit_trail``.
+    """Append-only list-concat reducer for ``audit_trail``.
 
-    TODO M1-I1-06: replace with the real append-only implementation that
-    guarantees monotonic accumulation across checkpoint replays (see proposal
-    L147). The naive concatenation here is sufficient for skeleton imports and
-    will be validated by the unit tests added in M1-I1-07.
+    Semantics: ``(left or []) + (right or [])`` -- no deduplication, no
+    reordering, entries ordered by the timestamp set at their write site.
+    Pure: returns a new list; never mutates ``left`` or ``right`` (uses ``+``,
+    not ``extend``/``append``). The ``AuditEntry`` ``frozen=True`` config
+    provides mechanical append-only semantics; this reducer simply never
+    drops entries.
     """
-    # TODO M1-I1-06: real implementation
     return (left or []) + (right or [])
 
 
@@ -169,15 +222,52 @@ def _investigation_reducer(
     left: InvestigationDelta,
     right: InvestigationDelta,
 ) -> InvestigationDelta:
-    """Stub deep-merge reducer for ``investigation``.
+    """Structured deep-merge reducer for ``investigation``.
 
-    TODO M1-I1-06: replace with the real deep-merge implementation that folds
-    InvestigationDelta updates into the running Investigation IR (proposal
-    L141-L147). Until then this is a last-write-wins placeholder so the graph
-    can be constructed.
+    Per-field semantics (ratified in M1-I1-05):
+      * ``findings``     -> list-append (order preserved, no dedup).
+      * ``tools_used``   -> order-preserving dedup (set-union, first-seen
+                            order retained).
+      * ``artifacts``    -> per-key order-preserving dedup; keys present in
+                            only one side are kept as-is.
+      * ``summary``      -> last-write-wins, but an empty ``right.summary``
+                            means "no update" and ``left.summary`` is kept.
+      * ``metadata``     -> recursive deep-merge (see ``_deep_merge_dict``).
+
+    Edge cases: if either side is ``None``, returns the other (or a freshly
+    constructed empty ``InvestigationDelta`` if both are ``None``).
+
+    Pure: builds a fresh ``InvestigationDelta`` and fresh interior dicts/
+    lists; never mutates ``left`` or ``right``.
     """
-    # TODO M1-I1-06: real implementation
-    return right if right is not None else left
+    if left is None and right is None:
+        return InvestigationDelta()
+    if left is None:
+        return right
+    if right is None:
+        return left
+
+    merged_artifacts: dict[str, list[str]] = {}
+    for key, l_vals in left.artifacts.items():
+        if key in right.artifacts:
+            merged_artifacts[key] = _dedup_preserve_order(
+                list(l_vals) + list(right.artifacts[key])
+            )
+        else:
+            merged_artifacts[key] = list(l_vals)
+    for key, r_vals in right.artifacts.items():
+        if key not in left.artifacts:
+            merged_artifacts[key] = list(r_vals)
+
+    return InvestigationDelta(
+        summary=right.summary if right.summary else left.summary,
+        artifacts=merged_artifacts,
+        tools_used=_dedup_preserve_order(
+            list(left.tools_used) + list(right.tools_used)
+        ),
+        findings=list(left.findings) + list(right.findings),
+        metadata=_deep_merge_dict(left.metadata, right.metadata),
+    )
 
 
 # --- state schema ----------------------------------------------------------
