@@ -4,7 +4,11 @@
 services:
   api:
     command: >-
-      sh -c "pip install --quiet 'any-llm-sdk[ollama]' mcp pyyaml 2>/dev/null;
+      sh -c "pip install --quiet 'any-llm-sdk[ollama]' 'mcp>=1.6' pyyaml
+             'langgraph>=0.3,<0.4' 'langchain>=0.3,<0.4' 'langchain-core>=0.3,<0.4'
+             'langchain-anthropic>=0.3,<0.4' 'langchain-ollama>=0.3,<0.4'
+             'langchain-openai>=0.3,<0.4' 'langchain-mcp-adapters>=0.2.0,<0.2.2'
+             'opentelemetry-sdk>=1.27,<2.0' 'opentelemetry-exporter-otlp>=1.27,<2.0' 2>/dev/null;
              gunicorn --bind 0:5000 --chdir /malcolm/api manage:app"
     volumes:
     - type: bind
