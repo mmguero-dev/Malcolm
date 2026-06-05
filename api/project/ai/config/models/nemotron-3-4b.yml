@@ -1,6 +1,7 @@
 name: nemotron-3-4b
 description: nemotron-3-4b for fast tool selection testing
 provider: ollama
+langchain_provider: langchain_ollama
 connection:
   url: ${OLLAMA_URL:-http://ollama:11434}
   timeout: 30

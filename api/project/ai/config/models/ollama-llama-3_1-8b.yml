@@ -4,6 +4,7 @@
 name: ollama-llama-3_1-8b
 description: Llama 3.1 8B via Ollama
 provider: ollama
+langchain_provider: langchain_ollama
 
 connection:
   url: ${OLLAMA_URL:-http://ollama:11434}

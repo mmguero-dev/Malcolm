@@ -4,6 +4,7 @@
 name: olmo-3-think
 description: Olmo 3 7B Think for reasoning tasks
 provider: ollama
+langchain_provider: langchain_ollama
 
 connection:
   url: ${OLLAMA_URL:-http://ollama:11434}

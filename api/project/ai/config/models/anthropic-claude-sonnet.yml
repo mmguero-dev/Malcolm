@@ -4,6 +4,7 @@
 name: anthropic-claude-sonnet
 description: Claude Sonnet for intent resolution
 provider: anthropic
+langchain_provider: langchain_anthropic
 
 connection:
   api_key_env: ANTHROPIC_API_KEY

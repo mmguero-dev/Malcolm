@@ -21,18 +21,32 @@ logger = logging.getLogger(__name__)
 
 _YAML_DIR = os.path.dirname(__file__)
 
+# Sentinel for "key not present" — distinguishes from key present with value None.
+_MISSING = object()
+
+# Allowed values for the langchain_provider field. `None` is allowed and means
+# "this card is reachable only via any-llm, not via a native LangChain provider".
+ALLOWED_LANGCHAIN_PROVIDERS = (
+    'langchain_ollama',
+    'langchain_anthropic',
+    'langchain_openai',
+    None,
+)
+
 
 class ModelDef:
     """A loaded model definition."""
 
-    __slots__ = ('name', 'description', 'provider', 'connection', 'model',
-                 'max_tokens', 'structured_output', 'optional', 'raw')
+    __slots__ = ('name', 'description', 'provider', 'langchain_provider',
+                 'connection', 'model', 'max_tokens', 'structured_output',
+                 'optional', 'raw')
 
     def __init__(self, data):
         self.raw = data
         self.name = data.get('name', 'unnamed')
         self.description = data.get('description', '')
         self.provider = data.get('provider', 'ollama')
+        self.langchain_provider = data.get('langchain_provider')
         self.connection = data.get('connection', {})
         self.model = data.get('model', '')
         self.max_tokens = int(data.get('max_tokens', 512))
@@ -90,10 +104,34 @@ class ModelCatalog:
                 continue
             if 'name' not in raw:
                 continue
+            self._validate_langchain_provider(raw, path)
             resolved = resolve_env_recursive(raw)
             model_def = ModelDef(resolved)
             self._models[model_def.name] = model_def
             logger.debug("Loaded model: %s (%s)", model_def.name, path)
+
+    @staticmethod
+    def _validate_langchain_provider(raw, path):
+        """Require explicit langchain_provider on every model card.
+
+        The key MUST be present in the YAML; null is an allowed value
+        ("any-llm-only") but a missing key is rejected at load time. The loader
+        never infers from `provider:` — every card declares the value explicitly.
+        Raises ValueError with the offending file path on missing or invalid value.
+        """
+        value = raw.get('langchain_provider', _MISSING)
+        if value is _MISSING:
+            raise ValueError(
+                f"Model card {path!r} is missing required field 'langchain_provider'. "
+                f"Every card must declare this explicitly; allowed values: "
+                f"langchain_ollama, langchain_anthropic, langchain_openai, or null."
+            )
+        if value not in ALLOWED_LANGCHAIN_PROVIDERS:
+            raise ValueError(
+                f"Model card {path!r} has invalid 'langchain_provider' value "
+                f"{value!r}. Allowed values: langchain_ollama, langchain_anthropic, "
+                f"langchain_openai, or null."
+            )
 
     def get(self, name):
         return self._models.get(name)

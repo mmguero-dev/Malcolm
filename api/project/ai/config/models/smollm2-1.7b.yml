@@ -1,6 +1,7 @@
 name: smollm2-1.7b
 description: SmolLM2 1.7B HuggingFace purpose-built small model
 provider: ollama
+langchain_provider: langchain_ollama
 connection:
   url: ${OLLAMA_URL:-http://ollama:11434}
   timeout: 30
