@@ -5,6 +5,7 @@
 name: anthropic-claude-haiku
 description: Claude Haiku 4.5 for fast tool selection
 provider: anthropic
+langchain_provider: langchain_anthropic
 
 connection:
   api_key_env: ANTHROPIC_API_KEY

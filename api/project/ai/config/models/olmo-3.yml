@@ -5,6 +5,7 @@
 name: olmo-3
 description: Olmo 3 7B (Ai2, Apache 2.0) for fast orchestration
 provider: ollama
+langchain_provider: langchain_ollama
 
 connection:
   url: ${OLLAMA_URL:-http://ollama:11434}

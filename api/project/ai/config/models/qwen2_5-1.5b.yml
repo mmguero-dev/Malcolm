@@ -1,6 +1,7 @@
 name: qwen2_5-1.5b
 description: Qwen2.5-1.5B non-thinking, lightweight structured output
 provider: ollama
+langchain_provider: langchain_ollama
 connection:
   url: ${OLLAMA_URL:-http://ollama:11434}
   timeout: 30

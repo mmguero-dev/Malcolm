@@ -4,6 +4,7 @@
 name: ollama-phi4
 description: Phi-4 14B for intent resolution
 provider: ollama
+langchain_provider: langchain_ollama
 
 connection:
   url: ${OLLAMA_URL:-http://ollama:11434}

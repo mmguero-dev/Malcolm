@@ -1,6 +1,7 @@
 name: qwen2_5-3b
 description: Qwen2.5-3B non-thinking, strong structured JSON output
 provider: ollama
+langchain_provider: langchain_ollama
 connection:
   url: ${OLLAMA_URL:-http://ollama:11434}
   timeout: 30
