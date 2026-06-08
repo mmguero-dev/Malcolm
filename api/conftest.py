@@ -1,9 +1,11 @@
-"""Top-level pytest hook for the SMART Malcolm worktree.
+"""Pytest hook scoped to the `api/` subtree.
 
-This file exists ONLY to let the AI unit tests under
-``api/project/ai/tests/`` collect cleanly in environments that don't have
-Malcolm's Flask + OpenSearch + dateparser + redis runtime deps installed
-(i.e. anywhere except the API container).
+This file lets the AI unit tests under ``api/project/ai/tests/`` collect
+cleanly in environments that don't have Malcolm's Flask + OpenSearch +
+dateparser + redis runtime deps installed (i.e. anywhere except the API
+container). Scoping it under ``api/`` instead of the repo root keeps the
+stub's blast radius narrow — only test discovery rooted at or below this
+directory triggers it.
 
 Why this is needed
 ------------------
@@ -31,7 +33,7 @@ import os
 import sys
 import types
 
-_API_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "api"))
+_API_DIR = os.path.abspath(os.path.dirname(__file__))
 
 if _API_DIR not in sys.path:
     sys.path.insert(0, _API_DIR)
