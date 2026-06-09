@@ -1,0 +1,72 @@
+{
+  "index_patterns": ["malcolm_ai_traces-*"],
+  "priority": 200,
+  "_meta": {
+    "description": "Malcolm AI OpenTelemetry trace spans (prop-langgraph-0513/P2.4). Field schema follows OpenSearch Observability / Data Prepper otel-trace conventions so a future Data Prepper / OTel Collector adoption requires no re-indexing."
+  },
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s"
+    },
+    "mappings": {
+      "dynamic": "true",
+      "properties": {
+        "traceId": {"type": "keyword"},
+        "spanId": {"type": "keyword"},
+        "parentSpanId": {"type": "keyword"},
+        "traceState": {"type": "keyword"},
+        "name": {
+          "type": "text",
+          "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}
+        },
+        "kind": {"type": "keyword"},
+        "startTime": {"type": "date"},
+        "endTime": {"type": "date"},
+        "durationInNanos": {"type": "long"},
+        "serviceName": {"type": "keyword"},
+        "traceGroup": {
+          "type": "text",
+          "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}
+        },
+        "traceGroupFields": {
+          "properties": {
+            "endTime": {"type": "date"},
+            "statusCode": {"type": "integer"},
+            "durationInNanos": {"type": "long"}
+          }
+        },
+        "droppedAttributesCount": {"type": "long"},
+        "droppedEventsCount": {"type": "long"},
+        "droppedLinksCount": {"type": "long"},
+        "status": {
+          "properties": {
+            "code": {"type": "integer"},
+            "message": {"type": "text"}
+          }
+        },
+        "attributes": {"type": "object", "dynamic": true},
+        "instrumentationScope": {
+          "properties": {
+            "name": {
+              "type": "text",
+              "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}
+            },
+            "version": {
+              "type": "text",
+              "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}
+            }
+          }
+        },
+        "resource": {
+          "properties": {
+            "attributes": {"type": "object", "dynamic": true}
+          }
+        },
+        "events": {"type": "object", "dynamic": true},
+        "links": {"type": "object", "dynamic": true}
+      }
+    }
+  }
+}

@@ -378,6 +378,16 @@ def _get_confirm_graph():
     builder is deliberately small: a follow-up M3-P6 issue will replace
     the legacy ``/intent`` and ``/workflow`` handlers with the same
     graph instance, at which point this singleton becomes shared.
+
+    The compiled graph is wrapped in ``.with_config({"callbacks": [...]})``
+    to install the :class:`LangGraphSpanCallbackHandler` (M1-I2-05) on
+    every invocation. The callback is gated by the
+    ``MALCOLM_AI_TRACING_DISABLED`` env var convention (same as
+    :func:`init_tracer`): unset/empty/false ⇒ tracing on; ``=true`` ⇒
+    skip attaching the callback entirely (zero exporter traffic).
+    Surfaced by M2 Phase 3(c) deferred verification: the callback
+    existed but was never installed into the api runtime's invoke
+    config, so ``malcolm_ai_traces-*`` was empty system-wide.
     """
     if _confirm_graph is not None:
         return _confirm_graph
@@ -391,7 +401,26 @@ def _get_confirm_graph():
     saver = OpenSearchSaver(client, index_prefix=os.environ.get(
         "AI_CHECKPOINT_INDEX_PREFIX", "malcolm_ai_checkpoints"
     ))
-    return compile_graph(saver)
+    graph = compile_graph(saver)
+
+    tracing_disabled = os.environ.get(
+        "MALCOLM_AI_TRACING_DISABLED", ""
+    ).lower() == "true"
+    if not tracing_disabled:
+        # ``make_tracing_callback`` is the canonical M1-I2-05 entrypoint:
+        # it idempotently bootstraps the global TracerProvider (which in
+        # turn registers the OpenSearch ``_bulk`` primary exporter, and
+        # the optional Langfuse secondary when its env vars are set) and
+        # returns a ready-to-use ``LangGraphSpanCallbackHandler``.
+        # ``.with_config`` baked the callback into the compiled graph's
+        # default RunnableConfig so every ``graph.invoke(...)`` call
+        # picks it up without the route having to thread it through.
+        from .agent.tracing import make_tracing_callback
+
+        handler = make_tracing_callback()
+        graph = graph.with_config({"callbacks": [handler]})
+
+    return graph
 
 
 @ai_bp.route("/confirm", methods=["POST"])

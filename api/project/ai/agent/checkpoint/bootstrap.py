@@ -27,6 +27,7 @@ from opensearchpy.exceptions import RequestError, TransportError
 LOG = logging.getLogger("ai.checkpoint.bootstrap")
 
 TEMPLATE_JSON_PATH = Path(__file__).parent / "index_template.json"
+TRACES_TEMPLATE_JSON_PATH = Path(__file__).parent / "traces_index_template.json"
 
 
 def _parse_curlrc(path: str) -> dict:
@@ -112,6 +113,48 @@ def _put_template(client: OpenSearch, prefix: str) -> None:
     LOG.info("PUT _index_template/%s -> %s", prefix, resp)
 
 
+def _put_traces_template(client: OpenSearch, prefix: str) -> None:
+    """Register the malcolm_ai_traces-* index template (M2 Phase 3(c) fix).
+
+    Mirrors :func:`_put_template` but for the OTel trace-span index. The
+    primary OpenSearch ``_bulk`` exporter (``OpenSearchBulkSpanExporter``,
+    M1-I2-05) writes Data-Prepper-shaped documents to
+    ``{prefix}-000001``; without this template the concrete index falls
+    back to OpenSearch's dynamic mapping inference, which differs subtly
+    between fresh and rolled indices. Idempotent — OpenSearch upserts on
+    PUT.
+    """
+    body = json.loads(TRACES_TEMPLATE_JSON_PATH.read_text())
+    body["index_patterns"] = [f"{prefix}-*"]
+    resp = client.indices.put_index_template(name=prefix, body=body)
+    LOG.info("PUT _index_template/%s (traces) -> %s", prefix, resp)
+
+
+def _ensure_traces_index(client: OpenSearch, prefix: str) -> None:
+    """Create ``{prefix}-000001`` for the traces index if it doesn't exist.
+
+    The OTel exporter writes to this concrete index name; rollover/ISM
+    is deferred to a later iteration (parity with the checkpoint
+    bootstrap). Idempotent: treats ``resource_already_exists_exception``
+    as a no-op so concurrent bootstraps don't fail.
+    """
+    index = f"{prefix}-000001"
+    if client.indices.exists(index=index):
+        LOG.info("Traces index %s already exists; no-op", index)
+        return
+    try:
+        resp = client.indices.create(index=index)
+        LOG.info("Created traces index %s -> %s", index, resp)
+    except RequestError as e:
+        info = getattr(e, "info", {}) or {}
+        err = (info.get("error") or {}) if isinstance(info, dict) else {}
+        err_type = err.get("type") if isinstance(err, dict) else None
+        if e.status_code == 400 and err_type == "resource_already_exists_exception":
+            LOG.info("Traces index %s created concurrently; no-op", index)
+            return
+        raise
+
+
 def _ensure_index(client: OpenSearch, prefix: str) -> None:
     index = f"{prefix}-000001"
     if client.indices.exists(index=index):
@@ -137,18 +180,27 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     prefix = os.environ.get("AI_CHECKPOINT_INDEX_PREFIX", "malcolm_ai_checkpoints")
-    LOG.info("Starting checkpoint-index bootstrap for prefix=%s", prefix)
+    traces_prefix = os.environ.get("AI_TRACES_INDEX_PREFIX", "malcolm_ai_traces")
+    LOG.info(
+        "Starting bootstrap (checkpoint prefix=%s, traces prefix=%s)",
+        prefix,
+        traces_prefix,
+    )
     try:
         client, url = _build_client()
         _put_template(client, prefix)
         _ensure_index(client, prefix)
+        _put_traces_template(client, traces_prefix)
+        _ensure_traces_index(client, traces_prefix)
     except TransportError as e:
         LOG.error("OpenSearch transport error: %s", e)
         return 2
     except Exception as e:  # noqa: BLE001
         LOG.exception("Bootstrap failed: %s", e)
         return 1
-    LOG.info("Bootstrap complete for prefix=%s", prefix)
+    LOG.info(
+        "Bootstrap complete (checkpoint=%s, traces=%s)", prefix, traces_prefix
+    )
     return 0
 
 
