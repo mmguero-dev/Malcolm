@@ -23,10 +23,10 @@ Routing decisions (conditional edges):
 
 * ``router`` -> ``workflow_step_planner`` when ``state.workflow_ctx`` is not
   None (workflow mode); ``safety_gate`` otherwise (single-step mode).
-* ``safety_gate`` -> ``tool_selector`` for all three ``safety_mode`` values
-  in M1; M2 introduces divergence between ``single`` / ``two_step`` /
-  ``disabled`` at this exact branch point. The conditional function exists
-  now so the divergence point is already in the graph shape.
+* ``safety_gate`` -> one of ``safety_single`` / ``safety_two_step`` /
+  ``safety_disabled`` per ``state.safety_mode`` (M2-I2-01 wired the three
+  real ``RunnableLambda`` branches from :mod:`project.ai.agent.safety`);
+  each branch then converges back at ``tool_selector``.
 * ``workflow_advance`` -> ``workflow_step_planner`` when there is another
   step (``step_idx < len(steps)``); ``END`` otherwise.
 
@@ -42,6 +42,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
+from project.ai.agent.safety import safety_disabled, safety_single, safety_two_step
 from project.ai.agent.state import AgentState, AuditEntry, WorkflowContext
 
 
@@ -101,11 +102,18 @@ def _workflow_step_planner(state: AgentState) -> dict[str, Any]:
 
 
 def _safety_gate(state: AgentState) -> dict[str, Any]:
-    """Stub: record the safety_mode so downstream nodes can inspect it.
+    """Thin pass-through that records the chosen ``safety_mode``.
 
-    M2's safety subagent will introduce divergence between the three
-    ``safety_mode`` values at the conditional edge after this node; the stub
-    just emits an audit entry recording the mode.
+    Per M2-I2-01 resolved-for-you decision #4 (option i): the real safety
+    work lives in the three downstream ``RunnableLambda`` branches
+    (``safety_single`` / ``safety_two_step`` / ``safety_disabled``) wired
+    via ``_route_from_safety_gate``. This node stays as a no-op state
+    pass-through so the M1-I2-04 topology shape is preserved and the
+    diff is auditable: M1's linear ``sg -> ts`` becomes ``sg -> one of
+    three branches -> ts`` without ripping the M1 topology apart.
+
+    The audit entry the M1 stub emitted is still emitted here so the
+    M1-I2-07 topology tests keep passing without modification.
     """
     return {
         "audit_trail": [
@@ -185,20 +193,27 @@ def _route_from_router(state: AgentState) -> str:
 
 
 def _route_from_safety_gate(state: AgentState) -> str:
-    """Three-way branch placeholder.
+    """Three-way branch on ``state.safety_mode`` (M2-I2-01).
 
-    Per the resolved-for-you decisions in M1-I2-04: all three ``safety_mode``
-    values currently route to ``tool_selector``. M2 introduces divergence
-    between ``single`` / ``two_step`` / ``disabled`` here. The function exists
-    now so the divergence point is already wired in the conditional edge map.
+    Routes to one of three downstream ``RunnableLambda`` nodes defined in
+    :mod:`project.ai.agent.safety`:
+
+    * ``"single"``    -> :func:`project.ai.agent.safety.safety_single`
+    * ``"two_step"``  -> :func:`project.ai.agent.safety.safety_two_step`
+    * ``"disabled"``  -> :func:`project.ai.agent.safety.safety_disabled`
+
+    The branch names match the node names in the conditional-edge map
+    below for readability — ``state.safety_mode`` is already typed as
+    ``Literal["single", "two_step", "disabled"]`` so the three branches
+    are exhaustive.
     """
     mode = state.safety_mode
     if mode == "disabled":
-        return "tool_selector"
+        return "safety_disabled"
     if mode == "two_step":
-        return "tool_selector"
+        return "safety_two_step"
     # "single" (default)
-    return "tool_selector"
+    return "safety_single"
 
 
 def _route_from_workflow_advance(state: AgentState) -> str:
@@ -216,12 +231,15 @@ def _route_from_workflow_advance(state: AgentState) -> str:
 def compile_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     """Build and compile the prop-langgraph-0513 StateGraph.
 
-    Seven ``RunnableLambda``-wrapped stub nodes (``router``,
+    Seven topology nodes from M1-I2-04 (``router``,
     ``workflow_step_planner``, ``safety_gate``, ``tool_selector``,
-    ``tool_executor``, ``result_postprocessor``, ``workflow_advance``) with
-    conditional edges per proposal P2.3 L274-L287. Static
-    ``interrupt_before=["tool_executor"]`` so HITL approval is the default
-    pause point for destructive-tool invocations.
+    ``tool_executor``, ``result_postprocessor``, ``workflow_advance``) plus
+    three M2-I2-01 safety-mode branches (``safety_single``,
+    ``safety_two_step``, ``safety_disabled``) wired downstream of
+    ``safety_gate`` via a conditional edge keyed on ``state.safety_mode``
+    — 10 nodes total. Conditional edges follow proposal P2.3 L274-L287.
+    Static ``interrupt_before=["tool_executor"]`` so HITL approval is the
+    default pause point for destructive-tool invocations.
 
     Parameters
     ----------
@@ -245,6 +263,13 @@ def compile_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
         "workflow_step_planner", RunnableLambda(_workflow_step_planner)
     )
     graph.add_node("safety_gate", RunnableLambda(_safety_gate))
+    # Three safety-mode branches (M2-I2-01) — real LLM-call bodies for
+    # ``single`` + ``two_step`` and a bypass for ``disabled``. Wired
+    # downstream of ``safety_gate`` via the conditional edges below;
+    # each converges back at ``tool_selector``.
+    graph.add_node("safety_single", safety_single)
+    graph.add_node("safety_two_step", safety_two_step)
+    graph.add_node("safety_disabled", safety_disabled)
     graph.add_node("tool_selector", RunnableLambda(_tool_selector))
     graph.add_node("tool_executor", RunnableLambda(_tool_executor))
     graph.add_node(
@@ -270,12 +295,23 @@ def compile_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     # step differs between workflow and single-step modes).
     graph.add_edge("workflow_step_planner", "safety_gate")
 
-    # safety_gate -> tool_selector (three-way placeholder; M2 diverges here)
+    # safety_gate -> one of three branches keyed on state.safety_mode
+    # (M2-I2-01). Each branch flows on to tool_selector via the
+    # unconditional edges below.
     graph.add_conditional_edges(
         "safety_gate",
         _route_from_safety_gate,
-        {"tool_selector": "tool_selector"},
+        {
+            "safety_single": "safety_single",
+            "safety_two_step": "safety_two_step",
+            "safety_disabled": "safety_disabled",
+        },
     )
+
+    # All three safety branches converge at tool_selector.
+    graph.add_edge("safety_single", "tool_selector")
+    graph.add_edge("safety_two_step", "tool_selector")
+    graph.add_edge("safety_disabled", "tool_selector")
 
     # linear segment through tool execution and postprocessing
     graph.add_edge("tool_selector", "tool_executor")

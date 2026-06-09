@@ -99,6 +99,7 @@ from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool, t
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 
+from project.ai.agent.middleware._schema import compose_injected_schema
 from project.ai.agent.state import AgentState
 
 
@@ -293,11 +294,18 @@ def paginate(inner: BaseTool) -> StructuredTool:
     # We deliberately copy across the inner tool's args_schema and
     # description so the LLM-facing surface is identical. ``InjectedState``
     # is filtered out of the prompt schema by LangGraph at bind time.
+    # The schema is *composed* (see ``middleware/_schema.py``) so the two
+    # ``Annotated[..., Injected*]`` markers on ``_wrapped``'s signature
+    # round-trip into ``args_schema`` — without this, ``ToolNode``-driven
+    # ``.invoke(...)`` fails because the injection walker only inspects
+    # ``args_schema`` fields, not the raw function signature.
+    composed_schema = compose_injected_schema(inner.args_schema)
+
     return StructuredTool.from_function(
         func=_wrapped,
         name=inner_name,
         description=inner_description,
-        args_schema=inner.args_schema,
+        args_schema=composed_schema,
         return_direct=False,
     )
 

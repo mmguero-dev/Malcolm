@@ -86,15 +86,22 @@ def _tool_names(audit_trail) -> list[str]:
     return [entry.tool_name for entry in audit_trail]
 
 
-# Expected audit sequences per the M1-I2-04 wiring (binding):
+# Expected audit sequences per the M1-I2-04 wiring (binding), updated for
+# M2-I2-01 which inserts a real ``safety_single`` (default mode)
+# RunnableLambda between ``safety_gate.stub`` and ``tool_selector.stub``.
+# The new entry is the audit emitted by ``safety_single`` itself
+# (tool_name="safety_single", per safety.py's _safety_single_impl); the
+# rest of the M1 stub trail is unchanged.
 _SINGLE_STEP_PRE_INTERRUPT = [
     "router.stub",
     "safety_gate.stub",
+    "safety_single",
     "tool_selector.stub",
 ]
 _SINGLE_STEP_FULL = [
     "router.stub",
     "safety_gate.stub",
+    "safety_single",
     "tool_selector.stub",
     "tool_executor.stub",
     "result_postprocessor.stub",
@@ -104,12 +111,14 @@ _WORKFLOW_PRE_INTERRUPT = [
     "router.stub",
     "workflow_step_planner.stub",
     "safety_gate.stub",
+    "safety_single",
     "tool_selector.stub",
 ]
 _WORKFLOW_FULL_ONE_STEP = [
     "router.stub",
     "workflow_step_planner.stub",
     "safety_gate.stub",
+    "safety_single",
     "tool_selector.stub",
     "tool_executor.stub",
     "result_postprocessor.stub",

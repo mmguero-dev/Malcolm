@@ -144,6 +144,7 @@ from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 
+from project.ai.agent.middleware._schema import compose_injected_schema
 from project.ai.agent.state import AgentState, AuditEntry
 
 
@@ -383,8 +384,35 @@ def audit_wrap(tool: BaseTool) -> StructuredTool:
         # Invoke the inner tool. Exceptions are audited (via the
         # module logger, since a raise discards any Command-shaped
         # state update) then re-raised — never swallowed.
+        #
+        # When the inner tool is itself an InjectedState / InjectedToolCallId
+        # wrapper (e.g., ``paginate(tool)`` in the canonical
+        # ``audit_wrap(paginate(tool))`` composition), invoking it via
+        # ``.invoke(kwargs, ...)`` strips the injected args and the
+        # wrapper raises (LangChain's ``InjectedToolCallId`` enforcement
+        # path). For that case we call the inner ``.func`` directly with
+        # the injection kwargs supplied — this is the same call shape
+        # ToolNode would build when invoking the wrapper at the graph
+        # level. We detect the case by inspecting whether the inner
+        # tool's args_schema declares the two injected fields.
         try:
-            raw = tool.invoke(kwargs, config=config)
+            inner_schema = getattr(tool, "args_schema", None)
+            inner_fields = (
+                set(inner_schema.model_fields.keys())
+                if inner_schema is not None
+                else set()
+            )
+            needs_injection = (
+                "state" in inner_fields and "tool_call_id" in inner_fields
+            )
+            if needs_injection and callable(getattr(tool, "func", None)):
+                raw = tool.func(  # type: ignore[misc]
+                    state=state,
+                    tool_call_id=tool_call_id,
+                    **kwargs,
+                )
+            else:
+                raw = tool.invoke(kwargs, config=config)
         except Exception as exc:  # noqa: BLE001 — audit everything
             error_entry = AuditEntry(
                 tool_name=inner_name,
@@ -475,11 +503,18 @@ def audit_wrap(tool: BaseTool) -> StructuredTool:
             }
         )
 
+    # Compose a new args_schema that carries the InjectedState /
+    # InjectedToolCallId markers alongside the inner tool's fields. Passing
+    # ``args_schema=tool.args_schema`` verbatim drops those markers from
+    # the schema, which in turn breaks ToolNode-driven invocation (see
+    # ``middleware/_schema.py`` for the full rationale).
+    composed_schema = compose_injected_schema(tool.args_schema)
+
     wrapped = StructuredTool.from_function(
         func=_wrapped,
         name=inner_name,
         description=inner_description,
-        args_schema=tool.args_schema,
+        args_schema=composed_schema,
         return_direct=False,
     )
 
