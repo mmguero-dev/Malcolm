@@ -378,23 +378,20 @@ def test_confirm_modifications_amend_params_with_audit():
     # (In this fixture, the only original key WAS overridden, so just check
     # both modifications-supplied keys made it through.)
 
-    # ---- Surface 2: post-resume state.pending_confirmation reflects amend ----
+    # ---- Surface 2: post-resume state.pending_confirmation is CLEARED ----
+    # M2 Phase 3 follow-up (fix #2): the /confirm route now writes
+    # ``pending_confirmation: None`` on resume so the documented 409
+    # already_resolved race-condition path can fire on a follow-up
+    # /confirm call against the same thread_id. The amended params are
+    # still available on the AuditEntry's params["amended_params"] field
+    # (asserted above on lines 373-374), so no audit information is lost.
     pending_after = final.values.get("pending_confirmation")
-    assert pending_after is not None, (
-        "amended pending_confirmation must persist into post-resume state; "
-        "the confirm route's update={pending_confirmation: amended_pending} "
-        "(M2-I2-03 contract) is the write surface."
+    assert pending_after is None, (
+        "pending_confirmation must be cleared on resume so the 409 "
+        "already_resolved race-condition path can fire on a second "
+        "/confirm call. Amended params live on the AuditEntry "
+        "(params['amended_params']) instead."
     )
-    # MemorySaver may carry the Pydantic instance directly OR a dict view.
-    if hasattr(pending_after, "params"):
-        post_params = pending_after.params
-        post_tool = pending_after.tool
-    else:
-        post_params = pending_after["params"]
-        post_tool = pending_after["tool"]
-    assert post_tool == "arkime:export"
-    assert post_params["expression"] == "ip.src == 10.0.0.99"
-    assert post_params["max_packets"] == 1000
 
     # ---- Audit entry shape: M2-I2-03 contract ----
     # tool_name="confirm_endpoint", decision="approved", target_tool matches.
