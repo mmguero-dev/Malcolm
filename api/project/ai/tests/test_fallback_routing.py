@@ -313,3 +313,79 @@ def test_catalog_loads_ollama_fallback_chain():
     haiku = catalog.get("anthropic-claude-haiku")
     assert haiku is not None
     assert haiku.fallback_chain == []
+
+
+# ===========================================================================
+# M2-I2-07 augmentation: no-double-retry against the same model
+# ===========================================================================
+
+
+@pytest.mark.xfail(
+    reason=(
+        "Production defect surfaced by M2-I2-07: "
+        "_invoke_with_fallback_chain does NOT deduplicate models when the "
+        "fallback_chain includes duplicates (whether the primary repeats "
+        "or a fallback ID repeats). Today the walk attempts the same "
+        "model multiple times — exactly the retry-storm the spec warns "
+        "against. Production-side fix (track attempted model IDs in a "
+        "set during the walk and skip re-attempts) is out of scope for "
+        "this test-coverage-only issue per M2-I2-07 scope discipline #9. "
+        "Once production fix lands, remove xfail."
+    ),
+    strict=True,
+)
+def test_fallback_chain_skips_duplicate_models(_patch_fallback_lookup):
+    """Asserts the chain walks **at most once** through each model.
+
+    Spec (M2-I2-07): "the chain walks at most once through each fallback
+    model (no double-retry against the same model — guards against
+    retry-storms if a card mis-declares its fallback)".
+
+    Test setup mirrors a misdeclared card:
+
+    * Primary model is ``m-primary`` (always fails).
+    * Card's ``fallback_chain`` is ``["m-primary", "m-b", "m-b"]`` — both
+      a self-reference (primary repeated as a fallback) AND an inner
+      duplicate of the same fallback model.
+
+    Spec contract: the helper must invoke each distinct model AT MOST
+    ONCE — i.e. ``m-primary`` has exactly one ``invoke`` call (from the
+    initial attempt; the chain re-entry is skipped) AND ``m-b`` has
+    exactly one ``invoke`` call (the inner duplicate is skipped). Total
+    attempts in ``routing_attempts`` is therefore 2 (one per distinct
+    model), not 4.
+
+    This is the retry-storm guard the spec requires. The test currently
+    XFAILS — production code does NOT dedupe — see xfail reason above.
+    """
+    primary = _FakeModel("m-primary", RuntimeError("primary down"))
+    fb_b = _FakeModel("m-b", RuntimeError("b-down"))
+    # Chain mis-declares: primary appears as fallback AND m-b is duplicated.
+    _patch_fallback_lookup["m-primary"] = ["m-primary", "m-b", "m-b"]
+
+    cfg = _config(
+        default=primary,
+        model_lookup={"m-primary": primary, "m-b": fb_b}.get,
+    )
+    update = safety_single.invoke(_state(), config=cfg)
+
+    # Each distinct model invoked AT MOST ONCE — the spec contract.
+    assert len(primary.calls) == 1, (
+        f"m-primary invoked {len(primary.calls)} times — retry-storm; "
+        "the chain's self-reference must be skipped (already attempted)."
+    )
+    assert len(fb_b.calls) == 1, (
+        f"m-b invoked {len(fb_b.calls)} times — retry-storm; "
+        "the chain's inner duplicate must be skipped (already attempted)."
+    )
+
+    # routing_attempts has one entry per DISTINCT model attempt — two total,
+    # not four. (Duplicated entries would prove the dedupe failed.)
+    attempts = update.get("routing_attempts", [])
+    distinct_ids = {a.model_id for a in attempts}
+    assert len(attempts) == 2, (
+        f"routing_attempts has {len(attempts)} entries with ids="
+        f"{[a.model_id for a in attempts]}; expected 2 distinct attempts "
+        "(retry-storm: duplicate model IDs each got their own attempt)."
+    )
+    assert distinct_ids == {"m-primary", "m-b"}
