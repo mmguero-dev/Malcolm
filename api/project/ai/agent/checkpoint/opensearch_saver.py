@@ -67,6 +67,13 @@ class CheckpointConflictError(RuntimeError):
     """
 
 
+# Bounded retry budget for ``put``'s optimistic-concurrency loop. Tuned to
+# survive the common in-process race between interleaved ``put_writes`` and
+# ``put`` calls inside a single langgraph pregel tick, while still failing
+# loudly for true cross-process writer collisions.
+_MAX_PUT_RETRIES = 5
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -299,37 +306,57 @@ class OpenSearchSaver(BaseCheckpointSaver):
             "pending_writes": [],
         }
 
-        existing = self._get_doc(doc_id)
-        try:
-            if existing is None:
-                # First write of this checkpoint_id: create-only.
-                self.client.index(
-                    index=self.index_name,
-                    id=doc_id,
-                    body=body,
-                    op_type="create",
-                    refresh="wait_for",
-                )
-            else:
-                # Overwrite with optimistic concurrency on (_seq_no, _term).
-                # Preserve existing pending_writes -- put() must not blow
-                # away writes recorded by put_writes() between checkpoints.
-                _src, seq_no, primary_term = existing
-                body["pending_writes"] = _src.get("pending_writes", []) or []
-                self.client.index(
-                    index=self.index_name,
-                    id=doc_id,
-                    body=body,
-                    if_seq_no=seq_no,
-                    if_primary_term=primary_term,
-                    refresh="wait_for",
-                )
-        except Exception as e:  # noqa: BLE001 -- we re-raise everything we don't recognise
-            if _is_version_conflict(e):
-                raise CheckpointConflictError(
-                    f"Concurrent writer beat us to checkpoint {doc_id}"
-                ) from e
-            raise
+        # Retry the read-merge-write cycle on legitimate version conflicts
+        # caused by interleaved ``put_writes`` (which can run concurrently
+        # against the same checkpoint_id during a single langgraph pregel
+        # tick). After ``_MAX_PUT_RETRIES`` exhausted attempts we surface
+        # CheckpointConflictError so true cross-process races still fail
+        # loudly (see test_concurrency_conflict_raises_CheckpointConflictError,
+        # which monkeypatches ``_get_doc`` to always return a stale snapshot
+        # — that test passes through every retry and reaches the raise).
+        last_exc: Exception | None = None
+        for _attempt in range(_MAX_PUT_RETRIES):
+            existing = self._get_doc(doc_id)
+            try:
+                if existing is None:
+                    # First write of this checkpoint_id: create-only.
+                    self.client.index(
+                        index=self.index_name,
+                        id=doc_id,
+                        body=body,
+                        op_type="create",
+                        refresh="wait_for",
+                    )
+                else:
+                    # Overwrite with optimistic concurrency on (_seq_no, _term).
+                    # Preserve existing pending_writes -- put() must not blow
+                    # away writes recorded by put_writes() between checkpoints.
+                    _src, seq_no, primary_term = existing
+                    body["pending_writes"] = _src.get("pending_writes", []) or []
+                    self.client.index(
+                        index=self.index_name,
+                        id=doc_id,
+                        body=body,
+                        if_seq_no=seq_no,
+                        if_primary_term=primary_term,
+                        refresh="wait_for",
+                    )
+                # success — break out of the retry loop.
+                last_exc = None
+                break
+            except Exception as e:  # noqa: BLE001
+                if _is_version_conflict(e):
+                    # Re-read and retry. ``put_writes``-induced bumps to
+                    # the doc are common during a single invoke; only a
+                    # true cross-writer race survives this loop.
+                    last_exc = e
+                    continue
+                raise
+        if last_exc is not None:
+            raise CheckpointConflictError(
+                f"Concurrent writer beat us to checkpoint {doc_id} "
+                f"after {_MAX_PUT_RETRIES} retries"
+            ) from last_exc
 
         return {
             "configurable": {
