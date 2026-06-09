@@ -18,6 +18,46 @@ Three ``RunnableLambda``-wrapped branches that replace the M1-stubbed
   :class:`ToolSelection`; the downstream ``tool_selector`` (M2-I2-02) will
   do the LLM call for tool selection itself.
 
+R-override defensive routing (M2-I2-04 / ADR-007)
+-------------------------------------------------
+Both :func:`safety_single` and :func:`safety_two_step` wrap their
+``model.with_structured_output(schema).invoke(messages)`` calls with a
+*fallback chain* helper, :func:`_invoke_with_fallback_chain`. On any of:
+
+* parse failure (empty result, ``None``, ``dict``-vs-instance mismatch, or
+  a Pydantic validation error against the requested schema);
+* an empty ``structured_response`` per LangChain Issue #36349;
+* a throw from ``with_structured_output().invoke(...)``;
+
+the helper appends a :class:`project.ai.agent.state.RoutingAttempt`
+entry to a local accumulator, looks up the current model card's
+``fallback_chain: [<model-id>, ...]`` field via the model catalog, and
+retries against the next model in the chain. The walk is **capped at 5
+attempts total** (initial + up to 4 fallbacks); longer chains are
+truncated with a WARNING. If the chain exhausts without a parseable
+result, the caller emits a ``core:fallback_exhausted`` AIMessage carrying
+the structured failure trail on ``additional_kwargs``.
+
+The RunnableConfig contract is extended with an optional
+``configurable.model_lookup`` key — a callable ``(model_id: str) ->
+BaseChatModel | None`` that resolves a model ID to a concrete
+``BaseChatModel`` (the graph driver, M3-P6.1, is the eventual supplier;
+tests inject a dict-backed lookup). When ``model_lookup`` is absent or
+returns ``None`` for a chain entry, the helper short-circuits and treats
+the chain as exhausted at that point.
+
+``state.routing_attempts`` accumulation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``AgentState.routing_attempts`` is declared without a reducer (see
+``agent/state.py:L308``), which means LangGraph's default last-write-wins
+semantics apply. To preserve the historical record across multiple
+safety-gate passes, each safety-branch state-update read
+``state.routing_attempts`` at the top and returns the union of prior
+attempts + any new ones from this call. **Supersession-patch candidate**:
+adding an append-reducer for ``routing_attempts`` would make this
+explicit (compromise was chosen because schema modifications are
+out-of-scope for M2-I2-04 per its spec).
+
 The compiled graph routes between the three branches via
 ``_route_from_safety_gate`` in :mod:`project.ai.agent.graph` keyed on
 ``state.safety_mode``. Each branch returns a ``dict`` state update that
@@ -48,7 +88,6 @@ Anchors:
 Scope (what this module deliberately does NOT do)
 -------------------------------------------------
 * Destructive-tool detection / ``pending_confirmation`` writes — M2-I2-02.
-* R-override defensive routing / ``fallback_chain`` reads — M2-I2-04.
 * Per-step model override sourcing from
   ``state.workflow_ctx.steps[step_idx].get("model")`` — M2-I2-05 wires
   this through workflow_executor; the hook point is marked with a TODO
@@ -57,14 +96,15 @@ Scope (what this module deliberately does NOT do)
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tools import BaseTool
+from pydantic import BaseModel
 
-from project.ai.agent.state import AgentState, AuditEntry
+from project.ai.agent.state import AgentState, AuditEntry, RoutingAttempt
 from project.ai.agent.tools_registry import build_all_tools
 from project.ai.llm.safety import _SAFETY_SUFFIX, ToolParams, ToolRoute, ToolSelection
 
@@ -76,6 +116,256 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+
+# --- R-override defensive routing helpers (M2-I2-04 / ADR-007) -------------
+
+# Maximum total attempts (initial model + fallbacks) walked by
+# ``_invoke_with_fallback_chain``. Chains longer than (cap - 1) are
+# truncated with a WARNING. The 5 figure is the M2-I2-04 spec default;
+# rationale: 4-5 models is enough headroom for a primary + cloud + reserve
+# without enabling retry-storms when a card mis-declares a fallback that
+# itself fallbacks back to the primary.
+_FALLBACK_CHAIN_CAP = 5
+
+
+def _model_id_for(model: BaseChatModel | Any) -> str:
+    """Best-effort extraction of a stable model ID from a LangChain model.
+
+    LangChain wrappers expose the underlying model identifier under various
+    attribute names depending on provider (``model``, ``model_name``,
+    ``model_id``). We probe the common ones in order and fall back to the
+    repr (truncated) when none are present. The returned ID is used to look
+    up the card in the catalog so its ``fallback_chain`` can be read.
+    """
+    for attr in ("model_id", "model_name", "model"):
+        val = getattr(model, attr, None)
+        if isinstance(val, str) and val:
+            return val
+    return str(model)[:80]
+
+
+def _model_lookup_from_config(
+    config: RunnableConfig | None,
+) -> Callable[[str], BaseChatModel | None] | None:
+    """Pull the optional ``model_lookup`` callable from RunnableConfig.
+
+    Contract (per M2-I2-04 decision #2): the graph driver may supply a
+    ``configurable.model_lookup`` callable that resolves a model-ID string
+    to a concrete ``BaseChatModel``. Tests inject a dict-backed lambda.
+    Returns ``None`` if absent — the safety branch then treats fallback
+    walks as not-resolvable (single attempt only).
+    """
+    if not config:
+        return None
+    configurable = config.get("configurable") or {}
+    lookup = configurable.get("model_lookup")
+    if callable(lookup):
+        return lookup
+    return None
+
+
+def _fallback_chain_for(model: BaseChatModel | Any) -> list[str]:
+    """Read ``fallback_chain: [<id>, ...]`` from the model's catalog card.
+
+    Catches catalog-import / lookup failures defensively — the helper
+    must never crash the safety branch just because the catalog is
+    misconfigured at runtime; an empty list (= no fallbacks) is the
+    correct degradation path.
+    """
+    model_id = _model_id_for(model)
+    try:
+        # Lazy import so unit tests that monkeypatch the catalog don't
+        # need to repoint a module-level binding.
+        from project.ai.config.models.catalog import ModelCatalog
+
+        card = ModelCatalog().get(model_id)
+    except Exception as exc:  # noqa: BLE001 — defensive
+        logger.debug(
+            "fallback_chain lookup: catalog unavailable for model_id=%s (%s)",
+            model_id,
+            exc,
+        )
+        return []
+    if card is None:
+        return []
+    chain = getattr(card, "fallback_chain", None) or []
+    return list(chain)
+
+
+def _normalise_structured_output(
+    parsed: Any, schema: type[BaseModel]
+) -> BaseModel | None:
+    """Coerce a ``with_structured_output().invoke(...)`` result to ``schema``.
+
+    Mirrors the per-branch normalisation that existed inline before
+    M2-I2-04: an instance is returned as-is; a dict is coerced via the
+    schema's constructor (Pydantic raises on validation failure); ``None``
+    or any other shape returns ``None`` to signal "treat as parse failure".
+
+    Raises whatever the schema's constructor raises on bad dict shapes —
+    the caller's try/except records that as a RoutingAttempt.
+    """
+    if parsed is None:
+        return None
+    if isinstance(parsed, schema):
+        return parsed
+    if isinstance(parsed, dict):
+        return schema(**parsed)
+    return None
+
+
+def _invoke_with_fallback_chain(
+    initial_model: BaseChatModel | None,
+    model_lookup: Callable[[str], BaseChatModel | None] | None,
+    schema: type[BaseModel],
+    messages: list[BaseMessage],
+) -> tuple[BaseModel | None, list[RoutingAttempt]]:
+    """Invoke ``model.with_structured_output(schema)`` with fallback walk.
+
+    On any of: parse failure (returns ``None`` / unexpected type), Pydantic
+    validation error against ``schema``, or a throw from ``.invoke(...)``,
+    appends a :class:`RoutingAttempt` to a local list, reads the current
+    model card's ``fallback_chain`` via :func:`_fallback_chain_for`, and
+    retries against the next model resolved via ``model_lookup``.
+
+    Behaviour:
+
+    * If ``initial_model`` is ``None`` — returns ``(None, [])``. The
+      caller's existing "no model configured" branch handles this.
+    * If ``model_lookup`` is ``None`` and the initial model fails — the
+      chain cannot be resolved; returns ``(None, [<one-attempt>])``.
+    * Cap at :data:`_FALLBACK_CHAIN_CAP` total attempts (initial + up to
+      ``cap - 1`` fallbacks). Chains longer than the cap are truncated
+      with a WARNING.
+    * On exhaustion — returns ``(None, attempts)``. Caller emits the
+      ``core:fallback_exhausted`` AIMessage.
+    * On success — returns ``(parsed, attempts)``. Note ``attempts`` may
+      be non-empty if earlier models in the chain failed before one
+      succeeded.
+
+    Returns:
+        Tuple of ``(parsed_or_None, routing_attempts)``.
+    """
+    attempts: list[RoutingAttempt] = []
+    if initial_model is None:
+        return None, attempts
+
+    # Resolve the walk order: initial model first, then chain IDs.
+    chain_ids = _fallback_chain_for(initial_model)
+    if len(chain_ids) > _FALLBACK_CHAIN_CAP - 1:
+        logger.warning(
+            "fallback_chain for model_id=%s declares %d fallbacks; "
+            "truncating to cap of %d (initial + %d fallbacks).",
+            _model_id_for(initial_model),
+            len(chain_ids),
+            _FALLBACK_CHAIN_CAP,
+            _FALLBACK_CHAIN_CAP - 1,
+        )
+        chain_ids = chain_ids[: _FALLBACK_CHAIN_CAP - 1]
+
+    # Build the ordered (model_id, model) walk.
+    walk: list[tuple[str, BaseChatModel | None]] = [
+        (_model_id_for(initial_model), initial_model)
+    ]
+    for fallback_id in chain_ids:
+        resolved = model_lookup(fallback_id) if model_lookup is not None else None
+        walk.append((fallback_id, resolved))
+
+    for model_id, model in walk:
+        if model is None:
+            attempts.append(
+                RoutingAttempt(
+                    model_id=model_id,
+                    error_type="ModelLookupFailed",
+                    error_msg=(
+                        "model_lookup returned None for fallback model "
+                        f"{model_id!r}"
+                    ),
+                )
+            )
+            continue
+        try:
+            structured = model.with_structured_output(schema)
+            raw = structured.invoke(messages)
+            parsed = _normalise_structured_output(raw, schema)
+            if parsed is None:
+                attempts.append(
+                    RoutingAttempt(
+                        model_id=model_id,
+                        error_type="UnparseableStructuredOutput",
+                        error_msg=(
+                            "with_structured_output returned "
+                            f"{type(raw).__name__}; expected "
+                            f"{schema.__name__} or dict"
+                        ),
+                    )
+                )
+                continue
+            # Success path — return the accumulated attempts (may be
+            # non-empty if an earlier model in the chain failed first).
+            return parsed, attempts
+        except Exception as exc:  # noqa: BLE001 — defensive routing
+            attempts.append(
+                RoutingAttempt(
+                    model_id=model_id,
+                    error_type=type(exc).__name__,
+                    error_msg=str(exc),
+                )
+            )
+            logger.warning(
+                "fallback_chain: model_id=%s failed (%s: %s); "
+                "trying next in chain",
+                model_id,
+                type(exc).__name__,
+                exc,
+            )
+            continue
+
+    # Walk exhausted without a parseable result.
+    return None, attempts
+
+
+def _fallback_exhausted_message(
+    attempts: list[RoutingAttempt],
+    state: AgentState,
+) -> AIMessage:
+    """Build the ``core:fallback_exhausted`` AIMessage for chain exhaustion.
+
+    Per M2-I2-04 decision #6: a short user-facing apology in ``content``
+    plus the structured failure trail on ``additional_kwargs`` so downstream
+    consumers (UI, tests) can inspect:
+
+    * ``fallback_exhausted: True``
+    * ``attempts: [{model_id, error_type, error_msg, timestamp}, ...]``
+    * ``original_query: <newest HumanMessage text from state.messages>``
+    """
+    # Find the newest HumanMessage from state to surface as the original
+    # query in the structured trail. Walking newest-first.
+    original_query = ""
+    for msg in reversed(list(state.messages or [])):
+        if isinstance(msg, HumanMessage):
+            content = msg.content
+            original_query = content if isinstance(content, str) else str(content)
+            break
+
+    serialised = [
+        {
+            "model_id": a.model_id,
+            "error_type": a.error_type,
+            "error_msg": a.error_msg,
+            "timestamp": a.timestamp.isoformat(),
+        }
+        for a in attempts
+    ]
+    return AIMessage(
+        content="Unable to route this request — all configured models failed.",
+        additional_kwargs={
+            "fallback_exhausted": True,
+            "attempts": serialised,
+            "original_query": original_query,
+        },
+    )
 
 
 # --- helpers ---------------------------------------------------------------
@@ -210,51 +500,88 @@ def _safety_single_impl(state: AgentState, config: RunnableConfig) -> dict[str, 
 
     Reads ``config['configurable']['models']['default']`` for the model.
     Builds a system prompt = tool catalogue + ``_SAFETY_SUFFIX``.
-    Calls ``model.with_structured_output(ToolSelection).invoke(messages)``;
-    on parse failure or any model raise, falls back to the legacy
-    "unknown" ToolSelection per ``llm/safety.py:L60``.
+    Calls ``model.with_structured_output(ToolSelection).invoke(messages)``
+    via :func:`_invoke_with_fallback_chain` (M2-I2-04 / ADR-007). On any
+    parse failure or model raise, the helper walks the active card's
+    ``fallback_chain`` (capped at 5 attempts total) before giving up and
+    emitting a ``core:fallback_exhausted`` AIMessage.
 
     Returns a state-update dict carrying:
       * ``audit_trail``: one AuditEntry tagged ``safety_single``.
       * ``messages``: one AIMessage with the ToolSelection stashed on
-        ``additional_kwargs["tool_selection"]``.
+        ``additional_kwargs["tool_selection"]`` *or* (on chain
+        exhaustion) the ``core:fallback_exhausted`` AIMessage.
+      * ``routing_attempts``: union of prior attempts on state + any new
+        attempts accumulated during this call (overwrite-semantics — see
+        module docstring for the supersession-patch candidate).
     """
     thread_id = _thread_id_from_config(config)
     models = _models_from_config(config)
     model = models.get("default") or models.get("router")
+    model_lookup = _model_lookup_from_config(config)
     tools = build_all_tools()
     system_text = _tool_system_prompt(tools) + _SAFETY_SUFFIX
 
+    prior_attempts = list(state.routing_attempts or [])
     selection: ToolSelection
     error: str | None = None
+    new_attempts: list[RoutingAttempt] = []
+    fallback_exhausted = False
+
     if model is None:
         # No model wired in (test or misconfigured graph). Use the
         # unparseable fallback so the graph stays runnable and the
-        # absence is visible in the audit entry.
+        # absence is visible in the audit entry. (No RoutingAttempt — the
+        # call was never attempted.)
         selection = _ts_unparseable("no model configured on RunnableConfig")
     else:
-        try:
-            messages: list[BaseMessage] = [SystemMessage(content=system_text)] + _user_messages(state)
-            structured = model.with_structured_output(ToolSelection)
-            parsed = structured.invoke(messages)
-            if isinstance(parsed, ToolSelection):
-                selection = parsed
-            elif isinstance(parsed, dict):
-                # Some chat models return a dict shape under
-                # with_structured_output; normalise to ToolSelection.
-                selection = ToolSelection(**parsed)
-            elif parsed is None:
-                selection = _ts_unparseable("LLM returned unparseable response")
-            else:
+        messages: list[BaseMessage] = (
+            [SystemMessage(content=system_text)] + _user_messages(state)
+        )
+        parsed, new_attempts = _invoke_with_fallback_chain(
+            initial_model=model,
+            model_lookup=model_lookup,
+            schema=ToolSelection,
+            messages=messages,
+        )
+        if isinstance(parsed, ToolSelection):
+            selection = parsed
+        elif parsed is None:
+            # Walk failed. Discriminate between defensive-routing-enabled
+            # (caller supplied ``model_lookup``) and legacy-shape (no
+            # lookup, M2-I2-01 callers): the former emits the
+            # ``core:fallback_exhausted`` AIMessage; the latter degrades
+            # to the legacy ``_ts_unparseable`` stash so behaviour parity
+            # with the pre-M2-I2-04 loop is preserved (resolved decision
+            # #8).
+            error = (
+                "; ".join(f"{a.model_id}:{a.error_type}" for a in new_attempts)
+                or "no attempts recorded"
+            )
+            if model_lookup is not None:
+                fallback_exhausted = True
                 selection = _ts_unparseable(
-                    f"unexpected structured-output type: {type(parsed).__name__}"
+                    f"fallback_chain exhausted: {error}"
                 )
-        except Exception as exc:  # noqa: BLE001 — fallback parity
-            error = f"{type(exc).__name__}: {exc}"
-            selection = _ts_unparseable(error)
-            logger.warning(
-                "safety_single: structured-output call failed; using fallback (%s)",
-                error,
+            else:
+                # Legacy path: surface the original failure verbatim on
+                # ``params.reason`` (matches the M2-I2-01 contract).
+                if new_attempts:
+                    legacy_reason = (
+                        f"{new_attempts[-1].error_type}: "
+                        f"{new_attempts[-1].error_msg}"
+                    )
+                else:
+                    legacy_reason = "LLM returned unparseable response"
+                selection = _ts_unparseable(legacy_reason)
+                logger.warning(
+                    "safety_single: structured-output call failed; "
+                    "using fallback (%s)",
+                    legacy_reason,
+                )
+        else:  # safety net — schema mismatch
+            selection = _ts_unparseable(
+                f"unexpected structured-output type: {type(parsed).__name__}"
             )
 
     entry = AuditEntry(
@@ -263,14 +590,32 @@ def _safety_single_impl(state: AgentState, config: RunnableConfig) -> dict[str, 
         result_summary=(
             f"safety_single -> tool={selection.tool}"
             + (f"; error={error}" if error else "")
+            + (f"; routing_attempts={len(new_attempts)}" if new_attempts else "")
         ),
         thread_id=thread_id,
         user_decision_for_destructive_tools=None,
     )
-    return {
+
+    # If the chain exhausted, emit the core:fallback_exhausted AIMessage
+    # *instead of* a tool_selection stash so downstream nodes can detect
+    # the routing failure unambiguously.
+    if fallback_exhausted:
+        out_messages: list[BaseMessage] = [
+            _fallback_exhausted_message(prior_attempts + new_attempts, state)
+        ]
+    else:
+        out_messages = [_selection_stash(selection)]
+
+    update: dict[str, Any] = {
         "audit_trail": [entry],
-        "messages": [_selection_stash(selection)],
+        "messages": out_messages,
     }
+    # Only write routing_attempts when we actually accumulated some — this
+    # preserves the M2-I2-01 happy-path behaviour (no RoutingAttempt on
+    # clean parses, per resolved decision #7).
+    if new_attempts:
+        update["routing_attempts"] = prior_attempts + new_attempts
+    return update
 
 
 safety_single = RunnableLambda(_safety_single_impl)
@@ -305,6 +650,7 @@ def _safety_two_step_impl(
     router_model = models.get("router")
     # Default-model fallback chain: explicit "default" -> "router" -> None.
     default_model = models.get("default") or router_model
+    model_lookup = _model_lookup_from_config(config)
 
     # TODO(M2-I2-05): per-step model override. When workflow_executor (the
     # M2-I2-05 deliverable) is the active path, the per-step config from
@@ -316,6 +662,8 @@ def _safety_two_step_impl(
     tools = build_all_tools()
     catalog = _tool_catalog(tools)
 
+    prior_attempts = list(state.routing_attempts or [])
+    new_attempts: list[RoutingAttempt] = []
     error_router: str | None = None
     error_params: str | None = None
 
@@ -331,27 +679,66 @@ def _safety_two_step_impl(
             + catalog
             + _SAFETY_SUFFIX
         )
-        try:
-            messages: list[BaseMessage] = (
-                [SystemMessage(content=route_prompt)] + _user_messages(state)
-            )
-            parsed_route = router_model.with_structured_output(ToolRoute).invoke(messages)
-            if isinstance(parsed_route, ToolRoute):
-                route = parsed_route
-            elif isinstance(parsed_route, dict):
-                route = ToolRoute(**parsed_route)
+        messages: list[BaseMessage] = (
+            [SystemMessage(content=route_prompt)] + _user_messages(state)
+        )
+        parsed_route, router_attempts = _invoke_with_fallback_chain(
+            initial_model=router_model,
+            model_lookup=model_lookup,
+            schema=ToolRoute,
+            messages=messages,
+        )
+        new_attempts.extend(router_attempts)
+        if isinstance(parsed_route, ToolRoute):
+            route = parsed_route
+        elif parsed_route is None:
+            # Router walk failed. Defensive-routing mode (model_lookup set)
+            # → emit ``core:fallback_exhausted`` and stop. Legacy mode →
+            # degrade to the legacy ToolRoute(safe=True, tool="unknown")
+            # placeholder so the existing fallback-parity path (downstream
+            # ``_ts_unparseable`` stash via the "tool == 'unknown'" branch
+            # below) still triggers.
+            if model_lookup is not None:
+                entry = AuditEntry(
+                    tool_name="safety_two_step",
+                    params={
+                        "selected_tool": "unknown",
+                        "safe": True,
+                        "step": "router",
+                        "fallback_exhausted": True,
+                    },
+                    result_summary=(
+                        "safety_two_step -> router fallback_chain exhausted; "
+                        f"attempts={len(router_attempts)}"
+                    ),
+                    thread_id=thread_id,
+                    user_decision_for_destructive_tools=None,
+                )
+                return {
+                    "audit_trail": [entry],
+                    "messages": [
+                        _fallback_exhausted_message(
+                            prior_attempts + new_attempts, state
+                        )
+                    ],
+                    "routing_attempts": prior_attempts + new_attempts,
+                }
             else:
                 route = ToolRoute(safe=True, tool="unknown")
-                error_router = (
-                    "router returned unexpected type: "
-                    f"{type(parsed_route).__name__}"
+                if router_attempts:
+                    error_router = (
+                        f"{router_attempts[-1].error_type}: "
+                        f"{router_attempts[-1].error_msg}"
+                    )
+                logger.warning(
+                    "safety_two_step: router call failed; using fallback (%s)",
+                    error_router,
                 )
-        except Exception as exc:  # noqa: BLE001 — fallback parity
-            error_router = f"{type(exc).__name__}: {exc}"
+        else:  # safety net
             route = ToolRoute(safe=True, tool="unknown")
-            logger.warning(
-                "safety_two_step: router call failed; using fallback (%s)",
-                error_router,
+            error_router = (
+                "router returned unexpected type: "
+                f"{type(parsed_route).__name__}"
             )
 
     # Router-level rejection or unknown tool -> shortcut, no params call.
@@ -372,16 +759,18 @@ def _safety_two_step_impl(
             thread_id=thread_id,
             user_decision_for_destructive_tools=None,
         )
-        return {
+        update: dict[str, Any] = {
             "audit_trail": [entry],
             "messages": [_selection_stash(selection)],
         }
+        if new_attempts:
+            update["routing_attempts"] = prior_attempts + new_attempts
+        return update
 
     if not route.tool or route.tool == "unknown":
         # Router declined to pick (or returned the unknown sentinel) ->
         # surface as the unparseable fallback so the graph doesn't fire a
-        # malformed downstream call. M2-I2-04 will replace this with a
-        # fallback_chain walk.
+        # malformed downstream call.
         selection = _ts_unparseable(
             error_router or "router returned tool=unknown"
         )
@@ -395,10 +784,13 @@ def _safety_two_step_impl(
             thread_id=thread_id,
             user_decision_for_destructive_tools=None,
         )
-        return {
+        update = {
             "audit_trail": [entry],
             "messages": [_selection_stash(selection)],
         }
+        if new_attempts:
+            update["routing_attempts"] = prior_attempts + new_attempts
+        return update
 
     # --- Step 2: params ----------------------------------------------------
     # Find the chosen tool's description for the params prompt. Per the
@@ -411,6 +803,7 @@ def _safety_two_step_impl(
             chosen_desc = (t.description or "").strip()
             break
 
+    fallback_exhausted = False
     if default_model is None:
         params_dict: dict[str, Any] = {}
         error_params = "no default model configured"
@@ -421,30 +814,76 @@ def _safety_two_step_impl(
             "Based on the user's query, fill in the params dict. "
             "Return ONLY the params object, nothing else."
         )
-        try:
-            messages = (
-                [SystemMessage(content=params_prompt)] + _user_messages(state)
-            )
-            parsed_params = default_model.with_structured_output(ToolParams).invoke(
-                messages
-            )
-            if isinstance(parsed_params, ToolParams):
-                params_dict = dict(parsed_params.params or {})
-            elif isinstance(parsed_params, dict):
-                params_dict = dict(ToolParams(**parsed_params).params or {})
-            else:
+        messages = (
+            [SystemMessage(content=params_prompt)] + _user_messages(state)
+        )
+        parsed_params, params_attempts = _invoke_with_fallback_chain(
+            initial_model=default_model,
+            model_lookup=model_lookup,
+            schema=ToolParams,
+            messages=messages,
+        )
+        new_attempts.extend(params_attempts)
+        if isinstance(parsed_params, ToolParams):
+            params_dict = dict(parsed_params.params or {})
+        elif parsed_params is None:
+            # Params walk failed. Defensive-routing mode → emit
+            # ``core:fallback_exhausted``. Legacy mode → fall back to an
+            # empty params dict and stash the chosen-tool selection (best
+            # effort; matches legacy ``llm/safety.py:L129``).
+            if model_lookup is not None:
+                fallback_exhausted = True
                 params_dict = {}
                 error_params = (
-                    "params returned unexpected type: "
-                    f"{type(parsed_params).__name__}"
+                    f"params fallback_chain exhausted; attempts="
+                    f"{len(params_attempts)}"
                 )
-        except Exception as exc:  # noqa: BLE001 — fallback parity
-            error_params = f"{type(exc).__name__}: {exc}"
+            else:
+                params_dict = {}
+                if params_attempts:
+                    error_params = (
+                        f"{params_attempts[-1].error_type}: "
+                        f"{params_attempts[-1].error_msg}"
+                    )
+                else:
+                    error_params = "LLM returned unparseable response"
+                logger.warning(
+                    "safety_two_step: params call failed; "
+                    "returning empty params (%s)",
+                    error_params,
+                )
+        else:  # safety net
             params_dict = {}
-            logger.warning(
-                "safety_two_step: params call failed; returning empty params (%s)",
-                error_params,
+            error_params = (
+                "params returned unexpected type: "
+                f"{type(parsed_params).__name__}"
             )
+
+    if fallback_exhausted:
+        entry = AuditEntry(
+            tool_name="safety_two_step",
+            params={
+                "selected_tool": route.tool,
+                "safe": True,
+                "step": "params",
+                "fallback_exhausted": True,
+            },
+            result_summary=(
+                f"safety_two_step -> params fallback_chain exhausted "
+                f"for tool={route.tool}"
+            ),
+            thread_id=thread_id,
+            user_decision_for_destructive_tools=None,
+        )
+        return {
+            "audit_trail": [entry],
+            "messages": [
+                _fallback_exhausted_message(
+                    prior_attempts + new_attempts, state
+                )
+            ],
+            "routing_attempts": prior_attempts + new_attempts,
+        }
 
     selection = ToolSelection(
         safe=True,
@@ -456,6 +895,8 @@ def _safety_two_step_impl(
         summary_bits.append(f"router_error={error_router}")
     if error_params:
         summary_bits.append(f"params_error={error_params}")
+    if new_attempts:
+        summary_bits.append(f"routing_attempts={len(new_attempts)}")
     entry = AuditEntry(
         tool_name="safety_two_step",
         params={
@@ -468,10 +909,13 @@ def _safety_two_step_impl(
         thread_id=thread_id,
         user_decision_for_destructive_tools=None,
     )
-    return {
+    update = {
         "audit_trail": [entry],
         "messages": [_selection_stash(selection)],
     }
+    if new_attempts:
+        update["routing_attempts"] = prior_attempts + new_attempts
+    return update
 
 
 safety_two_step = RunnableLambda(_safety_two_step_impl)

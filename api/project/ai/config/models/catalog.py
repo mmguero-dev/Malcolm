@@ -39,7 +39,7 @@ class ModelDef:
 
     __slots__ = ('name', 'description', 'provider', 'langchain_provider',
                  'connection', 'model', 'max_tokens', 'structured_output',
-                 'optional', 'raw')
+                 'optional', 'fallback_chain', 'raw')
 
     def __init__(self, data):
         self.raw = data
@@ -52,6 +52,15 @@ class ModelDef:
         self.max_tokens = int(data.get('max_tokens', 512))
         self.structured_output = data.get('structured_output', 'json')
         self.optional = data.get('optional', False)
+        # M2-I2-04: defensive-routing fallback chain (ADR-007). Optional list
+        # of model IDs to try in order when this card's structured-output
+        # invocation fails. Loader validates every ID against the catalog at
+        # discovery time (see ``_validate_fallback_chain``).
+        raw_chain = data.get('fallback_chain')
+        if raw_chain is None:
+            self.fallback_chain = []
+        else:
+            self.fallback_chain = list(raw_chain)
 
     @property
     def url(self):
@@ -93,8 +102,15 @@ class ModelCatalog:
         self._models = {}
         self._default_model = default_model
         self._discover(directory or _YAML_DIR)
+        # M2-I2-04: cross-card validation. Must happen after all cards have
+        # been loaded so chain entries can reference any card discovered in
+        # the same pass.
+        self._validate_fallback_chains()
 
     def _discover(self, directory):
+        # Track origin path per model name so cross-card validation errors
+        # can point back to the offending YAML file.
+        self._model_paths = {}
         for path in sorted(glob.glob(os.path.join(directory, '*.yml'))):
             try:
                 with open(path, 'r') as f:
@@ -108,7 +124,46 @@ class ModelCatalog:
             resolved = resolve_env_recursive(raw)
             model_def = ModelDef(resolved)
             self._models[model_def.name] = model_def
+            self._model_paths[model_def.name] = path
             logger.debug("Loaded model: %s (%s)", model_def.name, path)
+
+    def _validate_fallback_chains(self):
+        """Validate every model's ``fallback_chain`` entries against the catalog.
+
+        Runs once after ``_discover`` completes (so forward-references are
+        legal). For each card with a non-empty chain, every entry must be a
+        known model ID and must not be the card itself (a card may not
+        directly fallback to itself; longer cycles are not detected here —
+        the runtime cap in ``agent/safety._invoke_with_fallback_chain``
+        bounds chain walks at 5 attempts regardless).
+
+        Raises ``ValueError`` on the first unknown / self-referential entry.
+        """
+        known_ids = set(self._models.keys())
+        for name, model_def in self._models.items():
+            chain = model_def.fallback_chain
+            if not chain:
+                continue
+            path = self._model_paths.get(name, '<unknown>')
+            for entry in chain:
+                if not isinstance(entry, str) or not entry:
+                    raise ValueError(
+                        f"Model card {path!r} has invalid fallback_chain "
+                        f"entry {entry!r}; entries must be non-empty model "
+                        f"ID strings."
+                    )
+                if entry == name:
+                    raise ValueError(
+                        f"Model card {path!r} fallback_chain contains "
+                        f"self-reference {entry!r}; a card may not fallback "
+                        f"to itself."
+                    )
+                if entry not in known_ids:
+                    raise ValueError(
+                        f"Model card {path!r} fallback_chain references "
+                        f"unknown model ID {entry!r}; known IDs: "
+                        f"{sorted(known_ids)!r}"
+                    )
 
     @staticmethod
     def _validate_langchain_provider(raw, path):

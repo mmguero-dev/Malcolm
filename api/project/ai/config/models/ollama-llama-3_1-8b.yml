@@ -13,3 +13,11 @@ connection:
 model: ${OLLAMA_MODEL:-llama3.1:8b}
 max_tokens: 512
 structured_output: json
+
+# M2-I2-04 (ADR-007): defensive routing fallback chain. When this model's
+# structured-output call fails (parse error, empty response per LangChain
+# Issue #36349, or .invoke() throw), the agent's safety branches walk this
+# chain in order, trying each model until one parses cleanly or the chain
+# (capped at 5 attempts total) exhausts.
+fallback_chain:
+  - anthropic-claude-haiku
