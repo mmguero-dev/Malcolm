@@ -95,13 +95,45 @@ Anchors
   (Option C — path-rewriting table in this module).
 * Legacy parity reference: ``agent/loop.py:L259-L270`` (substitution)
   and ``L110-L118`` (allowlist enforcement).
+
+Investigation export (M2-I2-06)
+-------------------------------
+:func:`export_investigation` is a stateless projection from
+:attr:`project.ai.agent.state.AgentState.investigation` (the
+:class:`InvestigationDelta` IR) into the same markdown shape the
+legacy ``agent/loop.py:_export_investigation`` (L151-L202) wrote.
+Two step-end concerns of the workflow runtime live in this module:
+the per-step planner (``execute_step``) and the workflow-end
+markdown projection (``export_investigation``).
+
+Contract:
+
+* Drop directory is the value of the ``MALCOLM_INVESTIGATIONS_DIR``
+  env var. Empty (or unset) disables the projection — the function
+  returns ``None`` without touching the filesystem. Matches the
+  legacy behaviour (``loop.py:L145``).
+* No additional env-var gate. Default-on per OQ-006 (Option A).
+* Filename + body format match the legacy byte-for-byte modulo the
+  timestamp fields. See :func:`export_investigation` for the
+  per-field projection from :class:`InvestigationDelta`.
+* MCP ``list_investigations`` and ``get_investigation`` tools
+  (``mcp/malcolm_server.py:L358,L383``) continue to read from the
+  same on-disk directory unchanged.
+
+Wired into the graph at ``agent/graph.py:_workflow_advance`` — the
+projection fires only when the run is about to terminate (i.e.,
+when :func:`_route_from_workflow_advance` would return ``END``),
+so the markdown drop happens once per investigation.
 """
 from __future__ import annotations
 
+import datetime as _datetime
 import logging
+import os
 import re
 from typing import Any
 
+from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from project.ai.agent.state import (
@@ -115,6 +147,7 @@ from project.ai.agent.workflows import WorkflowRegistry
 
 __all__ = [
     "execute_step",
+    "export_investigation",
     "LEGACY_FIELD_MAPPING",
 ]
 
@@ -414,3 +447,186 @@ def execute_step(
         "workflow_ctx": updated_ctx,
         "audit_trail": [audit],
     }
+
+
+# ---------------------------------------------------------------------------
+# Investigation export projection (M2-I2-06).
+# ---------------------------------------------------------------------------
+
+
+#: Default fallback for the ``query`` heading when neither
+#: ``investigation.metadata["query"]`` nor a ``HumanMessage`` in
+#: ``state.messages`` supplies a value. Mirrors the legacy intent.
+_UNKNOWN_QUERY = "Unknown query"
+
+
+def _resolve_query(state: AgentState) -> str:
+    """Source the investigation's query string.
+
+    Fallback chain:
+
+    1. ``state.investigation.metadata["query"]`` if present and truthy.
+    2. The most recent :class:`HumanMessage` in ``state.messages``
+       (newest-first walk).
+    3. The literal ``"Unknown query"`` sentinel.
+    """
+    inv = state.investigation
+    if inv is not None:
+        meta_q = inv.metadata.get("query")
+        if isinstance(meta_q, str) and meta_q:
+            return meta_q
+
+    for msg in reversed(state.messages):
+        if isinstance(msg, HumanMessage):
+            content = msg.content
+            if isinstance(content, str) and content:
+                return content
+            # ``content`` can be a list of dicts/blocks for multimodal
+            # messages; coerce to a string representation if needed.
+            if content:
+                return str(content)
+    return _UNKNOWN_QUERY
+
+
+def _safe_query_for_filename(query: str) -> str:
+    """Match the legacy ``loop.py:L157`` filename-sanitisation."""
+    sanitized = "".join(
+        c if c.isalnum() or c in " -_" else "" for c in query
+    )[:50].strip().replace(" ", "_")
+    return sanitized
+
+
+def _render_markdown(state: AgentState, query: str) -> str:
+    """Project ``state.investigation`` into the legacy markdown shape.
+
+    Mirrors the heading layout of
+    ``agent/loop.py:_export_investigation`` (L161-L196):
+
+    * ``# Investigation: {query}``
+    * ``**Date:**`` / ``**Model:**`` / ``**Steps:**``
+    * ``## URLs`` (when ``artifacts['urls']`` is non-empty)
+    * ``## Extracted Data`` (the rest of ``artifacts``)
+    * ``## Steps`` -> one ``### Step N`` per finding
+
+    A ``## Summary`` section is emitted only when
+    ``investigation.summary`` is non-empty (legacy had no summary
+    field — preserved as an additive header so existing analyst
+    handoff scripts that parse the legacy headings keep matching).
+    """
+    inv = state.investigation or InvestigationDelta()
+    metadata = inv.metadata or {}
+    artifacts = inv.artifacts or {}
+    findings = inv.findings or []
+
+    model_used = str(metadata.get("model_used", "") or "")
+    step_count = metadata.get("step_count")
+    if not isinstance(step_count, int):
+        step_count = len(findings)
+
+    date_str = str(
+        metadata.get("exported_at")
+        or metadata.get("started_at")
+        or _datetime.datetime.now().isoformat()
+    )
+
+    lines: list[str] = [
+        f"# Investigation: {query}",
+        "",
+        f"**Date:** {date_str}",
+        f"**Model:** {model_used}",
+        f"**Steps:** {step_count}",
+        "",
+    ]
+
+    if inv.summary:
+        lines.append("## Summary")
+        lines.append(inv.summary)
+        lines.append("")
+
+    urls_artifact = artifacts.get("urls")
+    if urls_artifact:
+        lines.append("## URLs")
+        if isinstance(urls_artifact, dict):
+            for key, url in urls_artifact.items():
+                lines.append(f"- [{key}]({url})")
+        elif isinstance(urls_artifact, list):
+            for entry in urls_artifact:
+                lines.append(f"- {entry}")
+        lines.append("")
+
+    # ``## Extracted Data`` carries every artifact key except ``urls``
+    # (rendered above) — mirrors the legacy ``state.extracted`` shape.
+    extracted_keys = [k for k in artifacts.keys() if k != "urls"]
+    if extracted_keys:
+        lines.append("## Extracted Data")
+        for key in extracted_keys:
+            values = artifacts[key]
+            if isinstance(values, list):
+                lines.append(
+                    f"- **{key}:** {', '.join(str(v) for v in values)}"
+                )
+            else:
+                lines.append(f"- **{key}:** {values}")
+        lines.append("")
+
+    lines.append("## Steps")
+    lines.append("")
+    for idx, finding in enumerate(findings, start=1):
+        lines.append(f"### Step {idx}")
+        lines.append(str(finding))
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def export_investigation(
+    state: AgentState,
+    export_dir: str | None = None,
+) -> str | None:
+    """Project ``state.investigation`` into a markdown file on disk.
+
+    Stateless projection — does not mutate ``state``. Returns the
+    written filepath, or ``None`` when the projection is skipped
+    (empty / unset ``export_dir``).
+
+    Parameters
+    ----------
+    state:
+        The :class:`AgentState` whose ``investigation`` field is the
+        projection source.
+    export_dir:
+        Target directory. Empty string or ``None`` disables the
+        projection (matches legacy ``loop.py:L145`` — ``if
+        investigation and export_dir``). Caller typically passes
+        ``os.environ.get("MALCOLM_INVESTIGATIONS_DIR", "")``.
+
+    Behaviour
+    ---------
+    * Filename: ``{timestamp}_{safe_query}.md`` where ``timestamp =
+      datetime.datetime.now().strftime("%Y%m%d-%H%M%S")`` (local time
+      — legacy used local, preserved) and ``safe_query`` is the
+      legacy sanitisation (first 50 alphanumeric + space/dash/
+      underscore chars, spaces → ``_``).
+    * Body: rendered by :func:`_render_markdown`. See that function
+      for the per-field projection from :class:`InvestigationDelta`.
+    * MCP read tools (``list_investigations`` /
+      ``get_investigation``) read from this same directory — no
+      tool edits needed.
+    """
+    if not export_dir:
+        return None
+
+    query = _resolve_query(state)
+    safe_query = _safe_query_for_filename(query)
+    timestamp = _datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    filename = f"{timestamp}_{safe_query}.md"
+
+    os.makedirs(export_dir, exist_ok=True)
+    filepath = os.path.join(export_dir, filename)
+
+    body = _render_markdown(state, query)
+    with open(filepath, "w") as f:
+        f.write(body)
+
+    logger.info("Investigation exported to %s", filepath)
+    return filepath
