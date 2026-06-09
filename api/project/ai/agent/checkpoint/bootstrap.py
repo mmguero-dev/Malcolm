@@ -1,0 +1,156 @@
+"""Idempotent bootstrap for the Malcolm AI LangGraph checkpoint index.
+
+Invoked at API-container start when AI_CHECKPOINT_BOOTSTRAP_ON_START=true.
+
+Actions (both idempotent):
+  1. PUT /_index_template/{prefix}  (OpenSearch upserts)
+  2. If {prefix}-000001 does not exist, create it.
+
+Exit code 0 on success or on any expected "already exists" race; non-zero on
+hard failure (auth, network, malformed template).
+
+Refs: prop-langgraph-0513 P2.2; iteration plan M1-I2-02.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sys
+from pathlib import Path
+
+from opensearchpy import OpenSearch
+from opensearchpy.exceptions import RequestError, TransportError
+
+LOG = logging.getLogger("ai.checkpoint.bootstrap")
+
+TEMPLATE_JSON_PATH = Path(__file__).parent / "index_template.json"
+
+
+def _parse_curlrc(path: str) -> dict:
+    """Inline parser for the small subset of curlrc we need.
+
+    Mirrors malcolm_utils.ParseCurlFile semantics for ``user: "u:p"`` and bare
+    ``insecure`` lines. Used when malcolm_utils is not on PYTHONPATH (e.g. in
+    test envs or standalone invocation).
+    """
+    result = {"user": None, "password": None, "insecure": False}
+    if not path or not os.path.isfile(path):
+        return result
+    item_re = re.compile(r"^([^\s:=]+)((\s*[:=]?\s*)(.*))?$")
+    with open(path, "r") as f:
+        lines = [x.strip().lstrip("-") for x in f.readlines() if not x.startswith("#")]
+    for line in lines:
+        m = item_re.match(line)
+        if not m:
+            continue
+        key = m.group(1)
+        value = (m.group(4) or "").strip().strip('"')
+        if key == "user" and ":" in value:
+            u, p = value.split(":", 1)
+            result["user"] = u
+            result["password"] = p
+        elif key == "insecure":
+            result["insecure"] = True
+        elif key in ("user", "password"):
+            result[key] = value
+    return result
+
+
+def _get_creds(creds_file: str) -> dict:
+    """Prefer malcolm_utils.ParseCurlFile if importable, else inline parser."""
+    try:
+        sys.path.insert(0, "/usr/local/bin")  # container path for malcolm_utils
+        import malcolm_utils  # type: ignore
+
+        raw = malcolm_utils.ParseCurlFile(creds_file)
+        return {
+            "user": raw.get("user") or None,
+            "password": raw.get("password") or None,
+            "insecure": bool(raw.get("insecure") == "" and "insecure" in raw)
+            or bool(raw.get("insecure")),
+        }
+    except Exception:
+        return _parse_curlrc(creds_file)
+
+
+def _build_client() -> tuple[OpenSearch, str]:
+    url = os.environ.get("OPENSEARCH_URL", "https://opensearch:9200")
+    creds_file = os.environ.get(
+        "OPENSEARCH_CREDS_CONFIG_FILE",
+        "/var/local/curlrc/.opensearch.primary.curlrc",
+    )
+    ssl_verify_env = os.environ.get("OPENSEARCH_SSL_CERTIFICATE_VERIFICATION", "false")
+    ssl_verify = ssl_verify_env.lower() == "true"
+
+    creds = _get_creds(creds_file)
+    kwargs: dict = {"hosts": [url]}
+    if url.startswith("https://"):
+        kwargs["verify_certs"] = ssl_verify and not creds.get("insecure")
+        kwargs["ssl_assert_hostname"] = False
+        kwargs["ssl_show_warn"] = False
+    if creds.get("user"):
+        kwargs["http_auth"] = (creds["user"], creds["password"])
+
+    LOG.info(
+        "Bootstrap client: url=%s verify_certs=%s user=%s",
+        url,
+        kwargs.get("verify_certs"),
+        creds.get("user"),
+    )
+    return OpenSearch(**kwargs), url
+
+
+def _put_template(client: OpenSearch, prefix: str) -> None:
+    body = json.loads(TEMPLATE_JSON_PATH.read_text())
+    # Rewrite index_patterns to match the configured prefix so the same module
+    # can bootstrap smoke/test prefixes without editing the JSON.
+    body["index_patterns"] = [f"{prefix}-*"]
+    resp = client.indices.put_index_template(name=prefix, body=body)
+    LOG.info("PUT _index_template/%s -> %s", prefix, resp)
+
+
+def _ensure_index(client: OpenSearch, prefix: str) -> None:
+    index = f"{prefix}-000001"
+    if client.indices.exists(index=index):
+        LOG.info("Index %s already exists; no-op", index)
+        return
+    try:
+        resp = client.indices.create(index=index)
+        LOG.info("Created index %s -> %s", index, resp)
+    except RequestError as e:
+        # Race against a concurrent bootstrap. Treat resource_already_exists as no-op.
+        info = getattr(e, "info", {}) or {}
+        err = (info.get("error") or {}) if isinstance(info, dict) else {}
+        err_type = err.get("type") if isinstance(err, dict) else None
+        if e.status_code == 400 and err_type == "resource_already_exists_exception":
+            LOG.info("Index %s created concurrently; no-op", index)
+            return
+        raise
+
+
+def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    prefix = os.environ.get("AI_CHECKPOINT_INDEX_PREFIX", "malcolm_ai_checkpoints")
+    LOG.info("Starting checkpoint-index bootstrap for prefix=%s", prefix)
+    try:
+        client, url = _build_client()
+        _put_template(client, prefix)
+        _ensure_index(client, prefix)
+    except TransportError as e:
+        LOG.error("OpenSearch transport error: %s", e)
+        return 2
+    except Exception as e:  # noqa: BLE001
+        LOG.exception("Bootstrap failed: %s", e)
+        return 1
+    LOG.info("Bootstrap complete for prefix=%s", prefix)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

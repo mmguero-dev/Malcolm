@@ -9,6 +9,9 @@ services:
              'langchain-anthropic>=0.3,<0.4' 'langchain-ollama>=0.3,<0.4'
              'langchain-openai>=0.3,<0.4' 'langchain-mcp-adapters>=0.2.0,<0.2.2'
              'opentelemetry-sdk>=1.27,<2.0' 'opentelemetry-exporter-otlp>=1.27,<2.0' 2>/dev/null;
+             if [ \"$$AI_CHECKPOINT_BOOTSTRAP_ON_START\" = \"true\" ]; then
+               PYTHONPATH=/malcolm/api python -m project.ai.agent.checkpoint.bootstrap 2>&1 || exit 1;
+             fi;
              gunicorn --bind 0:5000 --chdir /malcolm/api manage:app"
     volumes:
     - type: bind
@@ -19,6 +22,7 @@ services:
     - AI_DEFAULT_MODEL=llama-3_2-3b
     - AI_SAFETY_MODE=single
     - AI_AUDIT_ENABLED=true
+    - AI_CHECKPOINT_BOOTSTRAP_ON_START=false
     - OLLAMA_URL=http://172.19.0.1:11434
     - PYTHONPATH=/usr/src/app
 
