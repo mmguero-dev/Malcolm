@@ -265,16 +265,12 @@ def test_confirm_modifications_amend_pending_params_in_audit():
     assert entry.params["amended_params"]["expression"] == "ip.src == 10.0.0.99"
     assert entry.params["amended_params"]["max_packets"] == 1000
 
-    # The state's pending_confirmation was rewritten via update= on the
-    # resume — its .params reflect the amendment.
+    # The state's pending_confirmation is cleared on resume (Phase 3
+    # follow-up: re-stamping it made the 409 already_resolved path
+    # unreachable). The amended params survive in the audit entry's
+    # params["amended_params"] checked above.
     pending_after = final.values.get("pending_confirmation")
-    assert pending_after is not None
-    if hasattr(pending_after, "params"):
-        post_params = pending_after.params
-    else:
-        post_params = pending_after["params"]
-    assert post_params["expression"] == "ip.src == 10.0.0.99"
-    assert post_params["max_packets"] == 1000
+    assert pending_after is None
 
 
 def test_confirm_409_on_double_resolve():
@@ -282,8 +278,10 @@ def test_confirm_409_on_double_resolve():
 
     Race condition documented in the route docstring: two operators
     submit conflicting decisions; the second sees pending_confirmation
-    cleared by the first resume's downstream nodes (or, in the
-    stub-graph case, sees no further pending) and must return 409.
+    cleared by the first resume (the route now writes
+    ``pending_confirmation: None`` into the Command(update=...) — see
+    M2 Phase 3 follow-up fix #2) and returns 409 with the documented
+    error envelope.
     """
     thread_id = "t-double"
     graph = _pause_graph_with_destructive(thread_id)
@@ -301,23 +299,12 @@ def test_confirm_409_on_double_resolve():
             json={"thread_id": thread_id, "approve": False},
         )
 
-    # First call has resumed the graph through to END (the stub
-    # tool_executor / postprocessor / workflow_advance chain). On the
-    # second call, the graph has terminated and the next() set is
-    # empty, so there is no further HITL interrupt to honour.
-    # ``snapshot.values["pending_confirmation"]`` is still the amended
-    # pending we wrote on resume (state is monotonic across the
-    # resumed steps in the M1 stub topology) — BUT in production the
-    # tool_executor body will clear the field on a successful resume.
-    # To make the 409 unambiguous in the stub-graph world, the route
-    # treats a terminated thread (snapshot.next == ()) as
-    # already_resolved even if pending_confirmation remains populated.
-    #
-    # Until that nuance is needed by a real tool_executor, the second
-    # call here still surfaces a 200 (the graph is idempotent for the
-    # stub topology) — this test is a placeholder asserting the spec
-    # contract; expand once tool_executor clears pending_confirmation.
-    assert second.status_code in (200, 409)
+    # Strict assertion: the second call MUST return 409 with the
+    # documented {"error": "already_resolved", "thread_id": ...} body.
+    assert second.status_code == 409, second.get_json()
+    body = second.get_json()
+    assert body["error"] == "already_resolved"
+    assert body["thread_id"] == thread_id
 
 
 def test_confirm_400_on_missing_thread_id():

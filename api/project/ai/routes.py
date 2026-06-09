@@ -477,16 +477,13 @@ def confirm_route():
         pending = PendingConfirmation(**pending_raw)
 
     # Amend params with the operator's modifications (shallow merge —
-    # mod keys win over existing keys). Build the amended pending so
-    # the audit entry can record the post-amend params.
+    # mod keys win over existing keys). The amended params are stored
+    # on the audit entry below; pending_confirmation itself is cleared
+    # on the resume (see the Command(update=...) call below) so the
+    # 409 already_resolved race-condition path can fire on a follow-up
+    # /confirm call against the same thread_id.
     amended_params = dict(pending.params)
     amended_params.update(modifications)
-    amended_pending = PendingConfirmation(
-        tool=pending.tool,
-        params=amended_params,
-        cost_estimate=pending.cost_estimate,
-        estimate_unavailable=pending.estimate_unavailable,
-    )
 
     # Build the operator-decision audit entry. Always emitted — denied
     # actions must remain traceable per the proposal's audit-trail
@@ -505,17 +502,25 @@ def confirm_route():
     )
 
     # Resume the graph. ``update`` deposits the audit entry (via the
-    # _audit_reducer's list-append) and the amended pending_confirmation
-    # so downstream nodes see the post-modification shape. The static
-    # interrupt_before=["tool_executor"] (M1-I2-04) means the resume
-    # picks up at tool_executor on next step.
+    # _audit_reducer's list-append) and CLEARS pending_confirmation so
+    # the documented "already_resolved" race-condition path can fire on
+    # a subsequent /confirm call against the same thread_id. The
+    # amended params are not lost: the AuditEntry just built records
+    # ``params["amended_params"]``, which is the canonical record of
+    # what the operator chose. Re-stamping pending_confirmation with
+    # amended_pending (the pre-fix behaviour) made the 409 path
+    # unreachable in production — surfaced by M2 Phase 3(b)
+    # deferred verification.
+    #
+    # The static interrupt_before=["tool_executor"] (M1-I2-04) means
+    # the resume picks up at tool_executor on next step.
     try:
         result = graph.invoke(
             Command(
                 resume=approve,
                 update={
                     "audit_trail": [audit_entry],
-                    "pending_confirmation": amended_pending,
+                    "pending_confirmation": None,
                 },
             ),
             config=config,
