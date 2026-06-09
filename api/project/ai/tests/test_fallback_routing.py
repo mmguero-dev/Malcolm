@@ -320,20 +320,6 @@ def test_catalog_loads_ollama_fallback_chain():
 # ===========================================================================
 
 
-@pytest.mark.xfail(
-    reason=(
-        "Production defect surfaced by M2-I2-07: "
-        "_invoke_with_fallback_chain does NOT deduplicate models when the "
-        "fallback_chain includes duplicates (whether the primary repeats "
-        "or a fallback ID repeats). Today the walk attempts the same "
-        "model multiple times — exactly the retry-storm the spec warns "
-        "against. Production-side fix (track attempted model IDs in a "
-        "set during the walk and skip re-attempts) is out of scope for "
-        "this test-coverage-only issue per M2-I2-07 scope discipline #9. "
-        "Once production fix lands, remove xfail."
-    ),
-    strict=True,
-)
 def test_fallback_chain_skips_duplicate_models(_patch_fallback_lookup):
     """Asserts the chain walks **at most once** through each model.
 
@@ -355,8 +341,7 @@ def test_fallback_chain_skips_duplicate_models(_patch_fallback_lookup):
     attempts in ``routing_attempts`` is therefore 2 (one per distinct
     model), not 4.
 
-    This is the retry-storm guard the spec requires. The test currently
-    XFAILS — production code does NOT dedupe — see xfail reason above.
+    This is the retry-storm guard the spec requires.
     """
     primary = _FakeModel("m-primary", RuntimeError("primary down"))
     fb_b = _FakeModel("m-b", RuntimeError("b-down"))

@@ -264,13 +264,24 @@ def _invoke_with_fallback_chain(
         )
         chain_ids = chain_ids[: _FALLBACK_CHAIN_CAP - 1]
 
-    # Build the ordered (model_id, model) walk.
-    walk: list[tuple[str, BaseChatModel | None]] = [
-        (_model_id_for(initial_model), initial_model)
-    ]
+    # Build the ordered (model_id, model) walk. Dedup against already-seen
+    # model IDs (silently) so a card that mis-declares its fallback_chain —
+    # whether by self-referencing the primary or repeating a fallback ID —
+    # can't induce a retry-storm. Each distinct model is attempted at most
+    # once per walk; duplicates are dropped before invocation. The card's
+    # YAML is the audit surface for the declared chain, so per-skip audit
+    # entries would be redundant noise.
+    seen: set[str] = set()
+    walk: list[tuple[str, BaseChatModel | None]] = []
+    initial_id = _model_id_for(initial_model)
+    walk.append((initial_id, initial_model))
+    seen.add(initial_id)
     for fallback_id in chain_ids:
+        if fallback_id in seen:
+            continue
         resolved = model_lookup(fallback_id) if model_lookup is not None else None
         walk.append((fallback_id, resolved))
+        seen.add(fallback_id)
 
     for model_id, model in walk:
         if model is None:
