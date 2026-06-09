@@ -188,6 +188,39 @@ The following patches were not present in the proposal at Phase 7 stabilization 
 
 ---
 
+## Patch 11: Proposal P1.1 — bump entire langchain-* + langgraph ecosystem to 1.x (supersedes Patch 7)
+
+**Affected file**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
+**Section**: line 213 (P1.1 dependency pin list — same line as Patch 7)
+**Discovered**: M2-I1-03 execution, 2026-06-08 (commit `7ed27171`); pin landed in `M2-I1` integration commit `bd2b4022`.
+
+**Issue (supersedes Patch 7's analysis)**: Patch 7 proposed changing the `langchain-mcp-adapters` pin window to `>=0.2.0,<0.2.2`, on the belief that 0.2.0/0.2.1 worked with the proposal's `langchain-core>=0.3,<0.4`. Closer M2 investigation showed that window is *also* unusable: adapter 0.2.0 fails at import (`ModuleNotFoundError: langchain_core.messages.content`), and adapter 0.2.1 requires `langchain-core>=1.0.0`. Furthermore, `langgraph>=0.3,<0.4` itself pins `langchain-core<0.4`, so no single combination of the proposal's stated pin set is satisfiable. The only viable resolution is to **bump the entire langchain-* ecosystem (plus `langgraph`) to 1.x** — at which point the resolver lands on the proposal's *original* adapter window (`>=0.2.2,<0.3`, specifically 0.2.2) and Patch 7 becomes moot.
+
+**Action (applied at `bd2b4022`)**: rewrite the P1.1 pin block in the proposal as:
+
+```
+langgraph>=1.0,<2
+langchain>=1.0,<2
+langchain-core>=1.0,<2
+langchain-anthropic>=1.0,<2
+langchain-ollama>=1.0,<2
+langchain-openai>=1.0,<2
+langchain-mcp-adapters>=0.2.2,<0.3     # ← back to proposal's original window
+```
+
+This **supersedes Patch 7** (the `langchain-mcp-adapters>=0.2.0,<0.2.2` window is not viable in any configuration — strike Patch 7 from the proposal-text revision when applying these patches).
+
+**Verification before commit**: full M1 host-runnable test suite — 126/126 green against the bumped pin set (21 `test_state_reducers.py` + 90 `test_model_card_schema.py` + 7 `test_graph_topology.py` + 8 live-OpenSearch `test_opensearch_saver.py`). `agent/mcp_client.py`, `agent/tools.py`, and `agent/middleware/pagination.py` all import cleanly against the new pins. LangGraph 1.0 release notes (2025-10-22) state "no breaking changes" in the core `StateGraph`/`BaseCheckpointSaver` API surface; the only deprecation relevant to us (`create_react_agent`) is not in use anywhere in this fork.
+
+**Implications for other patches**:
+- **Patch 7** is superseded — strike from the proposal-text revision.
+- **Patch 10** (saver clarifications) is unaffected — the `BaseCheckpointSaver` contract is unchanged in langgraph 1.x.
+- **Patches 8, 9** are unaffected.
+
+**Land via**: next proposal-text revision (same MR as Patches 1–6 if Phase 8 hasn't run yet; otherwise the next opening).
+
+---
+
 ## Patch 10: Proposal P2.2 — `OpenSearchSaver` builder + `version` field semantics
 
 **Affected file**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
@@ -214,12 +247,13 @@ The following patches were not present in the proposal at Phase 7 stabilization 
 | 4 | `proposals/README.md` (lines 3–5, 17–30) | Rewrite intro + structure to point at vendored SOP | Same MR |
 | 5 | `rafe-notes.md:7` | Strike `any-llm gateway` item | Same MR |
 | 6 | `sops/.../malcolm-fork-sop-recreation-2026-05-08/` (entire tree) | `git rm -r` per OQ-8 | Same MR |
-| 7 | Proposal P1.1 (line 213) — `langchain-mcp-adapters` pin window | Change to `>=0.2.0,<0.2.2` | Next proposal-text revision |
+| 7 | ~~Proposal P1.1 (line 213) — `langchain-mcp-adapters` pin window~~ | **SUPERSEDED by Patch 11** — the proposed `>=0.2.0,<0.2.2` window is also unusable | — |
 | 8 | Proposal P2.1 (lines 238–243) — `langchain_provider` values | Use `langchain_*` prefix; absorb singular-`investigation` footnote | Next proposal-text revision |
 | 9 | Proposal P2.3 (lines 274–287) — `workflow_step_planner → safety_gate` edge | Diagram explicitly OR re-route in M2-I2-01 | After M2-I2-01 decision |
 | 10 | Proposal P2.2 (lines 262–273) — saver DI + `version` semantics + rollover note | Clarify | Next proposal-text revision |
+| 11 | Proposal P1.1 (line 213) — bump langchain-* + langgraph to 1.x; restore `>=0.2.2,<0.3` adapter window | Replace pin block | Next proposal-text revision (applied at integration commit `bd2b4022`) |
 
-Patches 1–6 are stabilization-time edits; patches 7–10 are execution-time discoveries. No cross-session coordination required. No defer-with-rationale patches.
+Patches 1–6 are stabilization-time edits; patches 7–11 are execution-time discoveries (with Patch 11 superseding Patch 7). No cross-session coordination required. No defer-with-rationale patches.
 
 ## Exit criteria — SOP Phase 7
 
