@@ -53,7 +53,12 @@ from project.ai.agent.state import (
     InvestigationDelta,
     WorkflowContext,
 )
-from project.ai.agent.workflow_executor import execute_step, export_investigation
+from project.ai.agent.workflow_executor import (
+    enforce_allowlist,
+    execute_step,
+    export_investigation,
+)
+from project.ai.llm.safety import ToolSelection
 
 
 logger = logging.getLogger(__name__)
@@ -193,6 +198,17 @@ def _tool_selector(state: AgentState) -> dict[str, Any]:
         tool_name = str(stash.get("tool", "unknown"))
         raw_params = stash.get("params")
         params = dict(raw_params) if isinstance(raw_params, dict) else {}
+
+    # M2-I2-08: enforce the workflow step's ``tools=[...]`` allowlist
+    # before destructive detection. ``enforce_allowlist`` is a no-op when
+    # ``workflow_ctx`` is None (single-step mode) or no allowlist is
+    # stashed; in workflow mode it replaces an out-of-allowlist
+    # ``ToolSelection`` with ``tool="unknown"`` carrying a rejection
+    # reason on ``params["reason"]``. Closes the M2-I2-05 hand-off.
+    selection = ToolSelection(safe=True, tool=tool_name, params=params)
+    enforced = enforce_allowlist(selection, state)
+    tool_name = enforced.tool
+    params = dict(enforced.params or {})
 
     pending = detect_destructive(tool_name, params, state)
 

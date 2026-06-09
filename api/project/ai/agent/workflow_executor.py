@@ -143,10 +143,12 @@ from project.ai.agent.state import (
     WorkflowContext,
 )
 from project.ai.agent.workflows import WorkflowRegistry
+from project.ai.llm.safety import ToolSelection
 
 
 __all__ = [
     "execute_step",
+    "enforce_allowlist",
     "export_investigation",
     "LEGACY_FIELD_MAPPING",
 ]
@@ -447,6 +449,102 @@ def execute_step(
         "workflow_ctx": updated_ctx,
         "audit_trail": [audit],
     }
+
+
+# ---------------------------------------------------------------------------
+# Allowlist enforcement (M2-I2-08).
+# ---------------------------------------------------------------------------
+
+
+def enforce_allowlist(
+    selection: ToolSelection,
+    state: AgentState,
+) -> ToolSelection:
+    """Enforce the current workflow step's ``tools=[...]`` allowlist.
+
+    Closes the M2-I2-05 hand-off: ``execute_step`` stashes
+    ``allowed_tools`` on
+    ``state.workflow_ctx.prev_results[CURRENT_STEP_KEY]["allowed_tools"]``;
+    this helper consumes that stash and either passes the selection
+    through unchanged (when in-allowlist or no constraint applies) or
+    replaces it with a fresh ``ToolSelection(tool="unknown", ...)``
+    carrying a structured rejection reason on ``params["reason"]``.
+
+    Semantics match the legacy ``loop.py:110-118`` pattern: the legacy
+    code *replaces* the LLM-picked tool with the first allowlist entry
+    when there's a mismatch; the LangGraph equivalent rejects-and-
+    replaces with ``tool="unknown"`` because the downstream
+    ``tool_executor`` (M3 ToolNode body) treats ``unknown`` as a no-op
+    failure rather than auto-picking. This avoids silently executing
+    a tool the user didn't intend — fail loud, not silent.
+
+    Behaviour:
+
+    * If ``state.workflow_ctx`` is ``None`` (single-step mode): pass
+      through unchanged. Single-step mode has no workflow constraint.
+    * If the current-step stash is absent (no
+      ``CURRENT_STEP_KEY`` entry): pass through unchanged. The
+      workflow path is active but the planner stash hasn't been
+      written yet (e.g. M1 stub still active).
+    * If ``allowed_tools`` is an empty list ``[]``: pass through
+      unchanged. An empty allowlist means "no constraint" per the
+      legacy semantics (``loop.py:112``: ``if allowed and decision.tool
+      not in allowed``).
+    * If ``selection.tool`` is in ``allowed_tools``: pass through.
+    * Otherwise: return a fresh ``ToolSelection`` matching the
+      ``_ts_unparseable`` fallback shape used elsewhere — ``safe=True``
+      (this is a routing-failure, not a safety rejection),
+      ``tool="unknown"``, ``params={"reason": "tool <X> not in workflow
+      step allowlist <Y>"}``.
+
+    Parameters
+    ----------
+    selection:
+        The ``ToolSelection`` produced by the upstream safety branch
+        (``safety_single`` / ``safety_two_step``) or unstashed by
+        ``tool_selector`` for the disabled mode.
+    state:
+        Current ``AgentState`` — read-only. The
+        ``workflow_ctx.prev_results[CURRENT_STEP_KEY]`` stash is read
+        to source the allowlist.
+
+    Returns
+    -------
+    ToolSelection
+        Either the original ``selection`` (allowlist passes) or a
+        fresh ``ToolSelection`` carrying a structured rejection reason.
+    """
+    ctx = state.workflow_ctx
+    if ctx is None:
+        return selection
+
+    stash = ctx.prev_results.get(CURRENT_STEP_KEY)
+    if not isinstance(stash, dict):
+        return selection
+
+    allowed_tools = stash.get("allowed_tools")
+    if not isinstance(allowed_tools, list) or not allowed_tools:
+        return selection
+
+    if selection.tool in allowed_tools:
+        return selection
+
+    logger.warning(
+        "enforce_allowlist: tool %r not in workflow step allowlist %r; "
+        "rejecting and replacing with 'unknown'",
+        selection.tool,
+        allowed_tools,
+    )
+    return ToolSelection(
+        safe=True,
+        tool="unknown",
+        params={
+            "reason": (
+                f"tool {selection.tool!r} not in workflow step "
+                f"allowlist {allowed_tools!r}"
+            ),
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
