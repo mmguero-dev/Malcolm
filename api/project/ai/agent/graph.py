@@ -47,6 +47,7 @@ from langgraph.graph.state import CompiledStateGraph
 from project.ai.agent.destructive import detect_destructive
 from project.ai.agent.safety import safety_disabled, safety_single, safety_two_step
 from project.ai.agent.state import AgentState, AuditEntry, WorkflowContext
+from project.ai.agent.workflow_executor import execute_step
 
 
 logger = logging.getLogger(__name__)
@@ -91,20 +92,6 @@ def _stub_audit(
 def _router(state: AgentState) -> dict[str, Any]:
     """No-op state mutation. Routing happens in the conditional edge."""
     return {"audit_trail": [_stub_audit("router", state)]}
-
-
-def _workflow_step_planner(state: AgentState) -> dict[str, Any]:
-    """Stub: record current step_idx for traceability."""
-    step_idx = state.workflow_ctx.step_idx if state.workflow_ctx else 0
-    return {
-        "audit_trail": [
-            _stub_audit(
-                "workflow_step_planner",
-                state,
-                params={"step_idx": step_idx},
-            )
-        ]
-    }
 
 
 def _safety_gate(state: AgentState) -> dict[str, Any]:
@@ -346,7 +333,7 @@ def compile_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     # nodes
     graph.add_node("router", RunnableLambda(_router))
     graph.add_node(
-        "workflow_step_planner", RunnableLambda(_workflow_step_planner)
+        "workflow_step_planner", RunnableLambda(execute_step)
     )
     graph.add_node("safety_gate", RunnableLambda(_safety_gate))
     # Three safety-mode branches (M2-I2-01) — real LLM-call bodies for

@@ -109,14 +109,14 @@ _SINGLE_STEP_FULL = [
 ]
 _WORKFLOW_PRE_INTERRUPT = [
     "router.stub",
-    "workflow_step_planner.stub",
+    "workflow_step_planner",
     "safety_gate.stub",
     "safety_single",
     "tool_selector",
 ]
 _WORKFLOW_FULL_ONE_STEP = [
     "router.stub",
-    "workflow_step_planner.stub",
+    "workflow_step_planner",
     "safety_gate.stub",
     "safety_single",
     "tool_selector",
@@ -192,7 +192,7 @@ def test_workflow_mode_run_routes_through_workflow_step_planner():
     names = _tool_names(snapshot.values["audit_trail"])
     assert names == _WORKFLOW_PRE_INTERRUPT
     # The workflow planner ran before the safety gate (binding M1-I2-04 edge).
-    assert names.index("workflow_step_planner.stub") < names.index("safety_gate.stub")
+    assert names.index("workflow_step_planner") < names.index("safety_gate.stub")
 
 
 def test_workflow_mode_resume_completes_full_chain():
@@ -280,7 +280,7 @@ def test_workflow_loop_terminates_after_all_steps():
     )
     mid_names = _tool_names(mid.values["audit_trail"])
     # workflow_step_planner has run exactly twice by the second pause.
-    assert mid_names.count("workflow_step_planner.stub") == 2
+    assert mid_names.count("workflow_step_planner") == 2
     assert mid.values["workflow_ctx"].step_idx == 1
 
     # Resume the second iteration through to END.
@@ -289,7 +289,7 @@ def test_workflow_loop_terminates_after_all_steps():
     assert final.next == ()  # terminated
     final_names = _tool_names(final.values["audit_trail"])
     # Exactly two workflow_step_planner invocations across the whole run.
-    assert final_names.count("workflow_step_planner.stub") == 2
+    assert final_names.count("workflow_step_planner") == 2
     # step_idx advanced past the end of the steps list.
     assert final.values["workflow_ctx"].step_idx == 2
     # No further workflow_step_planner re-entry after the loop exit.
