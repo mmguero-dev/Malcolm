@@ -9,6 +9,7 @@ Endpoints:
   POST /mapi/ai/v1/intent    — Process a natural language query.
   GET  /mapi/ai/v1/commands  — List available slash commands.
   POST /mapi/ai/v1/workflow  — Run a multi-step workflow.
+  POST /mapi/ai/v1/confirm   — Resume a HITL-paused destructive-tool invocation.
 """
 
 import asyncio
@@ -342,6 +343,228 @@ def execute_route():
         "data": result,
     })
 
+
+# ---------------------------------------------------------------------------
+# HITL confirm endpoint (M2-I2-03)
+#
+# Module-level handle for the compiled LangGraph + its checkpointer-bound
+# saver. Lazily built on first use in production; tests inject a graph
+# compiled against ``MemorySaver`` via :func:`_set_confirm_graph_for_tests`
+# so the suite is hermetic. Lifecycle mirrors ``_ensure_init`` above —
+# import-time-safe, first-call-builds.
+# ---------------------------------------------------------------------------
+
+_confirm_graph = None  # CompiledStateGraph | None
+
+
+def _set_confirm_graph_for_tests(graph) -> None:
+    """Inject a pre-compiled graph for tests; ``None`` clears.
+
+    Tests build a ``compile_graph(MemorySaver())`` and pass it here before
+    exercising ``/confirm``. The production code path (the lazy builder
+    below) is never hit under the test client.
+    """
+    global _confirm_graph
+    _confirm_graph = graph
+
+
+def _get_confirm_graph():
+    """Return the compiled graph used by ``/confirm``.
+
+    In tests this is set by :func:`_set_confirm_graph_for_tests`. In
+    production this lazily builds a graph against ``OpenSearchSaver`` —
+    the OpenSearch client is sourced from the same bootstrap path the
+    rest of the API uses; see ``agent/checkpoint/bootstrap.py``. The lazy
+    builder is deliberately small: a follow-up M3-P6 issue will replace
+    the legacy ``/intent`` and ``/workflow`` handlers with the same
+    graph instance, at which point this singleton becomes shared.
+    """
+    if _confirm_graph is not None:
+        return _confirm_graph
+    # Production path: import lazily so the module is import-safe in
+    # test envs that skip OpenSearch wiring.
+    from .agent.checkpoint import OpenSearchSaver
+    from .agent.checkpoint.bootstrap import _build_client
+    from .agent.graph import compile_graph
+
+    client, _url = _build_client()
+    saver = OpenSearchSaver(client, index_prefix=os.environ.get(
+        "AI_CHECKPOINT_INDEX_PREFIX", "malcolm_ai_checkpoints"
+    ))
+    return compile_graph(saver)
+
+
+@ai_bp.route("/confirm", methods=["POST"])
+def confirm_route():
+    """Resume a destructive-tool invocation paused at the HITL interrupt.
+
+    Request body (JSON)::
+
+        {
+            "thread_id": "<paused-graph thread id>",
+            "approve": true | false,
+            "modifications": {"<param>": "<new value>", ...}  # optional
+        }
+
+    Behavior:
+
+    * Loads the paused checkpoint via the configured checkpointer
+      (``OpenSearchSaver.get_tuple`` in production, ``MemorySaver`` in
+      tests). If ``state.pending_confirmation`` is ``None`` — i.e. there
+      is no pending HITL interrupt for this thread — returns HTTP 409
+      with ``{"error": "already_resolved", "thread_id": ...}``. This
+      surfaces the documented race condition where a second operator
+      submits a conflicting decision after the first has already
+      resumed: behavior is correct (the second resolve is a no-op) but
+      the UI must render "already resolved" rather than failing opaquely.
+    * If ``modifications`` is non-empty, amends
+      ``state.pending_confirmation.params`` with the dict (shallow
+      merge — modification keys override existing keys) BEFORE the
+      resume so the amended params land in the post-resume state and
+      are visible to the (M3-future) ``tool_executor`` node.
+    * Calls ``graph.invoke(Command(resume=approve, update={...}),
+      config={"configurable": {"thread_id": ...}})`` to resume.
+    * Appends an :class:`AuditEntry` to ``state.audit_trail`` recording
+      the operator decision **regardless** of approve/deny — denied
+      destructive actions must remain traceable for incident response
+      (proposal P4.2 anchor).
+    * Returns 200 with the resumed graph's final state envelope.
+
+    The checkpointer's ``put`` carries ``refresh: "wait_for"`` so the
+    operator UI's next poll sees the post-resume state immediately
+    (R-checkpointer-eventual-consistency mitigation; wired in the saver
+    itself, not here).
+    """
+    data = request.get_json() or {}
+    thread_id = data.get("thread_id", "").strip()
+    if not thread_id:
+        return jsonify({"error": "Missing 'thread_id' field"}), 400
+    if "approve" not in data:
+        return jsonify({"error": "Missing 'approve' field"}), 400
+    approve = bool(data["approve"])
+    modifications = data.get("modifications") or {}
+    if modifications and not isinstance(modifications, dict):
+        return jsonify({"error": "'modifications' must be a dict"}), 400
+
+    user_id = request.authorization.username if request.authorization else "unknown"
+
+    # Local imports keep the module importable in envs without
+    # langgraph (e.g. when the AI blueprint is registered with
+    # try/except in project/__init__.py and we still want /status etc.).
+    from langgraph.types import Command
+    from .agent.state import AuditEntry, PendingConfirmation
+
+    graph = _get_confirm_graph()
+    config = {"configurable": {"thread_id": thread_id}}
+
+    # Load the paused checkpoint to validate the interrupt is real.
+    # ``graph.get_state(config)`` delegates to the bound checkpointer's
+    # ``get_tuple`` (production: OpenSearchSaver; tests: MemorySaver).
+    snapshot = graph.get_state(config)
+    pending_raw = snapshot.values.get("pending_confirmation") if snapshot else None
+    if pending_raw is None:
+        return jsonify({
+            "error": "already_resolved",
+            "thread_id": thread_id,
+        }), 409
+
+    # Normalise to a PendingConfirmation (snapshot.values may carry the
+    # Pydantic instance directly under MemorySaver or the dict form when
+    # the saver round-tripped through JSON; either is fine).
+    if isinstance(pending_raw, PendingConfirmation):
+        pending = pending_raw
+    else:
+        pending = PendingConfirmation(**pending_raw)
+
+    # Amend params with the operator's modifications (shallow merge —
+    # mod keys win over existing keys). Build the amended pending so
+    # the audit entry can record the post-amend params.
+    amended_params = dict(pending.params)
+    amended_params.update(modifications)
+    amended_pending = PendingConfirmation(
+        tool=pending.tool,
+        params=amended_params,
+        cost_estimate=pending.cost_estimate,
+        estimate_unavailable=pending.estimate_unavailable,
+    )
+
+    # Build the operator-decision audit entry. Always emitted — denied
+    # actions must remain traceable per the proposal's audit-trail
+    # gap-closure requirement.
+    audit_entry = AuditEntry(
+        tool_name="confirm_endpoint",
+        params={
+            "approve": approve,
+            "modifications": dict(modifications) if modifications else {},
+            "amended_params": amended_params,
+            "target_tool": pending.tool,
+        },
+        result_summary=f"operator={user_id} approve={approve} tool={pending.tool}",
+        thread_id=thread_id,
+        user_decision_for_destructive_tools="approved" if approve else "denied",
+    )
+
+    # Resume the graph. ``update`` deposits the audit entry (via the
+    # _audit_reducer's list-append) and the amended pending_confirmation
+    # so downstream nodes see the post-modification shape. The static
+    # interrupt_before=["tool_executor"] (M1-I2-04) means the resume
+    # picks up at tool_executor on next step.
+    try:
+        result = graph.invoke(
+            Command(
+                resume=approve,
+                update={
+                    "audit_trail": [audit_entry],
+                    "pending_confirmation": amended_pending,
+                },
+            ),
+            config=config,
+        )
+    except Exception as e:
+        logger.exception("/confirm graph resume failed for thread_id=%s", thread_id)
+        return jsonify({"error": str(e), "thread_id": thread_id}), 500
+
+    # Serialise the post-resume state into a JSON-safe envelope. The
+    # AgentState pydantic model knows how to round-trip itself; we just
+    # pass through the dict form. The operator UI consumes audit_trail
+    # + investigation deltas from this response.
+    return jsonify({
+        "status": "ok",
+        "thread_id": thread_id,
+        "approve": approve,
+        "modifications": modifications or {},
+        "result": _serialise_state(result),
+    })
+
+
+def _serialise_state(state) -> dict:
+    """JSON-safe view of the resumed graph state.
+
+    ``graph.invoke`` may return either an ``AgentState`` instance (the
+    Pydantic model) or a dict (langgraph 0.3.x serialises the dict
+    view for the channel-merge layer). Normalise to dict and let
+    Flask's jsonify handle the rest. Nested Pydantic models
+    (AuditEntry, PendingConfirmation, InvestigationDelta) carry
+    ``model_dump`` so the resulting tree is JSON-encodable.
+    """
+    if state is None:
+        return {}
+    if hasattr(state, "model_dump"):
+        return state.model_dump(mode="json")
+    if isinstance(state, dict):
+        out: dict = {}
+        for k, v in state.items():
+            if hasattr(v, "model_dump"):
+                out[k] = v.model_dump(mode="json")
+            elif isinstance(v, list):
+                out[k] = [
+                    i.model_dump(mode="json") if hasattr(i, "model_dump") else i
+                    for i in v
+                ]
+            else:
+                out[k] = v
+        return out
+    return {"value": str(state)}
 
 
 def _build_action(tool, params):
