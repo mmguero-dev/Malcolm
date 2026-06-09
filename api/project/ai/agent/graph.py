@@ -36,6 +36,7 @@ workflow_advance``. ``START -> router``.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from langchain_core.messages import AIMessage
@@ -46,8 +47,13 @@ from langgraph.graph.state import CompiledStateGraph
 
 from project.ai.agent.destructive import detect_destructive
 from project.ai.agent.safety import safety_disabled, safety_single, safety_two_step
-from project.ai.agent.state import AgentState, AuditEntry, WorkflowContext
-from project.ai.agent.workflow_executor import execute_step
+from project.ai.agent.state import (
+    AgentState,
+    AuditEntry,
+    InvestigationDelta,
+    WorkflowContext,
+)
+from project.ai.agent.workflow_executor import execute_step, export_investigation
 
 
 logger = logging.getLogger(__name__)
@@ -229,22 +235,47 @@ def _result_postprocessor(state: AgentState) -> dict[str, Any]:
 
 
 def _workflow_advance(state: AgentState) -> dict[str, Any]:
-    """Stub: bump ``workflow_ctx.step_idx`` if in workflow mode.
+    """Bump ``workflow_ctx.step_idx`` and trigger the investigation export
+    on the terminal pass (M2-I2-06).
 
-    Defensive no-op when ``workflow_ctx`` is None -- ``workflow_advance``
-    should only run after ``workflow_step_planner``, but the stub doesn't
-    enforce this. M2 will apply ``{prev.field}`` substitution to the next
-    step's params here.
+    Defensive no-op when ``workflow_ctx`` is ``None`` -- ``workflow_advance``
+    should only run after ``workflow_step_planner``, but the stub didn't
+    enforce this and neither do we. In the ``workflow_ctx is None`` branch
+    we still emit the markdown projection because that path is also a
+    workflow-terminal route (``_route_from_workflow_advance`` returns
+    ``END``).
+
+    Termination detection mirrors :func:`_route_from_workflow_advance`:
+    the run is terminating when ``workflow_ctx`` is ``None`` OR when the
+    post-bump ``step_idx`` is past the end of the steps list. On the
+    terminal pass we call :func:`project.ai.agent.workflow_executor.export_investigation`
+    with ``MALCOLM_INVESTIGATIONS_DIR`` (empty disables) and write the
+    resulting filepath back via the :class:`InvestigationDelta` reducer
+    so ``state.investigation.metadata["investigation_file"]`` reflects
+    the on-disk drop.
     """
+    export_dir = os.environ.get("MALCOLM_INVESTIGATIONS_DIR", "")
+
     if state.workflow_ctx is None:
-        return {"audit_trail": [_stub_audit("workflow_advance", state)]}
+        # Single-step / END-of-workflow path: also terminal — fire the
+        # projection.
+        update: dict[str, Any] = {
+            "audit_trail": [_stub_audit("workflow_advance", state)]
+        }
+        filepath = export_investigation(state, export_dir)
+        if filepath is not None:
+            update["investigation"] = InvestigationDelta(
+                metadata={"investigation_file": filepath}
+            )
+        return update
+
     bumped = WorkflowContext(
         workflow_name=state.workflow_ctx.workflow_name,
         step_idx=state.workflow_ctx.step_idx + 1,
         steps=list(state.workflow_ctx.steps),
         prev_results=dict(state.workflow_ctx.prev_results),
     )
-    return {
+    update = {
         "workflow_ctx": bumped,
         "audit_trail": [
             _stub_audit(
@@ -254,6 +285,18 @@ def _workflow_advance(state: AgentState) -> dict[str, Any]:
             )
         ],
     }
+
+    # Termination branch: the post-bump step_idx has run off the end of
+    # the steps list — _route_from_workflow_advance will route to END.
+    # Fire the markdown projection exactly once per investigation.
+    if bumped.step_idx >= len(bumped.steps):
+        filepath = export_investigation(state, export_dir)
+        if filepath is not None:
+            update["investigation"] = InvestigationDelta(
+                metadata={"investigation_file": filepath}
+            )
+
+    return update
 
 
 # --- conditional edge routers ---------------------------------------------
