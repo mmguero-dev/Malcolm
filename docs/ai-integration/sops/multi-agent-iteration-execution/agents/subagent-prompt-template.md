@@ -1,8 +1,8 @@
 ---
 title: Subagent Prompt Template
 type: note
-permalink: meta/procedures/multi-agent-iteration-execution/agents/subagent-prompt-template
-version: 1.0
+permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/agents/subagent-prompt-template
+version: "1.0"
 tags:
 - agent-prompt
 - template

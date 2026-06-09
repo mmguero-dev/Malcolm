@@ -1,10 +1,8 @@
 ---
-title: Standard Procedure
+title: Multi-Agent Iteration Execution — Standard Procedure
 type: note
-permalink: meta/procedures/multi-agent-iteration-execution/standard-procedure
-version: 1.0
-provenance: project-originated
-authored-on: prop-langgraph-0513-langgraph-migration/M1-I1
+permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/standard-procedure
+version: "1.0"
 tags:
 - standard-procedure
 - sop
@@ -158,7 +156,7 @@ Establish the integration branch and worktree; understand the issue graph; set u
 
 3. **Read upstream review state** — every iteration review (`review-iteration-<N>-<name>.md` in the milestone folder) and the milestone review (`review-milestone.md`). If a review is `pass-with-concerns`, the concerns become extra context for the subagent prompts.
 
-4. **Read project conventions** — `planning/<initiative-slug>/AGENTS.md`, `docs/ai-integration/sops/README.md`, and any in-repo SOPs that may bind execution. Pay attention to documentation-review citations the iteration file references (these tell you which other files the subagents should be primed to read).
+4. **Read project conventions** — `planning/<initiative-slug>/AGENTS.md`, the project's SOP-collection root README (e.g. `docs/ai-integration/sops/README.md` or wherever the project vendors its SOPs), and any in-repo SOPs that may bind execution. Pay attention to documentation-review citations the iteration file references (these tell you which other files the subagents should be primed to read).
 
 5. **Determine round assignment** — group issues into rounds using the `Blocked by` graph. Honor the planning file's edges; don't optimize past them.
 
@@ -380,7 +378,7 @@ Land the iteration's work on the base branch, remove transient state, prepare a 
    git -C <operator-worktree> status          # clean
    ```
 
-7. **(Optional) Capture a case study** — if the iteration surfaced patterns worth preserving (a particularly clean fan-out, a recurring failure mode, a new technique), invoke the `case-study-capture` SOP and write the retrospective under `docs/ai-integration/sops/multi-agent-iteration-execution/case-studies/`. Most iterations do not need a case study; the gate is "did something happen here that future iterations should learn from?"
+7. **(Optional) Capture a case study** — if the iteration surfaced patterns worth preserving (a particularly clean fan-out, a recurring failure mode, a new technique), invoke the `case-study-capture` SOP and write the retrospective under this SOP's `case-studies/` subfolder (`_hub/ai-brain/meta/procedures/multi-agent-iteration-execution/case-studies/`, or the project-vendored equivalent if the project keeps its own copy). Most iterations do not need a case study; the gate is "did something happen here that future iterations should learn from?"
 
 ### Exit criteria
 
@@ -391,15 +389,16 @@ Land the iteration's work on the base branch, remove transient state, prepare a 
 
 ---
 
-## Permalink format (in-repo, this fork)
+## Permalink format (in-repo, project-vendored execution)
 
-Reuse the convention from the planning SOP:
+When this SOP is executed against an in-repo project, subagents cite repo-local files in their reports using a permalink convention from the planning SOP, e.g.:
 
 ```
 github.inl.gov:SMART/malcolm@<short-sha>:<path>[:L<start>-L<end>]
+gitlab.skynet:AIGENTIC/<project>@<short-sha>:<path>[:L<start>-L<end>]
 ```
 
-Subagents cite paths in their reports using this format whenever they reference repo-local files.
+Use whichever forge convention the host project follows; the rule is "stable host-anchored ref + path + optional line range".
 
 ---
 
@@ -444,12 +443,28 @@ If the iteration's per-issue subagent cost is high and the issues are independen
 
 ## Versioning
 
-This SOP is versioned at the package level (see `CHANGELOG.md`). Iterations executed against a specific version record their compliance in their planning-doc execution-outcome notes. Future SOP versions do not retroactively bind completed iterations.
+This SOP is versioned at the package level (see `CHANGELOG.md`). All artifacts in `_hub/ai-brain/meta/procedures/multi-agent-iteration-execution/` (this Standard Procedure, the Quick Reference, the CHANGELOG, and the agent prompt templates) share the same version. Iterations executed against a specific version record their compliance in their planning-doc execution-outcome notes (typically as a one-line note in the first bullet, e.g. `Executed under multi-agent-iteration-execution SOP v1.0`). Future SOP versions do not retroactively bind completed iterations.
+
+Full machine-readable changelog: [[ai-brain/meta/procedures/multi-agent-iteration-execution/changelog]].
+
+Current version: **1.0** (initial canonical authoring, 2026-06-05; promoted to hub 2026-06-09).
 
 ---
 
 ## Provenance
 
-Authored 2026-06-05 during the execution of `prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md`. The procedures here are direct codifications of what worked in that session; the case study lives in the iteration file's execution-outcome bullets and the milestone-index decision history.
+Originally authored on 2026-06-05 in the malcolm fork (`github.inl.gov:SMART/malcolm`, `docs/ai-integration/sops/multi-agent-iteration-execution/`) during the execution of `prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md`. The procedures here are direct codifications of what worked in that session; the case study lives in the iteration file's execution-outcome bullets and the milestone-index decision history.
 
-This is the first **project-originated SOP** in this fork's `docs/ai-integration/sops/` tree. The vendored AIGENTIC SOPs (research-and-proposal-authoring, hierarchical-initiative-planning, case-study-capture) remain read-only copies. See `docs/ai-integration/sops/README.md` for the distinction.
+Promoted to the hub `ai-brain` SOP collection on 2026-06-09 as v1.0 — the execution-time companion to `hierarchical-initiative-planning`. See [[ai-brain/meta/architecture/planning-and-execution-ecosystem]] for how it relates to the sibling planning SOPs and the shared planning data layer.
+
+---
+
+## Relations
+
+- relates_to [[ai-brain/meta/architecture/planning-and-execution-ecosystem]]
+- relates_to [[ai-brain/meta/procedures/hierarchical-initiative-planning/standard-procedure]]
+- relates_to [[ai-brain/meta/procedures/research-and-proposal-authoring/standard-procedure]]
+- relates_to [[ai-brain/meta/procedures/case-study-capture/standard-procedure]]
+- relates_to [[ai-brain/meta/procedures/multi-agent-iteration-execution/agents/subagent-prompt-template]]
+- relates_to [[ai-brain/meta/standards/canonical-frontmatter-schemas]]
+- relates_to [[ai-brain/meta/standards/artifact-kind-filename-prefixes]]

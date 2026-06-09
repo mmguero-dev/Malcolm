@@ -1,8 +1,8 @@
 ---
-title: Quick Reference
+title: Multi-Agent Iteration Execution — Quick Reference
 type: note
-permalink: meta/procedures/multi-agent-iteration-execution/quick-reference
-version: 1.0
+permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/quick-reference
+version: "1.0"
 tags:
 - quick-reference
 - sop
@@ -187,4 +187,4 @@ Operator runs these in Phase 3 and updates the completion checklist.
 - Only the operator worktree exists.
 - User has received the recap.
 
-**Full Details:** `Standard Procedure.md`.
+**Full Details:** [[ai-brain/meta/procedures/multi-agent-iteration-execution/standard-procedure]].

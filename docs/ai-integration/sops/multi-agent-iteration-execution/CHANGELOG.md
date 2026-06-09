@@ -1,7 +1,7 @@
 ---
 title: Multi-Agent Iteration Execution SOP — Changelog
 type: note
-permalink: meta/procedures/multi-agent-iteration-execution/changelog
+permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/changelog
 tags:
 - standard-procedure
 - sop
@@ -12,7 +12,7 @@ tags:
 
 # Changelog — Multi-Agent Iteration Execution SOP
 
-All notable changes to the SOP package are documented here. The SOP package version applies to all artifacts in `docs/ai-integration/sops/multi-agent-iteration-execution/` (Standard Procedure, Quick Reference, this changelog, all agent templates).
+All notable changes to the SOP package are documented here. The SOP package version applies to all artifacts in `_hub/ai-brain/meta/procedures/multi-agent-iteration-execution/` (Standard Procedure, Quick Reference, this changelog, all agent templates).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses [Semantic Versioning](https://semver.org/) at the package level.
 
@@ -22,11 +22,11 @@ Iterations executed against a specific SOP version record their compliance in th
 
 ---
 
-## [1.0] — 2026-06-05
+## [1.0] — 2026-06-05 (promoted to hub 2026-06-09)
 
 ### Added
 
-- Initial SOP authored from the `prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md` execution session.
+- Initial SOP authored from the `prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md` execution session in the malcolm fork (`github.inl.gov:SMART/malcolm`).
 - 5-phase process: Pre-flight → Round-based fan-out → Deferred verification → Recap & handoff → Fast-forward & cleanup.
 - Three-worktree-layer convention: operator worktree, integration worktree, per-issue worktrees.
 - Round-based fan-out pattern keyed off the `Blocked by` graph in the iteration file.
@@ -36,9 +36,15 @@ Iterations executed against a specific SOP version record their compliance in th
 - Recap format for Phase 4 handoff to user.
 - `agents/subagent-prompt-template.md` — full prompt skeleton for spawning per-issue subagents.
 
+### Promoted
+
+- 2026-06-09: promoted upstream from the malcolm-fork `docs/ai-integration/sops/` tree into the hub `ai-brain` SOP collection at `_hub/ai-brain/meta/procedures/multi-agent-iteration-execution/`. Cross-references in this version target hub permalinks (`ai-brain/meta/procedures/...`); minor framing adjustments in the Provenance section and Phase 1 step 4 generalize the project-specific phrasing for cross-project use. No procedural changes.
+- Same-day re-vendored back into this fork at `docs/ai-integration/sops/multi-agent-iteration-execution/`. From 2026-06-09 onward this directory is a **read-only vendored copy** — edit the upstream hub source and re-bundle here. See `docs/ai-integration/sops/README.md` ("Vendored SOPs") for the policy.
+- Registered in [[ai-brain/meta/architecture/planning-and-execution-ecosystem]] as the execution-time companion to `hierarchical-initiative-planning`.
+
 ### Notes
 
-- This is the first **project-originated SOP** in `docs/ai-integration/sops/`. The vendored AIGENTIC SOPs (research-and-proposal-authoring, hierarchical-initiative-planning, case-study-capture) remain read-only copies sourced from upstream. See `docs/ai-integration/sops/README.md` for the distinction and the contribution-back path.
+- This is the first execution-time SOP in the hub collection. Prior SOPs in `meta/procedures/` are planning-, capture-, or synthesis-oriented (`hierarchical-initiative-planning`, `research-and-proposal-authoring`, `case-study-capture`, `weekly-regroup-synthesis`, etc.).
 - The procedures are direct codifications of what worked in the M1-I1 execution session. Specifically validated patterns:
   - Two parallel rounds (M1-I1-01∥03, then M1-I1-02∥04) followed by three serial rounds (M1-I1-05 → 06 → 07) cleanly handled the iteration's mixed dependency graph.
   - Pre-resolving the `langchain_ollama` vs `ollama` naming divergence in the subagent prompt under "Resolved-for-you decisions" prevented a new OQ raise mid-execution.
