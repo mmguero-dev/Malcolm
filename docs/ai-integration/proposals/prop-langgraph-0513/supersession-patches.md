@@ -138,6 +138,72 @@ The other items in `rafe-notes.md` are untouched. The OTel-via-OpenSearch item (
 
 ---
 
+## Patches surfaced during M1 execution (added 2026-06-08)
+
+The following patches were not present in the proposal at Phase 7 stabilization (2026-05-13). They were ratified during M1-I1 and M1-I2 execution and recorded as supersession-patch candidates in the iteration files' Execution-outcome bullets. Land path for all four: **next proposal-text revision** (no urgency — none of these block M2 or M3; they are clarifications + pin adjustments that the proposal text should reflect when next opened).
+
+---
+
+## Patch 7: Proposal P1.1 — `langchain-mcp-adapters` pin window
+
+**Affected file**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
+**Section**: line 213 (P1.1 dependency pin list)
+**Discovered**: M1-I1-01 execution, 2026-06-05 (commit `44ad7f92`)
+
+**Issue**: Proposal pin `langchain-mcp-adapters>=0.2.2,<0.3` is unresolvable in combination with the proposal's other pin `langchain-core>=0.3,<0.4`, because `langchain-mcp-adapters==0.2.2` requires `langchain-core>=1.0.0`. The resolver only has `0.2.0–0.2.1` in the window that satisfies both.
+
+**Action**: change the pin window to `langchain-mcp-adapters>=0.2.0,<0.2.2` (what M1-I1-01 actually landed in `docker-compose.override.yml`). Alternative path: bump `langchain-core` to `>=1.0,<2.0` — defer that to M3 cutover if the 0.2.0/0.2.1 adapter API turns out to have gaps for M2's MCP tool wiring.
+
+**Land via**: next proposal-text revision.
+
+---
+
+## Patch 8: Proposal P2.1 — `langchain_provider` value naming
+
+**Affected file**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
+**Section**: lines 238–243 (P2.1 model-card schema extension)
+**Discovered**: M1-I1-03 execution, 2026-06-05 (commit `46151560`)
+
+**Issue**: Proposal lists bare `ollama` / `anthropic` as the allowed values for the new `langchain_provider:` field on model cards. The landed implementation uses `langchain_ollama` / `langchain_anthropic` / `langchain_openai` (matching the Python package names) — disambiguates from the existing `provider:` field and lines up with the import strings each card resolves to.
+
+**Action**: update the proposal text to use the `langchain_*`-prefixed values. All 22 model cards in `api/project/ai/config/models/*.yml` were updated to the longer form; the loader (`catalog.py`) rejects any value not in `ALLOWED_LANGCHAIN_PROVIDERS`.
+
+**Related footnote (informational, not a separate patch)**: proposal markdown L141 renders `investigation: list["InvestigationDelta"]` but the landed schema (M1-I1-04 + M1-I1-05) is the singular `investigation: InvestigationDelta` folded by `_investigation_reducer` (the deep-merge framing on L147 supports the singular reading). The iteration spec's wording won the deviation. Folding this footnote into Patch 8 is acceptable.
+
+**Land via**: next proposal-text revision.
+
+---
+
+## Patch 9: Proposal P2.3 — `workflow_step_planner → safety_gate` edge
+
+**Affected file**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
+**Section**: lines 274–287 (P2.3 graph topology)
+**Discovered**: M1-I2-04 execution, 2026-06-08 (commit `77beb1d7`)
+
+**Issue**: P2.3's node enumeration is clear, but the edge from `workflow_step_planner` to the next node is not explicitly diagrammed. M1-I2-04 wired `workflow_step_planner → safety_gate` on the (reasonable) assumption that safety gating applies per workflow step. M2-I2-01 (workflow runtime executor) will be the first issue to consume this routing — if the proposal author intended workflows to bypass `safety_gate`, this is the re-route point. M1-I2-07's acceptance test verified the wired behavior at runtime; switching the route is mechanically simple.
+
+**Action**: update the proposal text to either (a) diagram `workflow_step_planner → safety_gate` explicitly (ratifying the landed behavior), or (b) add a note that workflows bypass `safety_gate` and route directly to `tool_selector` (and then M2-I2-01's first task becomes the re-route).
+
+**Land via**: M2-I2-01 should decide first (it's the first M2 consumer); proposal text update follows from that decision.
+
+---
+
+## Patch 10: Proposal P2.2 — `OpenSearchSaver` builder + `version` field semantics
+
+**Affected file**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
+**Section**: lines 262–273 (P2.2 OpenSearchSaver)
+**Discovered**: M1-I2-01 execution, 2026-06-08 (commit `4d5f00fb`)
+
+**Issue**: Two clarifications:
+1. The proposal text leaves the saver's client-construction pattern implicit. M1-I2-01 landed pure dependency injection: `OpenSearchSaver(client=os_client, index_prefix=...)`. A future env-vars-to-client builder helper is intentionally NOT inside the saver — bootstrap (M1-I2-02) owns container-startup wiring; tests (M1-I2-03) own per-fixture client construction. A one-line clarification in the proposal would prevent re-litigation.
+2. The proposal mentions a checkpoint `version` ordering. The landed implementation derives `version` (a `long` field) from a hash of the first 8 bytes of `checkpoint_id` — it is monotonic-ish but NOT a strict counter. `list()` sorts by `checkpoint_id` keyword desc (langgraph's ULID-prefix ordering guarantee) as the primary order; `version` exists for `before=` range filters. Tests asserting "latest first" must sort by `checkpoint_id`, not `version`.
+
+**Action**: clarify both points in the proposal. Also note: the single rollover-style `{index_prefix}-000001` index is the M1 target; ISM/rollover is a forward-compatible post-M1 follow-on (no saver API change required).
+
+**Land via**: next proposal-text revision.
+
+---
+
 ## Summary
 
 | # | Target | Action | Land path |
@@ -148,13 +214,18 @@ The other items in `rafe-notes.md` are untouched. The OTel-via-OpenSearch item (
 | 4 | `proposals/README.md` (lines 3–5, 17–30) | Rewrite intro + structure to point at vendored SOP | Same MR |
 | 5 | `rafe-notes.md:7` | Strike `any-llm gateway` item | Same MR |
 | 6 | `sops/.../malcolm-fork-sop-recreation-2026-05-08/` (entire tree) | `git rm -r` per OQ-8 | Same MR |
+| 7 | Proposal P1.1 (line 213) — `langchain-mcp-adapters` pin window | Change to `>=0.2.0,<0.2.2` | Next proposal-text revision |
+| 8 | Proposal P2.1 (lines 238–243) — `langchain_provider` values | Use `langchain_*` prefix; absorb singular-`investigation` footnote | Next proposal-text revision |
+| 9 | Proposal P2.3 (lines 274–287) — `workflow_step_planner → safety_gate` edge | Diagram explicitly OR re-route in M2-I2-01 | After M2-I2-01 decision |
+| 10 | Proposal P2.2 (lines 262–273) — saver DI + `version` semantics + rollover note | Clarify | Next proposal-text revision |
 
-No `Tracked OQ` land paths used. No `Pending-action-note` land paths used. No cross-session coordination required. No defer-with-rationale patches.
+Patches 1–6 are stabilization-time edits; patches 7–10 are execution-time discoveries. No cross-session coordination required. No defer-with-rationale patches.
 
 ## Exit criteria — SOP Phase 7
 
 - [x] Audit findings F1, F2 applied to proposal (2 concerns)
 - [x] Audit findings F3, F4 applied as optional polish (2 informational)
-- [x] Supersession patches enumerated with land paths (6 entries, all "Same MR")
+- [x] Supersession patches enumerated with land paths (6 entries, all "Same MR" — patches 1–6)
 - [x] No substantive content changes since audit → no re-audit required
 - [ ] Patches actually applied at MR commit time (deferred to Phase 8 stabilization + MR creation)
+- [ ] Patches 7–10 (M1-execution-discovered) folded into proposal text at next revision
