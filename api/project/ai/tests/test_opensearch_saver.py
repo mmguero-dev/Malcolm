@@ -428,6 +428,56 @@ def test_put_overwrite_preserves_pending_writes(fresh_saver):
     ), f"pending_writes lost on overwrite: {tup.pending_writes}"
 
 
+def test_put_writes_upserts_on_missing_parent(fresh_saver, os_client):
+    """put_writes must upsert when the parent checkpoint doc does not yet exist.
+
+    Reproduces the M2 Phase 3(b) defect: langgraph's interrupt/resume
+    flow can call ``put_writes`` for a new ``checkpoint_id`` before the
+    corresponding ``put`` has landed the parent doc. Previously the
+    bare ``client.update`` raised ``NotFoundError(404,
+    'document_missing_exception')`` which surfaced as HTTP 500 from
+    ``/mapi/ai/v1/confirm``. With scripted_upsert the doc is created on
+    first write.
+    """
+    thread_id = str(uuid.uuid4())
+    cp_id = str(uuid.uuid4())
+
+    # Crucial: NO ``put`` first. The parent doc does not exist.
+    fresh_saver.put_writes(
+        _config(thread_id, cp_id),
+        [("messages", "hello")],
+        task_id="task-1",
+    )
+
+    # The doc must now exist at the canonical id.
+    doc_id = f"{thread_id}::{cp_id}"
+    hit = os_client.get(index=f"{fresh_saver.index_prefix}-000001", id=doc_id)
+    src = hit["_source"]
+    assert src["thread_id"] == thread_id
+    assert src["checkpoint_ns"] == ""
+    assert src["checkpoint_id"] == cp_id
+    assert isinstance(src.get("pending_writes"), list)
+    assert len(src["pending_writes"]) == 1
+    entry = src["pending_writes"][0]
+    assert entry["task_id"] == "task-1"
+    assert entry["channel"] == "messages"
+
+    # A subsequent put() for the same checkpoint_id must lift the
+    # upsert skeleton to a fully populated checkpoint doc WHILE
+    # preserving the pending_write we just appended.
+    cp = _make_checkpoint(checkpoint_id=cp_id, channel_values={"messages": []})
+    fresh_saver.put(_config(thread_id), cp, _make_metadata(step=0), {"messages": "1"})
+
+    tup = fresh_saver.get_tuple(_config(thread_id, cp_id))
+    assert tup is not None
+    assert tup.pending_writes is not None
+    assert len(tup.pending_writes) == 1
+    task_id, channel, value = tup.pending_writes[0]
+    assert task_id == "task-1"
+    assert channel == "messages"
+    assert value == "hello"
+
+
 def test_concurrency_conflict_raises_CheckpointConflictError(fresh_saver, os_client):
     """Two savers racing on the same checkpoint_id -> second raises CheckpointConflictError.
 

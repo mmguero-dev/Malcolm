@@ -472,9 +472,10 @@ class OpenSearchSaver(BaseCheckpointSaver):
     ) -> None:
         """Append per-task pending writes to the current checkpoint doc.
 
-        Uses OpenSearch's ``_update`` API with an inline painless script so
-        the read-modify-write of ``pending_writes`` is single-round-trip
-        and benefits from OpenSearch-side locking. Dedup matches the
+        Uses OpenSearch's ``_update`` API with a scripted upsert so the
+        read-modify-write of ``pending_writes`` is single-round-trip,
+        benefits from OpenSearch-side locking, AND creates the parent
+        checkpoint doc if it doesn't yet exist. Dedup matches the
         in-memory saver: same ``(task_id, idx)`` slot is skipped unless
         the channel is one of the special ``WRITES_IDX_MAP`` keys
         (errors/interrupts/etc.), in which case the same slot is
@@ -482,6 +483,29 @@ class OpenSearchSaver(BaseCheckpointSaver):
 
         Carries ``refresh="wait_for"`` -- HITL resume reads back the
         pending_writes immediately on the next graph step.
+
+        Upsert semantics rationale
+        --------------------------
+        LangGraph's interrupt/resume flow can call ``put_writes`` for a
+        new ``checkpoint_id`` before the corresponding ``put`` lands the
+        parent doc — this happens on the resume path through
+        ``interrupt_before=["tool_executor"]``. Previously the bare
+        ``client.update`` raised ``NotFoundError(404,
+        'document_missing_exception')``, surfacing as HTTP 500 from the
+        operator-facing ``/mapi/ai/v1/confirm`` route. The
+        ``MemorySaver`` test counterpart tolerates this via defaultdict,
+        which is why the unit-test suite did not catch the regression.
+
+        ``scripted_upsert: true`` runs the script on both the
+        already-existing-doc path AND the freshly-upserted-doc path; the
+        ``upsert`` body provides the minimal initial doc shape that
+        satisfies the index template's strict mapping (``thread_id``,
+        ``checkpoint_ns``, ``checkpoint_id``, empty ``pending_writes``).
+        A subsequent ``put`` for the same ``checkpoint_id`` will
+        overwrite this skeleton with the full payload while preserving
+        the ``pending_writes`` we appended (see ``put`` -- the
+        overwrite path explicitly re-reads ``pending_writes`` from the
+        existing doc before writing).
         """
         configurable = config["configurable"]
         thread_id: str = configurable["thread_id"]
@@ -508,7 +532,10 @@ class OpenSearchSaver(BaseCheckpointSaver):
 
         # Painless script: for each incoming entry, replace any existing
         # entry with the same (task_id, slot) when slot >= 0, otherwise
-        # always overwrite (the negative-slot special channels).
+        # always overwrite (the negative-slot special channels). With
+        # scripted_upsert, the script runs on both the existing-doc path
+        # (ctx._source is the current doc) and the fresh-upsert path
+        # (ctx._source starts as the ``upsert`` body below).
         script_source = (
             "if (ctx._source.pending_writes == null) "
             "{ ctx._source.pending_writes = []; } "
@@ -529,6 +556,20 @@ class OpenSearchSaver(BaseCheckpointSaver):
             "}"
         )
 
+        # Minimal initial doc when upserting (no parent ``put`` yet).
+        # Field set chosen to satisfy the index template's ``dynamic:
+        # strict`` mapping. ``checkpoint`` / ``metadata`` /
+        # ``channel_versions`` / ``parent_checkpoint_id`` / ``ts`` /
+        # ``version`` are intentionally absent on the upsert skeleton --
+        # those mapping properties allow missing values; if a subsequent
+        # ``put`` lands for the same id it will populate them.
+        upsert_body: dict[str, Any] = {
+            "thread_id": thread_id,
+            "checkpoint_ns": checkpoint_ns,
+            "checkpoint_id": checkpoint_id,
+            "pending_writes": [],
+        }
+
         try:
             self.client.update(
                 index=self.index_name,
@@ -538,7 +579,9 @@ class OpenSearchSaver(BaseCheckpointSaver):
                         "source": script_source,
                         "lang": "painless",
                         "params": {"new_entries": new_entries},
-                    }
+                    },
+                    "upsert": upsert_body,
+                    "scripted_upsert": True,
                 },
                 refresh="wait_for",
                 retry_on_conflict=3,
