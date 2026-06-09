@@ -22,10 +22,17 @@ services:
     - OLLAMA_URL=http://172.19.0.1:11434
     - PYTHONPATH=/usr/src/app
 
+    logging:
+      driver: local
+    restart: 'no'
   opensearch:
     environment:
     - OPENSEARCH_JAVA_OPTS=-server -Xmx8g -Xms8g -Xss256k -XX:-HeapDumpOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom -Dlog4j.formatMsgNoLookups=true
-
+    ports:
+    - 127.0.0.1:9200:9200
+    logging:
+      driver: local
+    restart: 'no'
   nginx-proxy:
     volumes:
     - type: bind
@@ -48,3 +55,25 @@ services:
       source: ./nginx/nginx_dashboards_rewrite_dashboards.conf
       target: /etc/nginx/nginx_dashboards_rewrite_dashboards.conf
       read_only: true
+    logging:
+      driver: local
+    restart: 'no'
+    ports:
+    - 0.0.0.0:443:443/tcp
+    labels:
+      traefik.enable: false
+x-malcolm:
+  aux-forwarders:
+    aide: false
+    auditlog: false
+    cpu: false
+    df: false
+    disk: false
+    kmsg: false
+    mem: false
+    network: false
+    systemd: false
+    thermal: false
+  prune:
+    pcap: false
+    logs: false
