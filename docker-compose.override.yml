@@ -5,14 +5,14 @@ services:
   api:
     command: >-
       sh -c "pip install --quiet 'any-llm-sdk[ollama]' 'mcp>=1.6' pyyaml
-             'langgraph>=0.3,<0.4' 'langchain>=0.3,<0.4' 'langchain-core>=0.3,<0.4'
-             'langchain-anthropic>=0.3,<0.4' 'langchain-ollama>=0.3,<0.4'
-             'langchain-openai>=0.3,<0.4' 'langchain-mcp-adapters>=0.2.0,<0.2.2'
-             'opentelemetry-sdk>=1.27,<2.0' 'opentelemetry-exporter-otlp>=1.27,<2.0' 2>/dev/null;
-             if [ \"$$AI_CHECKPOINT_BOOTSTRAP_ON_START\" = \"true\" ]; then
-               PYTHONPATH=/malcolm/api python -m project.ai.agent.checkpoint.bootstrap 2>&1 || exit 1;
-             fi;
-             gunicorn --bind 0:5000 --chdir /malcolm/api manage:app"
+      'langgraph>=1.0,<2' 'langchain>=1.0,<2' 'langchain-core>=1.0,<2'
+      'langchain-anthropic>=1.0,<2' 'langchain-ollama>=1.0,<2'
+      'langchain-openai>=1.0,<2' 'langchain-mcp-adapters>=0.2.2,<0.3'
+      'opentelemetry-sdk>=1.27,<2.0' 'opentelemetry-exporter-otlp>=1.27,<2.0' 2>/dev/null;
+      if [ \"$$AI_CHECKPOINT_BOOTSTRAP_ON_START\" = \"true\" ]; then
+      PYTHONPATH=/malcolm/api python -m project.ai.agent.checkpoint.bootstrap 2>&1 || exit 1;
+      fi;
+      gunicorn --bind 0:5000 --chdir /malcolm/api manage:app"
     volumes:
     - type: bind
       source: ./api/project
