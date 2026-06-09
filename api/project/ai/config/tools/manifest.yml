@@ -50,11 +50,24 @@ tools:
     description: Export PCAP from Arkime
     service_tool: arkime:export_pcap
     translator: arkime_export
+    destructive: true
     params:
       expression: "Arkime expression to match sessions"
       time_from: "Optional start time"
       time_to: "Optional end time"
     example: '{"expression": "ip.src == 10.0.0.1 && protocols == dns"}'
+
+  arkime:hunt_create:
+    description: Create an Arkime hunt to search packet payloads for strings, hex, or regex patterns. High-cost operation.
+    service_tool: arkime:hunt_create
+    translator: null
+    destructive: true
+    params:
+      search_text: "Text, hex string, or regex pattern to find in packet payloads"
+      search_type: "Search format: 'ascii', 'hex', or 'regex'. Default: 'ascii'"
+      expression: "Optional Arkime filter expression to scope the hunt (e.g., 'ip.src == 10.0.0.1'). Omit to hunt all sessions."
+      src_or_dst: "Which packets to search: 'src', 'dst', or 'either'. Default: 'either'"
+    example: '{"search_text": "malware-string", "search_type": "ascii", "expression": "ip.src == 10.0.0.1"}'
 
   strelka:open:
     description: Open file scanning results

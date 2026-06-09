@@ -35,15 +35,21 @@ workflow_advance``. ``START -> router``.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
+from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
+from project.ai.agent.destructive import detect_destructive
 from project.ai.agent.safety import safety_disabled, safety_single, safety_two_step
 from project.ai.agent.state import AgentState, AuditEntry, WorkflowContext
+
+
+logger = logging.getLogger(__name__)
 
 
 # --- helpers ---------------------------------------------------------------
@@ -126,17 +132,97 @@ def _safety_gate(state: AgentState) -> dict[str, Any]:
     }
 
 
-def _tool_selector(state: AgentState) -> dict[str, Any]:
-    """Stub: never selects a destructive tool, so pending_confirmation stays None.
+def _read_tool_selection_stash(state: AgentState) -> dict[str, Any] | None:
+    """Walk ``state.messages`` newest-first for the most recent stash.
 
-    M2 will replace this body with
-    ``model.with_structured_output(ToolSelection)`` and set
-    ``pending_confirmation`` when the chosen tool is tagged destructive.
+    Per M2-I2-01 convention: each safety_gate branch (``safety_single`` /
+    ``safety_two_step``) pushes an :class:`AIMessage` whose
+    ``additional_kwargs["tool_selection"]`` carries the serialised
+    :class:`project.ai.llm.safety.ToolSelection`. ``safety_disabled``
+    intentionally does NOT stash — see decision (b) in the M2-I2-01
+    execution outcome — so the disabled-mode path falls back here.
+
+    Walking newest-first means multiple safety-gate passes (workflow mode)
+    will read the most recent decision rather than the oldest.
+
+    Returns ``None`` when no stash is found.
     """
-    return {
-        "pending_confirmation": None,
-        "audit_trail": [_stub_audit("tool_selector", state)],
+    for msg in reversed(state.messages):
+        if (
+            isinstance(msg, AIMessage)
+            and isinstance(msg.additional_kwargs, dict)
+            and "tool_selection" in msg.additional_kwargs
+        ):
+            stash = msg.additional_kwargs["tool_selection"]
+            if isinstance(stash, dict):
+                return stash
+    return None
+
+
+def _tool_selector(state: AgentState) -> dict[str, Any]:
+    """Detect destructive tool selections and gate them via ``pending_confirmation``.
+
+    Reads the most recent ``ToolSelection`` stash from
+    ``state.messages[-1].additional_kwargs["tool_selection"]`` (set by the
+    ``safety_single`` / ``safety_two_step`` branches in M2-I2-01). When a
+    stash is present and its tool name matches a ``destructive: true``
+    entry in the tool manifest, sets ``state.pending_confirmation`` so the
+    static ``interrupt_before=["tool_executor"]`` (M1-I2-04) pauses the
+    graph for HITL approval.
+
+    Fallback path: ``safety_disabled`` deliberately does not stash a
+    selection (M2-I2-01 decision b). When no stash is found, this node
+    logs a warning and emits a minimal placeholder ``ToolSelection`` so
+    downstream nodes see a consistent shape. The full disabled-mode LLM
+    call belongs to a follow-up issue — see TODO below.
+
+    Audit-trail tag changes from M1's ``tool_selector.stub`` to plain
+    ``tool_selector`` (real body now). The M1-I2-07 topology tests track
+    this rename via their ``_SINGLE_STEP_*`` audit-name constants.
+    """
+    thread_id = _thread_id_from_state(state)
+    stash = _read_tool_selection_stash(state)
+
+    if stash is None:
+        # TODO(future): perform a tool-selection LLM call here for the
+        # safety_disabled path (legacy reference: llm/safety.py SafetyGate
+        # ._acomb_disabled at L52-L62). Out of scope for M2-I2-02; spec is
+        # "manifest amendment + tool_selector detection" only.
+        logger.warning(
+            "tool_selector: no ToolSelection stash in state.messages; "
+            "downstream nodes will see an empty selection. This typically "
+            "indicates the safety_disabled path was taken without a "
+            "follow-up LLM call wired in."
+        )
+        tool_name = "unknown"
+        params: dict[str, Any] = {}
+    else:
+        tool_name = str(stash.get("tool", "unknown"))
+        raw_params = stash.get("params")
+        params = dict(raw_params) if isinstance(raw_params, dict) else {}
+
+    pending = detect_destructive(tool_name, params, state)
+
+    update: dict[str, Any] = {
+        "audit_trail": [
+            AuditEntry(
+                tool_name="tool_selector",
+                params={
+                    "selected_tool": tool_name,
+                    "destructive": pending is not None,
+                },
+                result_summary=(
+                    f"tool_selector -> tool={tool_name}"
+                    + ("; pending_confirmation=set" if pending is not None else "")
+                ),
+                thread_id=thread_id,
+                user_decision_for_destructive_tools=None,
+            )
+        ],
     }
+    if pending is not None:
+        update["pending_confirmation"] = pending
+    return update
 
 
 def _tool_executor(state: AgentState) -> dict[str, Any]:

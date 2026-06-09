@@ -96,13 +96,13 @@ _SINGLE_STEP_PRE_INTERRUPT = [
     "router.stub",
     "safety_gate.stub",
     "safety_single",
-    "tool_selector.stub",
+    "tool_selector",
 ]
 _SINGLE_STEP_FULL = [
     "router.stub",
     "safety_gate.stub",
     "safety_single",
-    "tool_selector.stub",
+    "tool_selector",
     "tool_executor.stub",
     "result_postprocessor.stub",
     "workflow_advance.stub",
@@ -112,14 +112,14 @@ _WORKFLOW_PRE_INTERRUPT = [
     "workflow_step_planner.stub",
     "safety_gate.stub",
     "safety_single",
-    "tool_selector.stub",
+    "tool_selector",
 ]
 _WORKFLOW_FULL_ONE_STEP = [
     "router.stub",
     "workflow_step_planner.stub",
     "safety_gate.stub",
     "safety_single",
-    "tool_selector.stub",
+    "tool_selector",
     "tool_executor.stub",
     "result_postprocessor.stub",
     "workflow_advance.stub",
