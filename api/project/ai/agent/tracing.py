@@ -46,14 +46,21 @@ Resolved-for-you decisions (from M1-I2-05 brief):
    explicit template is the optional M1-I2-08 follow-up).
 3. Data-Prepper trace-document field names everywhere -- the future OTLP
    path drops in without re-indexing.
-4. Secondary Langfuse exporter wiring intentionally **deferred to
-   M1-I2-06** (see the TODO inside ``init_tracer``).
+4. Secondary Langfuse exporter wiring landed in M1-I2-06 -- see
+   :func:`_maybe_register_langfuse_exporter`. It registers an OTLP/HTTP
+   ``OTLPSpanExporter`` as a *second* ``BatchSpanProcessor`` on the same
+   provider when ``LANGFUSE_HOST`` + ``LANGFUSE_PUBLIC_KEY`` +
+   ``LANGFUSE_SECRET_KEY`` are all set. Any unset env var is a quiet
+   no-op; the OpenSearch exporter is never replaced. Closes proposal
+   OQ-6.
 
-Refs: prop-langgraph-0513 P2.4, OQ-003 (resolved 2026-05-21).
+Refs: prop-langgraph-0513 P2.4, OQ-003 (resolved 2026-05-21),
+proposal OQ-6 (resolved by M1-I2-06).
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -66,6 +73,9 @@ from uuid import UUID
 from langchain_core.callbacks import BaseCallbackHandler
 from opensearchpy import OpenSearch
 from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+    OTLPSpanExporter as _OTLPHTTPSpanExporter,
+)
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import (
@@ -438,6 +448,82 @@ class OpenSearchBulkSpanExporter(SpanExporter):
         return True
 
 
+# --- Langfuse secondary exporter (OTLP HTTP) ------------------------------
+
+
+def _maybe_register_langfuse_exporter(provider: TracerProvider) -> bool:
+    """Register a Langfuse OTLP/HTTP span exporter on ``provider`` if env-gated.
+
+    The Langfuse path is a **quiet, opt-in, all-or-nothing** secondary
+    exporter that mirrors per-node OTel spans to Langfuse alongside the
+    primary OpenSearch ``_bulk`` exporter (which is always registered). It
+    is enabled when **all three** of these environment variables are set
+    to non-empty (post-strip) values:
+
+    * ``LANGFUSE_HOST`` -- e.g. ``https://cloud.langfuse.com`` or a
+      self-hosted URL. Trailing slashes are stripped defensively before
+      building the OTLP endpoint URL ``{host}/api/public/otel/v1/traces``.
+    * ``LANGFUSE_PUBLIC_KEY`` -- the ``pk-lf-...`` project public key.
+    * ``LANGFUSE_SECRET_KEY`` -- the ``sk-lf-...`` project secret key.
+
+    If any one is unset / empty / whitespace-only, this function is a
+    silent no-op (returns ``False``); there is no log message, no warning,
+    and no exception. The user has opted out by not configuring; we do
+    not nag.
+
+    When all three are present, an
+    :class:`~opentelemetry.exporter.otlp.proto.http.trace_exporter.OTLPSpanExporter`
+    is built with HTTP Basic authentication
+    (``Authorization: Basic b64(public_key:secret_key)``) per Langfuse's
+    documented OTel ingest contract
+    (https://langfuse.com/docs/opentelemetry/get-started). The exporter is
+    wrapped in a :class:`~opentelemetry.sdk.trace.export.BatchSpanProcessor`
+    and added as a **secondary** processor on ``provider`` -- the
+    OpenSearch processor is never replaced. Both processors receive every
+    span. A single ``logging.info`` line confirms registration (host
+    only; **secret keys are never logged**).
+
+    Resolved decisions (from M1-I2-06 brief; closes proposal OQ-6):
+
+    * Use the OTLP HTTP path (not gRPC; not the ``langfuse`` Python SDK)
+      to avoid a new third-party dependency -- the OTel exporter is
+      already pinned via ``opentelemetry-exporter-otlp``.
+    * Basic-auth header construction matches Langfuse docs exactly.
+    * Failed exports to a misconfigured Langfuse host do **not** affect
+      the OpenSearch exporter -- both are independent BatchSpanProcessors.
+
+    Parameters
+    ----------
+    provider:
+        The :class:`~opentelemetry.sdk.trace.TracerProvider` to attach the
+        secondary processor to. Caller owns the provider; this function
+        just adds (never removes) a processor.
+
+    Returns
+    -------
+    bool
+        ``True`` if the Langfuse exporter was registered, ``False`` if
+        the env-var gate was not satisfied (quiet no-op).
+    """
+    host = os.environ.get("LANGFUSE_HOST", "").strip()
+    public_key = os.environ.get("LANGFUSE_PUBLIC_KEY", "").strip()
+    secret_key = os.environ.get("LANGFUSE_SECRET_KEY", "").strip()
+    if not (host and public_key and secret_key):
+        return False
+
+    endpoint = f"{host.rstrip('/')}/api/public/otel/v1/traces"
+    creds = base64.b64encode(
+        f"{public_key}:{secret_key}".encode("utf-8")
+    ).decode("ascii")
+    headers = {"Authorization": f"Basic {creds}"}
+
+    lf_exporter = _OTLPHTTPSpanExporter(endpoint=endpoint, headers=headers)
+    provider.add_span_processor(BatchSpanProcessor(lf_exporter))
+    # NOTE: never log the secret_key (or the assembled basic-auth blob).
+    LOG.info("Langfuse OTel exporter registered (host=%s)", host)
+    return True
+
+
 # --- TracerProvider bootstrap ---------------------------------------------
 
 
@@ -460,6 +546,13 @@ def init_tracer(
     If ``MALCOLM_AI_TRACING_DISABLED=true`` is set in the env, returns a
     :class:`~opentelemetry.trace.NoOpTracerProvider` and registers
     nothing; this gives unit tests and offline runs a zero-cost escape.
+
+    A secondary Langfuse OTLP exporter is registered when all three env
+    vars ``LANGFUSE_HOST``, ``LANGFUSE_PUBLIC_KEY``, and
+    ``LANGFUSE_SECRET_KEY`` are set (see
+    :func:`_maybe_register_langfuse_exporter`). When any is unset the
+    Langfuse path is a quiet no-op; the OpenSearch exporter is always
+    registered regardless.
 
     Parameters
     ----------
@@ -517,8 +610,10 @@ def init_tracer(
         )
         provider.add_span_processor(BatchSpanProcessor(exporter))
 
-        # TODO M1-I2-06: secondary Langfuse exporter wires here
-        # (gated by LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY env vars).
+        # Secondary Langfuse exporter -- gated by LANGFUSE_HOST +
+        # LANGFUSE_PUBLIC_KEY + LANGFUSE_SECRET_KEY (all three must be set).
+        # Quiet no-op when any is unset; see _maybe_register_langfuse_exporter.
+        _maybe_register_langfuse_exporter(provider)
 
         trace.set_tracer_provider(provider)
         _PROVIDER = provider
