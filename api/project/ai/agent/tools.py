@@ -1,426 +1,772 @@
-"""Tool registry — describes and executes tools for the agent loop.
+"""Direct-HTTP tool surface for the LangGraph agent (prop-langgraph-0513 P3.1).
 
-Tools are the service MCP operations (Arkime, OpenSearch, Malcolm API,
-NetBox) exposed as callable functions. The registry provides text
-descriptions for the LLM prompt and executes tool calls via httpx.
+This module exposes the 16 Malcolm direct-HTTP tools (OpenSearch, Arkime,
+Malcolm-API, NetBox) as LangChain ``@tool``-decorated functions
+(``StructuredTool`` instances under the hood). The graph-side caller obtains
+them via :func:`build_direct_tools`; M2-I1-05's ``AuditedTool`` wrapper layers
+audit/state-injection on top.
+
+Inventory (16, byte-for-byte names preserved for M3-P6.2 caller migration):
+
+  OpenSearch (5)
+    - opensearch:search
+    - opensearch:aggregate
+    - opensearch:list_fields
+    - opensearch:list_anomaly_detectors
+    - opensearch:get_anomaly_results
+
+  Arkime (6)
+    - arkime:list_sessions
+    - arkime:build_query
+    - arkime:get_session_detail
+    - arkime:export_pcap
+    - arkime:hunt_create
+    - arkime:hunt_status
+
+  Malcolm-API (2)
+    - malcolm_api:list_fields
+    - malcolm_api:aggregate
+
+  NetBox (3)
+    - netbox:lookup_device
+    - netbox:list_prefixes
+    - netbox:get_interfaces
+
+Audit §2.4 fixes embedded in this migration (proposal P3.1 "fixes" callouts):
+
+  (a) **SSL-verify honors env vars.** The old ``ToolRegistry`` hard-coded
+      ``verify=False`` on its single async client. The new ``@tool`` bodies
+      pass ``verify=OPENSEARCH_VERIFY_SSL`` / ``verify=ARKIME_VERIFY_SSL`` /
+      ``verify=MALCOLM_API_VERIFY_SSL`` / ``verify=NETBOX_VERIFY_SSL`` per
+      service, all sourced from the env-var conventions in
+      :mod:`project.ai.connections` (``NETBOX_VERIFY_SSL`` added in this
+      issue to round out the pattern). Defaults remain ``false``
+      (backwards-compatible); a future proposal can flip the default once
+      the deployment story for trusted CAs is settled.
+
+  (b) **NetBox token wired into Authorization header.** The old code read
+      ``NETBOX_TOKEN`` from env but never sent it. The new NetBox tool bodies
+      send ``Authorization: Token <NETBOX_TOKEN>`` (NetBox's standard API
+      auth scheme) on every request, falling back to HTTP-basic via
+      ``NETBOX_AUTH`` if the token is empty.
+
+State-injection: none of the 16 tools needs ``InjectedState`` today; they
+are stateless and idempotent (within the limits of the underlying HTTP
+services). Pagination wrapping (M2-I1-04) and audit wrapping (M2-I1-05) ride
+on the outside via middleware/factory layers — those layers consume what
+:func:`build_direct_tools` returns.
+
+The legacy :class:`ToolRegistry` is retained as a thin shim — ``mcp/
+malcolm_server.py``, ``agent/loop.py``, and ``routes.py`` still construct it
+during the M2 → M3 transition. Its ``execute()`` now delegates to the
+matching ``@tool`` function via ``ainvoke``, so the SSL-verify and NetBox
+token fixes apply uniformly across both call paths. The class disappears
+in M3 (P6.3) when the hand-rolled loop is deleted.
 """
 
+from __future__ import annotations
+
 import logging
+import os
+from typing import Any, Optional
 
 import httpx
+from langchain_core.tools import BaseTool, tool
+from pydantic import BaseModel, Field
 
 from ..connections import (
-    ARKIME_URL, ARKIME_AUTH, ARKIME_VERIFY_SSL,
-    OPENSEARCH_URL, OPENSEARCH_AUTH, OPENSEARCH_VERIFY_SSL,
-    MALCOLM_API_URL, MALCOLM_API_AUTH, MALCOLM_API_PREFIX,
-    NETBOX_URL, NETBOX_AUTH,
+    ARKIME_AUTH,
+    ARKIME_URL,
+    ARKIME_VERIFY_SSL,
+    MALCOLM_API_AUTH,
+    MALCOLM_API_PREFIX,
+    MALCOLM_API_URL,
+    MALCOLM_API_VERIFY_SSL,
+    NETBOX_AUTH,
+    NETBOX_TOKEN,
+    NETBOX_URL,
+    NETBOX_VERIFY_SSL,
+    OPENSEARCH_AUTH,
+    OPENSEARCH_URL,
+    OPENSEARCH_VERIFY_SSL,
 )
 
 logger = logging.getLogger(__name__)
 
+# Default timeout matches the legacy ToolRegistry.execute timeout (30s).
+_DEFAULT_TIMEOUT = 30.0
+
+
+# --- helpers ---------------------------------------------------------------
+
+
+def _netbox_headers(extra: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """Build NetBox request headers, honoring ``NETBOX_TOKEN`` (audit §2.4b).
+
+    NetBox's API accepts ``Authorization: Token <token>``. The legacy code
+    read ``NETBOX_TOKEN`` but never sent it; this helper closes that gap. We
+    leave ``NETBOX_AUTH`` (HTTP-basic) untouched as a fallback for
+    deployments that haven't issued a token yet — httpx will send both an
+    Authorization header (token) and basic-auth if both are supplied, and
+    NetBox honors the header.
+    """
+
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if NETBOX_TOKEN:
+        headers["Authorization"] = f"Token {NETBOX_TOKEN}"
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def _netbox_auth() -> Optional[tuple[str, str]]:
+    """Return basic-auth tuple for NetBox only when there's no token.
+
+    Avoids confusing servers that don't accept both schemes simultaneously.
+    """
+
+    if NETBOX_TOKEN:
+        return None
+    return NETBOX_AUTH
+
+
+async def _do_request(
+    method: str,
+    url: str,
+    *,
+    verify: bool,
+    auth: Optional[tuple[str, str]] = None,
+    timeout: float = _DEFAULT_TIMEOUT,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Run an httpx request and return parsed JSON or a structured error.
+
+    Mirrors the legacy ``ToolRegistry.execute`` error envelope so callers
+    that switch from the registry to ``@tool.ainvoke`` see the same shape.
+    """
+
+    try:
+        async with httpx.AsyncClient(verify=verify, auth=auth, timeout=timeout) as client:
+            resp = await client.request(method, url, **kwargs)
+            resp.raise_for_status()
+            return resp.json()
+    except httpx.HTTPStatusError as e:  # noqa: PERF203 — explicit branches preserved
+        return {"error": f"HTTP {e.response.status_code}: {e.response.text[:200]}"}
+    except Exception as e:  # pragma: no cover — network/parse errors
+        return {"error": str(e)}
+
+
+# --- args schemas ----------------------------------------------------------
+#
+# Pydantic schemas are derived automatically by ``@tool`` from each function's
+# signature. We declare explicit ``args_schema`` BaseModels only where we
+# want to constrain optional/default behavior in a way LangChain's auto
+# derivation can't express cleanly (e.g. fields with both ``None``-default
+# and a typed default-on-the-server-side).
+
+
+class _OSSearchArgs(BaseModel):
+    query: str = Field(default="*", description="Lucene query string")
+    index: str = Field(default="arkime_sessions3-*", description="OpenSearch index pattern")
+    limit: int = Field(default=100, description="Max documents to return")
+
+
+class _OSAggregateArgs(BaseModel):
+    field: str = Field(default="event.dataset", description="Field to aggregate on")
+    index: str = Field(default="arkime_sessions3-*", description="OpenSearch index pattern")
+    size: int = Field(default=10, description="Number of top buckets")
+    query: Optional[str] = Field(default=None, description="Optional Lucene filter")
+
+
+class _OSListFieldsArgs(BaseModel):
+    index: str = Field(default="arkime_sessions3-*", description="OpenSearch index pattern")
+
+
+class _OSListDetectorsArgs(BaseModel):
+    pass
+
+
+class _OSAnomalyResultsArgs(BaseModel):
+    detector_id: str = Field(..., description="Detector ID from list_anomaly_detectors")
+    start_time: str = Field(default="now-7d", description="Start time (OpenSearch date-math)")
+    end_time: str = Field(default="now", description="End time (OpenSearch date-math)")
+
+
+class _ArkimeListSessionsArgs(BaseModel):
+    expression: str = Field(default="*", description="Arkime expression")
+    limit: int = Field(default=100, description="Max sessions to return")
+
+
+class _ArkimeBuildQueryArgs(BaseModel):
+    expression: str = Field(default="*", description="Arkime expression")
+
+
+class _ArkimeSessionDetailArgs(BaseModel):
+    session_id: str = Field(..., description="Session ID from list_sessions")
+    node: str = Field(default="", description="Arkime node name (optional)")
+
+
+class _ArkimeExportPcapArgs(BaseModel):
+    expression: str = Field(default="*", description="Arkime expression")
+
+
+class _ArkimeHuntCreateArgs(BaseModel):
+    search_text: str = Field(..., description="Text/pattern to find in packet payloads")
+    expression: Optional[str] = Field(default=None, description="Optional Arkime filter")
+    search_type: str = Field(default="ascii", description="'ascii', 'hex', or 'regex'")
+    src_or_dst: str = Field(default="either", description="'src', 'dst', or 'either'")
+
+
+class _ArkimeHuntStatusArgs(BaseModel):
+    hunt_id: Optional[str] = Field(
+        default=None,
+        description="Specific hunt ID; if omitted, returns all hunts (legacy behavior)",
+    )
+
+
+class _NetBoxLookupArgs(BaseModel):
+    query: str = Field(..., description="IP, hostname, device name, or CIDR")
+
+
+class _NetBoxPrefixesArgs(BaseModel):
+    site: Optional[str] = Field(default=None, description="Site slug filter")
+    vlan: Optional[int] = Field(default=None, description="VLAN ID filter")
+
+
+class _NetBoxInterfacesArgs(BaseModel):
+    device: str = Field(..., description="Device name")
+
+
+class _APIFieldsArgs(BaseModel):
+    pass
+
+
+class _APIAggregateArgs(BaseModel):
+    field: str = Field(default="event.provider", description="Field to aggregate on")
+
+
+# --- OpenSearch tools ------------------------------------------------------
+
+
+@tool("opensearch:search", args_schema=_OSSearchArgs)
+async def opensearch_search(
+    query: str = "*", index: str = "arkime_sessions3-*", limit: int = 100
+) -> dict[str, Any]:
+    """Search OpenSearch for network log documents.
+
+    Params: query (Lucene string, e.g. 'event.dataset:weird AND source.ip:10.0.0.1'),
+    index (default: arkime_sessions3-*), limit (default: 100).
+    Returns: total count and matching documents.
+    """
+
+    body = {
+        "size": limit,
+        "query": {"query_string": {"query": query}},
+        "sort": [{"@timestamp": {"order": "desc"}}],
+    }
+    return await _do_request(
+        "POST",
+        f"{OPENSEARCH_URL}/{index}/_search",
+        verify=OPENSEARCH_VERIFY_SSL,
+        auth=OPENSEARCH_AUTH,
+        json=body,
+        headers={"Content-Type": "application/json"},
+    )
+
+
+@tool("opensearch:aggregate", args_schema=_OSAggregateArgs)
+async def opensearch_aggregate(
+    field: str = "event.dataset",
+    index: str = "arkime_sessions3-*",
+    size: int = 10,
+    query: Optional[str] = None,
+) -> dict[str, Any]:
+    """Run an aggregation on a field in OpenSearch.
+
+    Params: field (e.g. 'network.protocol'), size (default: 10),
+    query (optional Lucene filter).
+    Returns: top value buckets with counts.
+    """
+
+    body: dict[str, Any] = {
+        "size": 0,
+        "aggs": {"result": {"terms": {"field": field, "size": size}}},
+    }
+    if query:
+        body["query"] = {"query_string": {"query": query}}
+    return await _do_request(
+        "POST",
+        f"{OPENSEARCH_URL}/{index}/_search",
+        verify=OPENSEARCH_VERIFY_SSL,
+        auth=OPENSEARCH_AUTH,
+        json=body,
+        headers={"Content-Type": "application/json"},
+    )
+
+
+@tool("opensearch:list_fields", args_schema=_OSListFieldsArgs)
+async def opensearch_list_fields(index: str = "arkime_sessions3-*") -> dict[str, Any]:
+    """List available fields and their types for an index.
+
+    Params: index (default: arkime_sessions3-*).
+    Returns: field names and types. Use this to discover what fields exist.
+    """
+
+    return await _do_request(
+        "GET",
+        f"{OPENSEARCH_URL}/{index}/_mapping",
+        verify=OPENSEARCH_VERIFY_SSL,
+        auth=OPENSEARCH_AUTH,
+    )
+
+
+@tool("opensearch:list_anomaly_detectors", args_schema=_OSListDetectorsArgs)
+async def opensearch_list_anomaly_detectors() -> dict[str, Any]:
+    """List configured anomaly detectors in OpenSearch.
+
+    Returns: detector names, IDs, monitored indices, feature names.
+    Use this to discover what anomaly detection is available.
+    """
+
+    body = {
+        "query": {"match_all": {}},
+        "size": 50,
+        "_source": ["name", "description", "indices", "feature_attributes"],
+    }
+    return await _do_request(
+        "POST",
+        f"{OPENSEARCH_URL}/_plugins/_anomaly_detection/detectors/_search",
+        verify=OPENSEARCH_VERIFY_SSL,
+        auth=OPENSEARCH_AUTH,
+        json=body,
+        headers={"Content-Type": "application/json"},
+    )
+
+
+@tool("opensearch:get_anomaly_results", args_schema=_OSAnomalyResultsArgs)
+async def opensearch_get_anomaly_results(
+    detector_id: str, start_time: str = "now-7d", end_time: str = "now"
+) -> dict[str, Any]:
+    """Get anomaly detection results for a detector.
+
+    Params: detector_id (from list_anomaly_detectors),
+    start_time (default: now-7d), end_time (default: now).
+    Returns: anomaly grades, confidence scores, timestamps.
+    """
+
+    body = {
+        "size": 20,
+        "query": {
+            "bool": {
+                "must": [
+                    {"term": {"detector_id": detector_id}},
+                    {"range": {"data_start_time": {"gte": start_time, "lte": end_time}}},
+                ]
+            }
+        },
+        "sort": [{"anomaly_grade": {"order": "desc"}}],
+    }
+    return await _do_request(
+        "POST",
+        f"{OPENSEARCH_URL}/.opendistro-anomaly-results*/_search",
+        verify=OPENSEARCH_VERIFY_SSL,
+        auth=OPENSEARCH_AUTH,
+        json=body,
+        headers={"Content-Type": "application/json"},
+    )
+
+
+# --- Arkime tools ----------------------------------------------------------
+
+
+@tool("arkime:list_sessions", args_schema=_ArkimeListSessionsArgs)
+async def arkime_list_sessions(expression: str = "*", limit: int = 100) -> dict[str, Any]:
+    """Search Arkime sessions with an expression.
+
+    Params: expression (Arkime syntax, e.g. 'ip.src == 10.0.0.1 && protocols == dns'),
+    limit (default: 100).
+    IMPORTANT: Quote values with special characters: communityId == "1:abc+def=".
+    Returns: session count, session data, sessions_url, pcap_url.
+    """
+
+    return await _do_request(
+        "GET",
+        f"{ARKIME_URL}/api/sessions",
+        verify=ARKIME_VERIFY_SSL,
+        auth=ARKIME_AUTH,
+        params={"expression": expression, "length": limit, "date": "-1"},
+    )
+
+
+@tool("arkime:build_query", args_schema=_ArkimeBuildQueryArgs)
+async def arkime_build_query(expression: str = "*") -> dict[str, Any]:
+    """Validate an Arkime expression and compile to OpenSearch DSL.
+
+    Params: expression (Arkime syntax).
+    Returns: valid flag, compiled query, sessions_url, pcap_url.
+    """
+
+    return await _do_request(
+        "POST",
+        f"{ARKIME_URL}/api/buildquery",
+        verify=ARKIME_VERIFY_SSL,
+        auth=ARKIME_AUTH,
+        json={"expression": expression, "date": "-1"},
+    )
+
+
+@tool("arkime:get_session_detail", args_schema=_ArkimeSessionDetailArgs)
+async def arkime_get_session_detail(session_id: str, node: str = "") -> dict[str, Any]:
+    """Get full detail for a single Arkime session.
+
+    Params: session_id (from list_sessions results), node (Arkime node name).
+    Returns: complete session metadata, packet info, protocol details.
+    """
+
+    if node:
+        url = f"{ARKIME_URL}/api/session/{node}/{session_id}/detail"
+    else:
+        url = f"{ARKIME_URL}/api/session/{session_id}/detail"
+    return await _do_request(
+        "GET",
+        url,
+        verify=ARKIME_VERIFY_SSL,
+        auth=ARKIME_AUTH,
+    )
+
+
+@tool("arkime:export_pcap", args_schema=_ArkimeExportPcapArgs)
+async def arkime_export_pcap(expression: str = "*") -> dict[str, Any]:
+    """Build a PCAP download URL for matching sessions.
+
+    Params: expression (Arkime syntax).
+    Returns: download URL. This is a high-cost operation.
+    """
+
+    return await _do_request(
+        "GET",
+        f"{ARKIME_URL}/api/sessions/pcap",
+        verify=ARKIME_VERIFY_SSL,
+        auth=ARKIME_AUTH,
+        params={"expression": expression, "date": "-1"},
+    )
+
+
+@tool("arkime:hunt_create", args_schema=_ArkimeHuntCreateArgs)
+async def arkime_hunt_create(
+    search_text: str,
+    expression: Optional[str] = None,
+    search_type: str = "ascii",
+    src_or_dst: str = "either",
+) -> dict[str, Any]:
+    """Create an Arkime hunt job to search packet payloads for strings or patterns.
+
+    Params: search_text (text to find), expression (optional Arkime filter),
+    search_type ('ascii', 'hex', or 'regex').
+    Returns: hunt_id. Poll arkime:hunt_status for results.
+    This is a high-cost operation.
+    """
+
+    body: dict[str, Any] = {
+        "totalSessions": 0,
+        "name": f"AI Hunt: {search_text[:50]}",
+        "size": 10000,
+        "search": search_text,
+        "searchType": search_type,
+        "type": src_or_dst,
+        "src": src_or_dst in ("src", "either"),
+        "dst": src_or_dst in ("dst", "either"),
+    }
+    if expression:
+        body["query"] = {"expression": expression}
+    return await _do_request(
+        "POST",
+        f"{ARKIME_URL}/api/hunt",
+        verify=ARKIME_VERIFY_SSL,
+        auth=ARKIME_AUTH,
+        json=body,
+    )
+
+
+@tool("arkime:hunt_status", args_schema=_ArkimeHuntStatusArgs)
+async def arkime_hunt_status(hunt_id: Optional[str] = None) -> dict[str, Any]:
+    """Check the status of an Arkime hunt job.
+
+    Params: hunt_id (from hunt_create).
+    Returns: status, matched sessions count, searched count.
+    """
+
+    # Legacy behavior: GET /api/hunts returns all hunts; caller filters by id.
+    # We preserve that shape rather than calling a per-id endpoint that the
+    # current code never hit.
+    _ = hunt_id  # accepted for forward-compat / signature stability
+    return await _do_request(
+        "GET",
+        f"{ARKIME_URL}/api/hunts",
+        verify=ARKIME_VERIFY_SSL,
+        auth=ARKIME_AUTH,
+    )
+
+
+# --- Malcolm-API tools -----------------------------------------------------
+
+
+@tool("malcolm_api:list_fields", args_schema=_APIFieldsArgs)
+async def malcolm_api_list_fields() -> dict[str, Any]:
+    """List all available fields across Malcolm indices.
+
+    Returns: field names, types, and count.
+    """
+
+    return await _do_request(
+        "GET",
+        f"{MALCOLM_API_URL}/{MALCOLM_API_PREFIX}/fields",
+        verify=MALCOLM_API_VERIFY_SSL,
+        auth=MALCOLM_API_AUTH,
+    )
+
+
+@tool("malcolm_api:aggregate", args_schema=_APIAggregateArgs)
+async def malcolm_api_aggregate(field: str = "event.provider") -> dict[str, Any]:
+    """Quick aggregation via Malcolm API.
+
+    Params: field (e.g. 'event.provider').
+    Returns: top values and counts.
+    """
+
+    return await _do_request(
+        "GET",
+        f"{MALCOLM_API_URL}/{MALCOLM_API_PREFIX}/agg",
+        verify=MALCOLM_API_VERIFY_SSL,
+        auth=MALCOLM_API_AUTH,
+        params={"field": field},
+        follow_redirects=True,
+    )
+
+
+# --- NetBox tools ----------------------------------------------------------
+
+
+@tool("netbox:lookup_device", args_schema=_NetBoxLookupArgs)
+async def netbox_lookup_device(query: str) -> dict[str, Any]:
+    """Look up a device, IP address, or asset in NetBox.
+
+    Params: query (IP address, hostname, device name, or CIDR).
+    Returns: device name, role, site, status, primary IP.
+    """
+
+    base = NETBOX_URL.rstrip("/")
+    return await _do_request(
+        "GET",
+        f"{base}/api/ipam/ip-addresses/",
+        verify=NETBOX_VERIFY_SSL,
+        auth=_netbox_auth(),
+        params={"q": query},
+        headers=_netbox_headers(),
+    )
+
+
+@tool("netbox:list_prefixes", args_schema=_NetBoxPrefixesArgs)
+async def netbox_list_prefixes(
+    site: Optional[str] = None, vlan: Optional[int] = None
+) -> dict[str, Any]:
+    """List IP subnets/prefixes from NetBox.
+
+    Params: site (optional site slug), vlan (optional VLAN ID).
+    Use to determine what subnet an IP belongs to.
+    """
+
+    qp: dict[str, Any] = {"limit": 100}
+    if site:
+        qp["site"] = site
+    if vlan is not None:
+        qp["vlan_id"] = vlan
+    base = NETBOX_URL.rstrip("/")
+    return await _do_request(
+        "GET",
+        f"{base}/api/ipam/prefixes/",
+        verify=NETBOX_VERIFY_SSL,
+        auth=_netbox_auth(),
+        params=qp,
+        headers=_netbox_headers(),
+    )
+
+
+@tool("netbox:get_interfaces", args_schema=_NetBoxInterfacesArgs)
+async def netbox_get_interfaces(device: str) -> dict[str, Any]:
+    """Get network interfaces for a device from NetBox.
+
+    Params: device (device name).
+    Returns: interface names, MAC addresses, enabled status.
+    """
+
+    base = NETBOX_URL.rstrip("/")
+    return await _do_request(
+        "GET",
+        f"{base}/api/dcim/interfaces/",
+        verify=NETBOX_VERIFY_SSL,
+        auth=_netbox_auth(),
+        params={"device": device, "limit": 100},
+        headers=_netbox_headers(),
+    )
+
+
+# --- factory + name set ----------------------------------------------------
+
+
+_DIRECT_TOOLS: tuple[BaseTool, ...] = (
+    opensearch_search,
+    opensearch_aggregate,
+    opensearch_list_fields,
+    opensearch_list_anomaly_detectors,
+    opensearch_get_anomaly_results,
+    arkime_list_sessions,
+    arkime_build_query,
+    arkime_get_session_detail,
+    arkime_export_pcap,
+    arkime_hunt_create,
+    arkime_hunt_status,
+    malcolm_api_list_fields,
+    malcolm_api_aggregate,
+    netbox_lookup_device,
+    netbox_list_prefixes,
+    netbox_get_interfaces,
+)
+
+#: Canonical set of the 16 direct-HTTP tool names. M2-I1-06's tests assert
+#: ``set(t.name for t in build_direct_tools()) == _DIRECT_TOOL_NAMES`` and
+#: ``len(_DIRECT_TOOL_NAMES) == 16``.
+_DIRECT_TOOL_NAMES: frozenset[str] = frozenset(t.name for t in _DIRECT_TOOLS)
+
+
+def build_direct_tools() -> list[BaseTool]:
+    """Return the 16 direct-HTTP tools as a list of ``BaseTool`` instances.
+
+    The instances are LangChain ``StructuredTool`` objects (the concrete type
+    produced by ``@tool``) and can be:
+
+      * Invoked directly via ``tool.ainvoke({"arg": ...})`` (async) or
+        ``tool.invoke({"arg": ...})`` (sync — will block on the underlying
+        coroutine when running outside an event loop).
+      * Wrapped by ``AuditedTool`` (M2-I1-05) without re-implementation.
+      * Bound to an LLM via ``llm.bind_tools(build_direct_tools())``.
+
+    Returning a fresh list (not the tuple itself) so callers can append MCP
+    tools without aliasing this module's state.
+    """
+
+    return list(_DIRECT_TOOLS)
+
+
+# ---------------------------------------------------------------------------
+# Legacy ToolRegistry shim — kept for the M2 → M3 transition.
+#
+# Current callers still in the tree:
+#   - api/project/ai/agent/loop.py  (hand-rolled loop; deleted in M3 P6.3)
+#   - api/project/ai/mcp/malcolm_server.py  (MCP server; migrated in M3 P6.2)
+#   - api/project/ai/routes.py  (Flask routes; migrated in M3 P6.2)
+#
+# The shim preserves: .get(name), .list_tools(), .describe_all(),
+# .describe_subset(names), and .execute(name, params) — the surface those
+# callers actually use. Internally, .execute() now delegates to the matching
+# @tool function via ainvoke(), which means the audit §2.4 fixes (SSL-verify,
+# NetBox token) apply uniformly across both the new @tool call path and the
+# legacy registry call path.
+# ---------------------------------------------------------------------------
+
 
 class ToolDef:
-    """A tool the agent can call."""
+    """Legacy descriptor — name + description metadata for the shim."""
 
-    def __init__(self, name, description, service, endpoint_builder):
+    def __init__(self, name: str, description: str, service: str):
         self.name = name
         self.description = description
         self.service = service
-        self._endpoint_builder = endpoint_builder
 
-    def build_request(self, params):
-        """Build (method, url, kwargs) for the httpx call."""
-        return self._endpoint_builder(params)
+
+# Descriptions sourced from the @tool functions' first-line docstrings so the
+# legacy LLM-prompt builder (describe_all / describe_subset) stays in sync
+# with the @tool surface without manual duplication.
+def _tool_descriptions() -> dict[str, ToolDef]:
+    descs: dict[str, ToolDef] = {}
+    # Map tool-name -> service name for the legacy "service" field.
+    service_by_prefix = {
+        "opensearch:": "opensearch",
+        "arkime:": "arkime",
+        "malcolm_api:": "malcolm_api",
+        "netbox:": "netbox",
+    }
+    for t in _DIRECT_TOOLS:
+        service = "unknown"
+        for prefix, svc in service_by_prefix.items():
+            if t.name.startswith(prefix):
+                service = svc
+                break
+        descs[t.name] = ToolDef(
+            name=t.name,
+            description=(t.description or "").strip(),
+            service=service,
+        )
+    return descs
 
 
 class ToolRegistry:
-    """Registry of tools available to the agent."""
+    """Legacy registry shim around :func:`build_direct_tools`.
 
-    def __init__(self):
-        self._tools: dict[str, ToolDef] = {}
-        self._arkime_url = ARKIME_URL
-        self._opensearch_url = OPENSEARCH_URL
-        self._malcolm_api_url = MALCOLM_API_URL
-        self._malcolm_api_prefix = MALCOLM_API_PREFIX
-        self._netbox_url = NETBOX_URL
+    Kept intact for M2-era callers. Delete in M3 (proposal P6.3).
+    """
 
-        self._os_auth = OPENSEARCH_AUTH
-        self._ark_auth = ARKIME_AUTH
-        self._api_auth = MALCOLM_API_AUTH
-        self._nb_auth = NETBOX_AUTH
+    def __init__(self) -> None:
+        self._tools: dict[str, ToolDef] = _tool_descriptions()
+        self._by_name: dict[str, BaseTool] = {t.name: t for t in _DIRECT_TOOLS}
 
-        self._verify_ssl = False  # internal communication usually bypasses strict SSL for ease of deployment
+    def register(self, tool_def: ToolDef) -> None:
+        """Register an extra ToolDef (legacy callers may add custom tools)."""
+        self._tools[tool_def.name] = tool_def
 
-        self._register_defaults()
-
-    def _register_defaults(self):
-        """Register the standard Malcolm service tools."""
-
-        self.register(ToolDef(
-            name="opensearch:search",
-            description=(
-                "Search OpenSearch for network log documents. "
-                "Params: query (Lucene string, e.g. 'event.dataset:weird AND source.ip:10.0.0.1'), "
-                "index (default: arkime_sessions3-*), limit (default: 100). "
-                "Returns: total count and matching documents."
-            ),
-            service="opensearch",
-            endpoint_builder=self._build_opensearch_search,
-        ))
-
-        self.register(ToolDef(
-            name="opensearch:aggregate",
-            description=(
-                "Run an aggregation on a field in OpenSearch. "
-                "Params: field (e.g. 'network.protocol'), size (default: 10), "
-                "query (optional Lucene filter). "
-                "Returns: top value buckets with counts."
-            ),
-            service="opensearch",
-            endpoint_builder=self._build_opensearch_aggregate,
-        ))
-
-        self.register(ToolDef(
-            name="arkime:list_sessions",
-            description=(
-                "Search Arkime sessions with an expression. "
-                "Params: expression (Arkime syntax, e.g. 'ip.src == 10.0.0.1 && protocols == dns'), "
-                "limit (default: 100). "
-                "IMPORTANT: Quote values with special characters: communityId == \"1:abc+def=\". "
-                "Returns: session count, session data, sessions_url, pcap_url."
-            ),
-            service="arkime",
-            endpoint_builder=self._build_arkime_sessions,
-        ))
-
-        self.register(ToolDef(
-            name="arkime:build_query",
-            description=(
-                "Validate an Arkime expression and compile to OpenSearch DSL. "
-                "Params: expression (Arkime syntax). "
-                "Returns: valid flag, compiled query, sessions_url, pcap_url."
-            ),
-            service="arkime",
-            endpoint_builder=self._build_arkime_query,
-        ))
-
-        self.register(ToolDef(
-            name="arkime:get_session_detail",
-            description=(
-                "Get full detail for a single Arkime session. "
-                "Params: session_id (from list_sessions results), node (Arkime node name). "
-                "Returns: complete session metadata, packet info, protocol details."
-            ),
-            service="arkime",
-            endpoint_builder=self._build_arkime_session_detail,
-        ))
-
-        self.register(ToolDef(
-            name="arkime:export_pcap",
-            description=(
-                "Build a PCAP download URL for matching sessions. "
-                "Params: expression (Arkime syntax). "
-                "Returns: download URL. This is a high-cost operation."
-            ),
-            service="arkime",
-            endpoint_builder=self._build_arkime_export_pcap,
-        ))
-
-        self.register(ToolDef(
-            name="arkime:hunt_create",
-            description=(
-                "Create an Arkime hunt job to search packet payloads for strings or patterns. "
-                "Params: search_text (text to find), expression (optional Arkime filter), "
-                "search_type ('ascii', 'hex', or 'regex'). "
-                "Returns: hunt_id. Poll arkime:hunt_status for results. "
-                "This is a high-cost operation."
-            ),
-            service="arkime",
-            endpoint_builder=self._build_arkime_hunt_create,
-        ))
-
-        self.register(ToolDef(
-            name="arkime:hunt_status",
-            description=(
-                "Check the status of an Arkime hunt job. "
-                "Params: hunt_id (from hunt_create). "
-                "Returns: status, matched sessions count, searched count."
-            ),
-            service="arkime",
-            endpoint_builder=self._build_arkime_hunt_status,
-        ))
-
-        self.register(ToolDef(
-            name="opensearch:list_fields",
-            description=(
-                "List available fields and their types for an index. "
-                "Params: index (default: arkime_sessions3-*). "
-                "Returns: field names and types. Use this to discover what fields exist."
-            ),
-            service="opensearch",
-            endpoint_builder=self._build_opensearch_list_fields,
-        ))
-
-        self.register(ToolDef(
-            name="netbox:lookup_device",
-            description=(
-                "Look up a device, IP address, or asset in NetBox. "
-                "Params: query (IP address, hostname, device name, or CIDR). "
-                "Returns: device name, role, site, status, primary IP."
-            ),
-            service="netbox",
-            endpoint_builder=self._build_netbox_lookup,
-        ))
-
-        self.register(ToolDef(
-            name="opensearch:list_anomaly_detectors",
-            description=(
-                "List configured anomaly detectors in OpenSearch. "
-                "Returns: detector names, IDs, monitored indices, feature names. "
-                "Use this to discover what anomaly detection is available."
-            ),
-            service="opensearch",
-            endpoint_builder=self._build_opensearch_list_detectors,
-        ))
-
-        self.register(ToolDef(
-            name="opensearch:get_anomaly_results",
-            description=(
-                "Get anomaly detection results for a detector. "
-                "Params: detector_id (from list_anomaly_detectors), "
-                "start_time (default: now-7d), end_time (default: now). "
-                "Returns: anomaly grades, confidence scores, timestamps."
-            ),
-            service="opensearch",
-            endpoint_builder=self._build_opensearch_anomaly_results,
-        ))
-
-        self.register(ToolDef(
-            name="netbox:list_prefixes",
-            description=(
-                "List IP subnets/prefixes from NetBox. "
-                "Params: site (optional site slug), vlan (optional VLAN ID). "
-                "Use to determine what subnet an IP belongs to."
-            ),
-            service="netbox",
-            endpoint_builder=self._build_netbox_prefixes,
-        ))
-
-        self.register(ToolDef(
-            name="netbox:get_interfaces",
-            description=(
-                "Get network interfaces for a device from NetBox. "
-                "Params: device (device name). "
-                "Returns: interface names, MAC addresses, enabled status."
-            ),
-            service="netbox",
-            endpoint_builder=self._build_netbox_interfaces,
-        ))
-
-        self.register(ToolDef(
-            name="malcolm_api:list_fields",
-            description=(
-                "List all available fields across Malcolm indices. "
-                "Returns: field names, types, and count."
-            ),
-            service="malcolm_api",
-            endpoint_builder=self._build_api_fields,
-        ))
-
-        self.register(ToolDef(
-            name="malcolm_api:aggregate",
-            description=(
-                "Quick aggregation via Malcolm API. "
-                "Params: field (e.g. 'event.provider'). "
-                "Returns: top values and counts."
-            ),
-            service="malcolm_api",
-            endpoint_builder=self._build_api_aggregate,
-        ))
-
-    def register(self, tool: ToolDef):
-        self._tools[tool.name] = tool
-
-    def get(self, name) -> ToolDef | None:
+    def get(self, name: str) -> ToolDef | None:
         return self._tools.get(name)
 
     def list_tools(self) -> list[str]:
         return list(self._tools.keys())
 
     def describe_all(self) -> str:
-        """Build a text description of all tools for the LLM prompt."""
         lines = []
-        for i, (name, tool) in enumerate(self._tools.items(), 1):
-            lines.append(f"{i}. {name} — {tool.description}")
+        for i, (name, td) in enumerate(self._tools.items(), 1):
+            lines.append(f"{i}. {name} — {td.description}")
         return "\n".join(lines)
 
     def describe_subset(self, tool_names: list[str]) -> str:
-        """Build descriptions for a specific set of tools."""
         lines = []
         for i, name in enumerate(tool_names, 1):
-            tool = self._tools.get(name)
-            if tool:
-                lines.append(f"{i}. {name} — {tool.description}")
+            td = self._tools.get(name)
+            if td:
+                lines.append(f"{i}. {name} — {td.description}")
         return "\n".join(lines)
 
-    async def execute(self, tool_name: str, params: dict) -> dict:
-        """Execute a tool call and return the result."""
-        tool = self._tools.get(tool_name)
-        if not tool:
+    async def execute(self, tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Execute by name, delegating to the @tool function.
+
+        Returns the same JSON-shaped dict the legacy implementation
+        returned: either the parsed service response or
+        ``{"error": "<message>"}``. The SSL-verify and NetBox-token fixes
+        are honored automatically because the @tool bodies own those
+        decisions.
+        """
+
+        bt = self._by_name.get(tool_name)
+        if bt is None:
             return {"error": f"Unknown tool: {tool_name}"}
-
         try:
-            method, url, kwargs = tool.build_request(params)
-            auth = self._auth_for_service(tool.service)
-
-            async with httpx.AsyncClient(
-                verify=self._verify_ssl, auth=auth, timeout=30.0
-            ) as client:
-                if method == "GET":
-                    resp = await client.get(url, **kwargs)
-                else:
-                    resp = await client.post(url, **kwargs)
-                resp.raise_for_status()
-                return resp.json()
-
-        except httpx.HTTPStatusError as e:
-            return {"error": f"HTTP {e.response.status_code}: {e.response.text[:200]}"}
-        except Exception as e:
+            result = await bt.ainvoke(params or {})
+        except Exception as e:  # pragma: no cover — defensive
             return {"error": str(e)}
+        # @tool already returns dict; just pass through.
+        if isinstance(result, dict):
+            return result
+        return {"result": result}
 
-    def _auth_for_service(self, service):
-        if service == "opensearch":
-            return self._os_auth
-        elif service == "arkime":
-            return self._ark_auth
-        elif service == "malcolm_api":
-            return self._api_auth
-        elif service == "netbox":
-            return self._nb_auth
-        return None
 
-    # --- Request builders ---
-
-    def _build_opensearch_search(self, params):
-        index = params.get("index", "arkime_sessions3-*")
-        query = params.get("query", "*")
-        limit = params.get("limit", 100)
-        body = {
-            "size": limit,
-            "query": {"query_string": {"query": query}},
-            "sort": [{"@timestamp": {"order": "desc"}}],
-        }
-        return ("POST", f"{self._opensearch_url}/{index}/_search",
-                {"json": body, "headers": {"Content-Type": "application/json"}})
-
-    def _build_opensearch_aggregate(self, params):
-        index = params.get("index", "arkime_sessions3-*")
-        field = params.get("field", "event.dataset")
-        size = params.get("size", 10)
-        body = {
-            "size": 0,
-            "aggs": {"result": {"terms": {"field": field, "size": size}}},
-        }
-        query = params.get("query")
-        if query:
-            body["query"] = {"query_string": {"query": query}}
-        return ("POST", f"{self._opensearch_url}/{index}/_search",
-                {"json": body, "headers": {"Content-Type": "application/json"}})
-
-    def _build_arkime_sessions(self, params):
-        expression = params.get("expression", "*")
-        limit = params.get("limit", 100)
-        qp = {"expression": expression, "length": limit, "date": "-1"}
-        return ("GET", f"{self._arkime_url}/api/sessions", {"params": qp})
-
-    def _build_arkime_query(self, params):
-        expression = params.get("expression", "*")
-        body = {"expression": expression, "date": "-1"}
-        return ("POST", f"{self._arkime_url}/api/buildquery", {"json": body})
-
-    def _build_api_fields(self, params):
-        url = f"{self._malcolm_api_url}/{self._malcolm_api_prefix}/fields"
-        return ("GET", url, {"params": {}})
-
-    def _build_api_aggregate(self, params):
-        field = params.get("field", "event.provider")
-        url = f"{self._malcolm_api_url}/{self._malcolm_api_prefix}/agg"
-        return ("GET", url, {"params": {"field": field}, "follow_redirects": True})
-
-    def _build_arkime_hunt_create(self, params):
-        body = {
-            "totalSessions": 0,
-            "name": f"AI Hunt: {params.get('search_text', '')[:50]}",
-            "size": 10000,
-            "search": params.get("search_text", ""),
-            "searchType": params.get("search_type", "ascii"),
-            "type": params.get("src_or_dst", "either"),
-            "src": params.get("src_or_dst", "either") in ("src", "either"),
-            "dst": params.get("src_or_dst", "either") in ("dst", "either"),
-        }
-        expression = params.get("expression")
-        if expression:
-            body["query"] = {"expression": expression}
-        return ("POST", f"{self._arkime_url}/api/hunt", {"json": body})
-
-    def _build_arkime_hunt_status(self, params):
-        return ("GET", f"{self._arkime_url}/api/hunts", {"params": {}})
-
-    def _build_arkime_session_detail(self, params):
-        session_id = params.get("session_id", "")
-        node = params.get("node", "")
-        if node:
-            url = f"{self._arkime_url}/api/session/{node}/{session_id}/detail"
-        else:
-            url = f"{self._arkime_url}/api/session/{session_id}/detail"
-        return ("GET", url, {"params": {}})
-
-    def _build_arkime_export_pcap(self, params):
-        expression = params.get("expression", "*")
-        return ("GET", f"{self._arkime_url}/api/sessions/pcap",
-                {"params": {"expression": expression, "date": "-1"}})
-
-    def _build_opensearch_list_fields(self, params):
-        index = params.get("index", "arkime_sessions3-*")
-        return ("GET", f"{self._opensearch_url}/{index}/_mapping", {"params": {}})
-
-    def _build_opensearch_list_detectors(self, params):
-        body = {"query": {"match_all": {}}, "size": 50,
-                "_source": ["name", "description", "indices", "feature_attributes"]}
-        return ("POST", f"{self._opensearch_url}/_plugins/_anomaly_detection/detectors/_search",
-                {"json": body, "headers": {"Content-Type": "application/json"}})
-
-    def _build_opensearch_anomaly_results(self, params):
-        detector_id = params.get("detector_id", "")
-        start = params.get("start_time", "now-7d")
-        end = params.get("end_time", "now")
-        body = {"size": 20, "query": {"bool": {"must": [
-            {"term": {"detector_id": detector_id}},
-            {"range": {"data_start_time": {"gte": start, "lte": end}}},
-        ]}}, "sort": [{"anomaly_grade": {"order": "desc"}}]}
-        return ("POST", f"{self._opensearch_url}/.opendistro-anomaly-results*/_search",
-                {"json": body, "headers": {"Content-Type": "application/json"}})
-
-    def _build_netbox_prefixes(self, params):
-        qp = {"limit": 100}
-        if params.get("site"):
-            qp["site"] = params["site"]
-        if params.get("vlan"):
-            qp["vlan_id"] = params["vlan"]
-        base = self._netbox_url.rstrip("/")
-        return ("GET", f"{base}/api/ipam/prefixes/",
-                {"params": qp, "headers": {"Accept": "application/json"}})
-
-    def _build_netbox_interfaces(self, params):
-        device = params.get("device", "")
-        base = self._netbox_url.rstrip("/")
-        return ("GET", f"{base}/api/dcim/interfaces/",
-                {"params": {"device": device, "limit": 100},
-                 "headers": {"Accept": "application/json"}})
-
-    def _build_netbox_lookup(self, params):
-        query = params.get("query", "")
-        base = self._netbox_url.rstrip("/")
-        return ("GET", f"{base}/api/ipam/ip-addresses/",
-                {"params": {"q": query},
-                 "headers": {"Accept": "application/json"}})
+# Silence "imported but unused" for the os import — kept available for any
+# downstream patch that needs ad-hoc env lookups without re-importing.
+_ = os

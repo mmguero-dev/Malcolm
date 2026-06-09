@@ -41,6 +41,12 @@ MALCOLM_API_AUTH = (_api_user, _api_pass) if _api_user else None
 # --- NetBox ---
 NETBOX_URL = os.environ.get("NETBOX_URL", "http://netbox:8080/netbox")
 NETBOX_TOKEN = os.environ.get("NETBOX_TOKEN", "")
+# Mirror the OPENSEARCH_/ARKIME_ env-var convention for SSL verification so the
+# agent/tools.py @tool bodies (M2-I1-01) can honor a single uniform knob.
+# Default ``false`` matches OS/Arkime backwards-compat; flip via env when ready.
+NETBOX_VERIFY_SSL = os.environ.get(
+    "NETBOX_SSL_CERTIFICATE_VERIFICATION", "false"
+).lower() not in ("false", "0", "no", "")
 _nb_user = os.environ.get("NETBOX_USER", os.environ.get("MALCOLM_API_USER", ""))
 _nb_pass = os.environ.get("NETBOX_PASSWORD", os.environ.get("MALCOLM_API_PASSWORD", ""))
 NETBOX_AUTH = (_nb_user, _nb_pass) if _nb_user else None
