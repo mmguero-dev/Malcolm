@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
 """Start Malcolm MCP servers locally for testing.
 
-Runs each service MCP on its configured port. Connects to Malcolm
-services via the nginx proxy on localhost:443.
+Runs each service MCP on its configured port (HTTP transport) or as a
+single stdio process. Connects to Malcolm services via the nginx proxy
+on localhost:443 by default.
 
 Usage:
-    # Start all MCP servers:
-    python -m api.project.ai.mcp.run_servers
+    # HTTP transport (default; starts all servers as threads):
+    python -m project.ai.mcp.run_servers
 
-    # Start specific servers:
-    python -m api.project.ai.mcp.run_servers arkime malcolm-api
+    # HTTP transport, restrict to specific servers:
+    python -m project.ai.mcp.run_servers malcolm-api
+
+    # stdio transport (one server per process; for Claude Desktop / Cursor):
+    python -m project.ai.mcp.run_servers --transport stdio --server malcolm
+    python -m project.ai.mcp.run_servers --transport stdio --server malcolm-api
 
     # List available servers:
-    python -m api.project.ai.mcp.run_servers --list
+    python -m project.ai.mcp.run_servers --list
 """
 
+import argparse
 import logging
 import os
 import sys
 
-logging.basicConfig(level=logging.INFO, format="%(name)s %(levelname)s: %(message)s")
 logger = logging.getLogger("mcp-runner")
 
 # When running outside Docker, point at the nginx proxy on localhost.
@@ -92,7 +97,7 @@ def _start_server(name, module_path, port):
 
 
 def run_all(names):
-    """Start MCP servers in threads, block until interrupted."""
+    """Start MCP servers in threads, block until interrupted (HTTP transport)."""
     threads = []
     for name in names:
         module_path, default_port = SERVERS[name]
@@ -108,24 +113,105 @@ def run_all(names):
         logger.info("Shutting down.")
 
 
+def run_stdio(name):
+    """Run a single MCP server over stdio (blocks until client disconnects).
+
+    stdio is point-to-point: one process serves exactly one client over
+    stdin/stdout. Logging must go to stderr — stdout is reserved for the
+    line-oriented JSON-RPC MCP protocol stream.
+    """
+    import importlib
+
+    module_path, _default_port = SERVERS[name]
+    mod = importlib.import_module(module_path)
+    logger.info("Starting %s MCP on stdio (module=%s)", name, module_path)
+    # FastMCP.run(transport="stdio") blocks until the client disconnects.
+    mod.mcp.run(transport="stdio")
+
+
+def _build_parser():
+    parser = argparse.ArgumentParser(
+        prog="run_servers",
+        description="Start Malcolm MCP servers (HTTP threaded, or single-process stdio).",
+    )
+    parser.add_argument(
+        "--transport",
+        choices=("http", "stdio"),
+        default="http",
+        help="Transport: 'http' (default) starts all servers as threaded uvicorn apps "
+        "on their respective ports; 'stdio' runs ONE server in this process over "
+        "stdin/stdout (use --server to pick which one).",
+    )
+    parser.add_argument(
+        "--server",
+        choices=tuple(SERVERS.keys()),
+        default=None,
+        help="Required with --transport stdio: which single server to run. "
+        "Ignored (with a warning) when --transport http.",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="List available MCP servers and exit.",
+    )
+    parser.add_argument(
+        "names",
+        nargs="*",
+        help="HTTP mode only: optional positional list of server names to start "
+        "(defaults to all). Ignored when --transport stdio.",
+    )
+    return parser
+
+
 def main():
+    parser = _build_parser()
+    args = parser.parse_args()
+
+    # Configure logging based on transport. In stdio mode, stdout is reserved
+    # for the JSON-RPC protocol stream, so all logging MUST go to stderr.
+    if args.transport == "stdio":
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(name)s %(levelname)s: %(message)s",
+            stream=sys.stderr,
+        )
+    else:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(name)s %(levelname)s: %(message)s",
+        )
+
     _load_env()
 
-    args = sys.argv[1:]
-
-    if "--list" in args:
+    if args.list:
         print("Available MCP servers:")
         for name, (mod, port) in SERVERS.items():
             print(f"  {name:15s}  port {port}  ({mod})")
         return
 
-    if args:
-        names = [a for a in args if a in SERVERS]
-        unknown = [a for a in args if a not in SERVERS and not a.startswith("-")]
+    if args.transport == "stdio":
+        if args.server is None:
+            parser.error("--transport stdio requires --server {malcolm,malcolm-api}")
+        if args.names:
+            parser.error(
+                "positional server names are not allowed with --transport stdio; "
+                "use --server to pick exactly one"
+            )
+        logger.info("Starting MCP server %s on stdio transport", args.server)
+        run_stdio(args.server)
+        return
+
+    # HTTP transport (default; preserves original behavior).
+    if args.server is not None:
+        logger.warning("--server is ignored with --transport http; use positional names")
+
+    if args.names:
+        unknown = [a for a in args.names if a not in SERVERS]
         if unknown:
             logger.error("Unknown servers: %s", ", ".join(unknown))
             logger.info("Available: %s", ", ".join(SERVERS.keys()))
             sys.exit(1)
+        names = args.names
     else:
         names = list(SERVERS.keys())
 
