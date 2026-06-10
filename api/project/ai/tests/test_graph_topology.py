@@ -103,7 +103,7 @@ _SINGLE_STEP_FULL = [
     "safety_gate.stub",
     "safety_single",
     "tool_selector",
-    "tool_executor.stub",
+    "tool_executor",
     "result_postprocessor.stub",
     "workflow_advance.stub",
 ]
@@ -120,7 +120,7 @@ _WORKFLOW_FULL_ONE_STEP = [
     "safety_gate.stub",
     "safety_single",
     "tool_selector",
-    "tool_executor.stub",
+    "tool_executor",
     "result_postprocessor.stub",
     "workflow_advance.stub",
 ]
@@ -294,3 +294,61 @@ def test_workflow_loop_terminates_after_all_steps():
     assert final.values["workflow_ctx"].step_idx == 2
     # No further workflow_step_planner re-entry after the loop exit.
     assert final_names[-1] == "workflow_advance.stub"
+
+
+# --- tool_executor audit-write invariant (M3-I1-01 R1 rec #6) -------------
+
+def test_tool_executor_audit_invariant_skip_path():
+    """``_tool_executor`` contributes exactly ONE audit entry per dispatch.
+
+    M3-I1-01 R1 rec #6 (fixture-level invariant): whichever audit-write
+    path runs in ``_tool_executor`` (real-tool dispatch via the audit
+    wrapper, or the graceful-no-op when there's no stash / unknown /
+    registry-miss), ``state.audit_trail`` must grow by exactly 1 across
+    the node — no double-write, no missed write.
+
+    In this mock-driven topology test the safety branches don't stash a
+    ToolSelection (the mock model is plumbing-only per the module
+    docstring), so the executor takes the graceful-no-op "no stash"
+    branch and emits a single AuditEntry tagged ``"tool_executor"`` with
+    ``result_summary='{"outcome":"skipped","reason":...}'``.
+    """
+    import json as _json
+
+    graph = compile_graph(MemorySaver())
+    cfg = _config("test-tool-executor-invariant")
+
+    # Run to the interrupt before tool_executor.
+    graph.invoke(AgentState(), config=cfg)
+    pre = list(graph.get_state(cfg).values["audit_trail"])
+    pre_len = len(pre)
+
+    # Resume — tool_executor + result_postprocessor.stub + workflow_advance.stub
+    # all run on the resume side. Total trail growth across the resume is +3.
+    graph.invoke(None, config=cfg)
+    post = list(graph.get_state(cfg).values["audit_trail"])
+
+    # Find the tool_executor entry (must be exactly 1 — no double-write).
+    executor_indices = [
+        i for i, e in enumerate(post) if e.tool_name == "tool_executor"
+    ]
+    assert len(executor_indices) == 1, (
+        f"expected exactly one 'tool_executor' audit entry, got "
+        f"{len(executor_indices)} (full trail: {_tool_names(post)})"
+    )
+    executor_entry = post[executor_indices[0]]
+
+    # The new entry sits at position pre_len (first post-resume entry).
+    assert executor_indices[0] == pre_len, (
+        f"expected tool_executor at index {pre_len} (right after the "
+        f"interrupt), got index {executor_indices[0]}"
+    )
+
+    # result_summary is JSON-decodable and reports outcome=skipped.
+    summary = _json.loads(executor_entry.result_summary)
+    assert summary["outcome"] == "skipped", (
+        f"expected outcome=skipped, got {summary!r}"
+    )
+    assert "reason" in summary and isinstance(summary["reason"], str), (
+        f"expected a 'reason' string in result_summary, got {summary!r}"
+    )
