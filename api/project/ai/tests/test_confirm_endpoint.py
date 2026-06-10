@@ -194,7 +194,7 @@ def test_confirm_approve_resumes_graph_and_audits_decision():
     # Graph progressed past the interrupt — tool_executor + downstream
     # stubs ran (each appends its own audit entry).
     audit_tools = [e.tool_name for e in trail]
-    assert "tool_executor.stub" in audit_tools
+    assert "tool_executor" in audit_tools
 
 
 def test_confirm_deny_aborts_with_audit_entry():

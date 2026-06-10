@@ -699,7 +699,7 @@ async def workflow(query: str, workflow_id: str = "") -> dict:
         summary = getattr(entry, "result_summary", "") if not isinstance(entry, dict) else entry.get("result_summary", "")
         if name and name not in (
             "router.stub", "safety_gate.stub", "result_postprocessor.stub",
-            "workflow_advance.stub", "tool_selector",
+            "workflow_advance", "tool_selector",
         ) and '"outcome":"skipped"' not in (summary or ""):
             dispatched.append(name)
 

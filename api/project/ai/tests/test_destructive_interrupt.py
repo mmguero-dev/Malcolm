@@ -226,8 +226,8 @@ def test_confirm_approve_resumes_destructive_tool_runs():
     resumes and the tool runs. We assert:
 
     * HTTP 200 from /confirm.
-    * Post-resume ``audit_trail`` contains the ``tool_executor.stub``
-      entry (M1 stub still in place — proves the graph progressed past
+    * Post-resume ``audit_trail`` contains the ``tool_executor``
+      entry (real body post-M3-I1-01 — proves the graph progressed past
       the interrupt).
     * The ``confirm_endpoint`` audit entry records
       ``user_decision_for_destructive_tools="approved"``.
@@ -255,8 +255,8 @@ def test_confirm_approve_resumes_destructive_tool_runs():
     final = graph.get_state({"configurable": {"thread_id": thread_id}})
     trail = final.values["audit_trail"]
     trail_names = [e.tool_name for e in trail]
-    assert "tool_executor.stub" in trail_names, (
-        "tool_executor stub did not fire after approve=true resume; "
+    assert "tool_executor" in trail_names, (
+        "tool_executor did not fire after approve=true resume; "
         "graph did not progress past the interrupt boundary."
     )
 
