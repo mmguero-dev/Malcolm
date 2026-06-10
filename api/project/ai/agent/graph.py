@@ -540,12 +540,24 @@ def _workflow_advance(state: AgentState) -> dict[str, Any]:
     the on-disk drop.
     """
     export_dir = os.environ.get("MALCOLM_INVESTIGATIONS_DIR", "")
+    thread_id = _thread_id_from_state(state)
 
     if state.workflow_ctx is None:
         # Single-step / END-of-workflow path: also terminal — fire the
         # projection.
         update: dict[str, Any] = {
-            "audit_trail": [_stub_audit("workflow_advance", state)]
+            "audit_trail": [
+                AuditEntry(
+                    tool_name="workflow_advance",
+                    params={},
+                    result_summary=(
+                        "workflow_advance: terminal projection fired "
+                        "(workflow_ctx is None)"
+                    ),
+                    thread_id=thread_id,
+                    user_decision_for_destructive_tools=None,
+                )
+            ]
         }
         filepath = export_investigation(state, export_dir)
         if filepath is not None:
@@ -563,10 +575,15 @@ def _workflow_advance(state: AgentState) -> dict[str, Any]:
     update = {
         "workflow_ctx": bumped,
         "audit_trail": [
-            _stub_audit(
-                "workflow_advance",
-                state,
+            AuditEntry(
+                tool_name="workflow_advance",
                 params={"new_step_idx": bumped.step_idx},
+                result_summary=(
+                    f"workflow_advance: step_idx "
+                    f"{state.workflow_ctx.step_idx}->{bumped.step_idx}"
+                ),
+                thread_id=thread_id,
+                user_decision_for_destructive_tools=None,
             )
         ],
     }

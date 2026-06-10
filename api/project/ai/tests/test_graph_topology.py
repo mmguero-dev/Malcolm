@@ -105,7 +105,7 @@ _SINGLE_STEP_FULL = [
     "tool_selector",
     "tool_executor",
     "result_postprocessor.stub",
-    "workflow_advance.stub",
+    "workflow_advance",
 ]
 _WORKFLOW_PRE_INTERRUPT = [
     "router.stub",
@@ -122,7 +122,7 @@ _WORKFLOW_FULL_ONE_STEP = [
     "tool_selector",
     "tool_executor",
     "result_postprocessor.stub",
-    "workflow_advance.stub",
+    "workflow_advance",
 ]
 
 
@@ -293,7 +293,7 @@ def test_workflow_loop_terminates_after_all_steps():
     # step_idx advanced past the end of the steps list.
     assert final.values["workflow_ctx"].step_idx == 2
     # No further workflow_step_planner re-entry after the loop exit.
-    assert final_names[-1] == "workflow_advance.stub"
+    assert final_names[-1] == "workflow_advance"
 
 
 # --- tool_executor audit-write invariant (M3-I1-01 R1 rec #6) -------------
@@ -323,7 +323,7 @@ def test_tool_executor_audit_invariant_skip_path():
     pre = list(graph.get_state(cfg).values["audit_trail"])
     pre_len = len(pre)
 
-    # Resume — tool_executor + result_postprocessor.stub + workflow_advance.stub
+    # Resume — tool_executor + result_postprocessor.stub + workflow_advance
     # all run on the resume side. Total trail growth across the resume is +3.
     graph.invoke(None, config=cfg)
     post = list(graph.get_state(cfg).values["audit_trail"])
