@@ -237,6 +237,74 @@ This **supersedes Patch 7** (the `langchain-mcp-adapters>=0.2.0,<0.2.2` window i
 
 ---
 
+## Patch 12: Proposal P2.2 — `OpenSearchSaver.put_writes` upsert + `put` retry-on-conflict
+
+**Affected file**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
+**Section**: lines 262–273 (P2.2 OpenSearchSaver) — same section as Patch 10.
+**Discovered**: M2 Phase 3 deferred verification, 2026-06-09 (commits `343b2f75` + `21dd766a`).
+
+**Issue**: The proposal's P2.2 description of `OpenSearchSaver` left two write-path failure modes undocumented; both bit the live HITL flow at the operator-UI layer the moment a real `OpenSearchSaver` (rather than `MemorySaver`) was driven through the `interrupt_before=["tool_executor"]` resume path:
+
+1. **`put_writes` on a missing parent doc**: the landed implementation used `client.update(..., body={...}, retry_on_conflict=3)`, which requires the doc to exist. langgraph's interrupt/resume flow legitimately calls `put_writes` for a `checkpoint_id` whose parent `put` hasn't landed yet (the resume `Command` writes channel deltas before the next full snapshot), producing `NotFoundError(404, 'document_missing_exception')`. `MemorySaver` tolerates this via `defaultdict`, which is why the entire 267-test M2 unit suite missed the bug.
+
+2. **`put` seq_no race vs. concurrent `put_writes`**: once the upsert at #1 was in place, the live smoke surfaced a second race: a `put_writes` upserts the doc with `pending_writes` filled, then the subsequent `put` for the same `checkpoint_id` reads stale `seq_no` (it was bumped by the `put_writes`) and the conditional update raises 409. Same root cause: real-backend optimistic concurrency that `MemorySaver` doesn't model.
+
+**Action (applied at `343b2f75` + `21dd766a`)**: clarify P2.2's write-path contract in the proposal:
+- `put_writes` MUST be `scripted_upsert` (or `doc_as_upsert`) so a fresh `checkpoint_id` whose parent `put` hasn't landed yet creates a minimal seed doc (`{thread_id, checkpoint_ns, checkpoint_id, pending_writes: []}`) instead of raising 404. The existing painless dedup script (negative-slot OVERWRITE / positive-slot SKIP-EXISTING per Patch 10) runs on both fresh and existing docs.
+- `put` MUST retry on conflict (bounded — landed `_MAX_PUT_RETRIES=5`) so an interleaved `put_writes` bumping seq_no doesn't propagate as `CheckpointConflictError` to the caller.
+
+**Verification before commit**: live-OS regression test `test_put_writes_upserts_on_missing_parent` added to `tests/test_opensearch_saver.py` (M1-I2-03 suite); end-to-end HITL smoke against the api container with `OpenSearchSaver` returns HTTP 200 on first `/confirm` (was 500 before fix). 278/278 host-runnable tests green post-fix.
+
+**Implications for other patches**: Patch 10's `version` / `list()`-ordering / single-rollover-index clarifications are unaffected. Patch 9's `workflow_step_planner → safety_gate` edge is unaffected.
+
+**Land via**: next proposal-text revision (same MR as Patch 10 ideally — both touch P2.2).
+
+---
+
+## Patch 13: Proposal P4.2 — `/mapi/ai/v1/confirm` clears `pending_confirmation` on resume
+
+**Affected file**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
+**Section**: lines 368–375 (P4.2 destructive-tool HITL).
+**Discovered**: M2 Phase 3 deferred verification, 2026-06-09 (commit `6566f96a`).
+
+**Issue**: The proposal's P4.2 text describes the `/confirm` route's resume path as "amend `params` from `modifications`, then call `graph.invoke(Command(resume=approve), ...)`" — but does not specify what becomes of `state.pending_confirmation` on the resume side. The landed M2-I2-03 implementation re-stamped the field with the amended `PendingConfirmation` so the audit entry could record the modifications. **This made the route's documented 409 `"already_resolved"` race-condition path unreachable**: a second `/confirm` call against the same `thread_id` saw `pending_confirmation` still set and tried to resume again instead of returning 409.
+
+The amended params are already preserved on the resume's `AuditEntry.params["amended_params"]`, so clearing `pending_confirmation` on resume loses no audit information. The field is for HITL signaling only.
+
+**Action (applied at `6566f96a`)**: tighten P4.2's resume-path contract in the proposal to state explicitly that `/confirm` MUST clear `state.pending_confirmation` (write `None`) on the resume `Command`, and that the audit entry's `params["amended_params"]` is the authoritative record of any modifications. The route's HTTP 409 `{"error": "already_resolved", "thread_id": ...}` branch becomes reachable for any second-operator UI surface.
+
+`tests/test_confirm_endpoint.py::test_confirm_409_on_double_resolve` was pre-existing but tolerated `== 200 or == 409`; tightened to strict `== 409` with the documented error envelope. `tests/test_destructive_interrupt.py::test_confirm_modifications_amend_params_with_audit` (M2-I2-07) was updated in lockstep (`84592847`) so its post-resume `pending_confirmation` assertion matches the new contract; the amended-params assertion is preserved on the AuditEntry surface.
+
+**Land via**: next proposal-text revision.
+
+---
+
+## Patch 14: Proposal P2.2 + P6.1 — wire `LangGraphSpanCallbackHandler` into runtime + add `malcolm_ai_traces` index template
+
+**Affected files**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
+**Sections**: lines 262–273 (P2.2 — index-template registration alongside checkpoints) and lines 420–440 ish (P6.1 caller-migration — runtime callback wiring) — verify exact line range when applying.
+**Discovered**: M2 Phase 3 deferred verification, 2026-06-09 (commit `56d0b0fb`).
+
+**Issue**: Two related wiring gaps in the M1-I2-05 OTel exporter + M2-I2-03 route deliverables that the unit-test suite couldn't catch:
+
+1. **`LangGraphSpanCallbackHandler` was exercised in M1-I2-05's tests but never installed into the api runtime's invoke config.** The handler exists; the OpenSearch `_bulk` exporter pipeline (resolved via OQ-003 Option B) exists; the Langfuse secondary OTLP-HTTP path exists; but the handler was never attached to the compiled graph or to any `graph.invoke(...)` config dict in the production code path. The `malcolm_ai_traces-*` index was therefore empty system-wide even after 18 successful HITL checkpoint commits in the Phase 3(b) smoke.
+
+2. **No index template registered for `malcolm_ai_traces-*`.** The concrete index `malcolm_ai_traces-000001` existed with a dynamically-inferred mapping (from a prior live-OS test run at M1-I2-05), but no template was added to `agent/checkpoint/bootstrap.py` alongside the checkpoint template. Rolled / re-bootstrapped indices would not inherit a managed Data-Prepper-compatible shape.
+
+**Action (applied at `56d0b0fb`)**: clarify the proposal at two points:
+
+1. **P2.2 (bootstrap section)**: bootstrap MUST register BOTH the `malcolm_ai_checkpoints` template AND the `malcolm_ai_traces` template; both are idempotent. The traces template carries the 19 Data-Prepper-compatible top-level fields (`traceId`, `spanId`, `parentSpanId`, `traceState`, `name`, `kind`, `startTime`, `endTime`, `durationInNanos`, `serviceName`, `traceGroup`, `traceGroupFields`, `droppedAttributesCount`, `droppedEventsCount`, `droppedLinksCount`, `status`, `attributes`, `instrumentationScope`, `resource`, plus `events` and `links`).
+
+2. **P6.1 (caller migration / runtime wiring)**: any caller compiling a graph against `OpenSearchSaver` MUST attach `LangGraphSpanCallbackHandler` to the runtime invoke config — typically via `graph.with_config({"callbacks": [handler]})` at compile time so every subsequent `.invoke(...)` picks it up. Gate via the M1-I2-05 `MALCOLM_AI_TRACING_DISABLED` env var (presence ⇒ no-op; absence ⇒ wire the callback). The `make_tracing_callback()` builder is idempotent at the TracerProvider level (bootstraps OpenSearch `_bulk` primary + optional Langfuse secondary on first call; subsequent calls return the existing provider's handler).
+
+**Verification before commit**: new hermetic test file `tests/test_tracing_wiring.py` (2 tests) asserts via `InMemorySpanExporter` that (a) attaching the callback produces spans with `node_name`/`thread_id`/`state_size` attributes per graph invocation; (b) not attaching produces zero spans. Live end-to-end verification: 57 trace documents landed in `malcolm_ai_traces-*` from the post-fix HITL smoke (4 graph invocations × ~14 spans each). Template registration verified via `GET /_index_template/malcolm_ai_traces*` returning the full mapping.
+
+**Implications for other patches**: Patch 10's saver clarifications are unaffected. The single-rollover-index pattern (`malcolm_ai_traces-000001`) is the M1-I2-05 / M2 Phase 3 target; ISM/rollover is a forward-compatible post-M2 follow-on (the concrete index retains its inferred mapping until reindexed).
+
+**Land via**: next proposal-text revision (P2.2 + P6.1 — same MR as Patches 10, 12 if Phase 8 hasn't run yet).
+
+---
+
 ## Summary
 
 | # | Target | Action | Land path |
@@ -252,8 +320,11 @@ This **supersedes Patch 7** (the `langchain-mcp-adapters>=0.2.0,<0.2.2` window i
 | 9 | Proposal P2.3 (lines 274–287) — `workflow_step_planner → safety_gate` edge | Diagram explicitly OR re-route in M2-I2-01 | After M2-I2-01 decision |
 | 10 | Proposal P2.2 (lines 262–273) — saver DI + `version` semantics + rollover note | Clarify | Next proposal-text revision |
 | 11 | Proposal P1.1 (line 213) — bump langchain-* + langgraph to 1.x; restore `>=0.2.2,<0.3` adapter window | Replace pin block | Next proposal-text revision (applied at integration commit `bd2b4022`) |
+| 12 | Proposal P2.2 (lines 262–273) — `OpenSearchSaver.put_writes` scripted_upsert + `put` bounded retry-on-conflict | Add write-path clarifications | Next proposal-text revision (applied at `343b2f75` + `21dd766a`) |
+| 13 | Proposal P4.2 (lines 368–375) — `/confirm` clears `pending_confirmation` on resume; 409 path becomes reachable | Tighten resume-contract description | Next proposal-text revision (applied at `6566f96a`) |
+| 14 | Proposal P2.2 + P6.1 — register `malcolm_ai_traces` index template alongside checkpoints; attach `LangGraphSpanCallbackHandler` to runtime graph via `.with_config({"callbacks": [...]})` gated by `MALCOLM_AI_TRACING_DISABLED` | Add bootstrap + runtime-wiring directives | Next proposal-text revision (applied at `56d0b0fb`) |
 
-Patches 1–6 are stabilization-time edits; patches 7–11 are execution-time discoveries (with Patch 11 superseding Patch 7). No cross-session coordination required. No defer-with-rationale patches.
+Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execution-time discoveries (with Patch 11 superseding Patch 7); patches 12–14 are M2 Phase 3 deferred-verification discoveries — latent defects in M1-I2-01 / M2-I2-03 / M1-I2-05 deliverables that the MemorySaver-based unit suite couldn't catch, surfaced only by driving the live `OpenSearchSaver` through the `/confirm` HITL flow. No cross-session coordination required. No defer-with-rationale patches.
 
 ## Exit criteria — SOP Phase 7
 
@@ -263,3 +334,5 @@ Patches 1–6 are stabilization-time edits; patches 7–11 are execution-time di
 - [x] No substantive content changes since audit → no re-audit required
 - [ ] Patches actually applied at MR commit time (deferred to Phase 8 stabilization + MR creation)
 - [ ] Patches 7–10 (M1-execution-discovered) folded into proposal text at next revision
+- [ ] Patch 11 (M2-I1-03 execution-discovered, supersedes Patch 7) folded into proposal text at next revision
+- [ ] Patches 12–14 (M2 Phase 3 deferred-verification discoveries) folded into proposal text at next revision
