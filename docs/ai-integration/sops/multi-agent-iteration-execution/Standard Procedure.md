@@ -2,7 +2,7 @@
 title: Multi-Agent Iteration Execution — Standard Procedure
 type: note
 permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/standard-procedure
-version: "1.1"
+version: "1.2"
 tags:
 - standard-procedure
 - sop
@@ -50,7 +50,7 @@ One invocation of this SOP delivers exactly one iteration's worth of merged work
 
 Three layers of git worktrees are in play during execution:
 
-1. **Operator worktree** — the parent (you / the orchestrating agent) stays on the base branch (e.g., `langchain-poc`) in your existing checkout. **Do not edit files in this worktree** during execution.
+1. **Operator worktree** — the parent (you / the orchestrating agent) stays on the base branch (e.g., `langchain-poc`) in your existing checkout. **Do not edit OR COMMIT in this worktree between Phase 1 and Phase 5.** Treat the operator worktree as read-only during execution: ALL commits during the iteration — code merges, planning-doc execution-outcome bullets, milestone-index updates, supersession-patch entries, post-merge cleanups, deferred-verification recordings — land on the integration branch via the integration worktree. The only exception is a Phase 1 step 7 `infra:` prep commit (operator-environment changes that must precede fan-out, committed BEFORE the integration worktree is created). Mixing operator-worktree commits into the iteration mid-flight breaks Phase 5's `--ff-only` invariant — the base branch diverges from the integration branch and recovery requires a rebase (only safe pre-push). See Common Pitfalls.
 2. **Integration worktree** — a dedicated worktree at e.g. `../<repo>-m<X>-i<Y>` checked out on the integration branch. The operator does merges, planning-doc updates, and Docker verification in this worktree. Subagents do NOT edit files here directly.
 3. **Per-issue worktrees** — each subagent creates its own short-lived worktree at e.g. `../<repo>-m<X>-i<Y>-NN` checked out on a feature branch `<initiative-slug>/M<X>-I<Y>-NN` branched from the integration branch's current HEAD. Subagent edits, commits, and verifies inside its own worktree only. The operator merges the branch into the integration branch and removes the worktree after each subagent reports.
 
@@ -223,12 +223,14 @@ For each round, in order:
 
    `--no-ff` preserves the branch topology so the per-issue diff is recoverable. If a merge conflicts, the round's parallelism was wrong — fix the round assignment by serializing the conflicting issues.
 
-6. **Update the iteration file** — for each merged issue, append an **Execution outcome** bullet to that issue's entry. Capture commit SHA, files changed, decisions deviating from spec, verification results, and decisions downstream issues inherit. Commit the planning-doc update separately from the issue merges so the planning history is its own readable stream:
+6. **Update the iteration file — in the integration worktree (NOT the operator worktree).** All planning-doc commits during Phase 2 land on the integration branch, alongside the merge commits, so Phase 5's `--ff-only` carries them. For each merged issue, append an **Execution outcome** bullet to that issue's entry. Capture commit SHA, files changed, decisions deviating from spec, verification results, and decisions downstream issues inherit. Commit the planning-doc update separately from the issue merges so the planning history is its own readable stream:
 
    ```bash
    git -C ../<repo>-m<X>-i<Y> add planning/.../iteration-<N>-<name>.md
    git -C ../<repo>-m<X>-i<Y> commit -m "planning(M<X>-I<Y>): record execution outcomes for <issues>"
    ```
+
+   The `-C ../<repo>-m<X>-i<Y>` (integration worktree path) is load-bearing here. Committing this from the operator worktree (current directory = base branch) puts the planning bullet on the base branch instead of the integration branch, which breaks the Phase 5 `--ff-only` invariant.
 
 7. **Clean up per-issue worktrees**:
 
@@ -254,6 +256,7 @@ For each round, in order:
 - Every merged issue has an Execution outcome bullet in the iteration file.
 - Every per-issue worktree has been removed.
 - Every task in the round is `completed`.
+- `git -C <operator-worktree> log <base-branch>..HEAD --oneline` returns **empty** — i.e., the operator worktree has accrued zero commits since Phase 1. (If non-empty, you've committed in the wrong worktree; stop and recover before the next round or before Phase 5. The cheapest mechanical guard against the worktree-divergence pitfall — run it after every round.)
 
 Repeat for the next round.
 
@@ -449,6 +452,7 @@ If the iteration's per-issue subagent cost is high and the issues are independen
 | Subagent's verification passes against host environment but fails in production | The prompt didn't pin the runtime env. Add the production pin set to the prompt under "Resolved-for-you decisions" or a dedicated "Runtime environment" section; subagents must resolve dependencies against that set, not the operator's host. |
 | Operator-environment edits mixed into a subagent's feature commit | Reserve operator-env edits (docker overlays, lock files, generated configs) for separate `infra:` / `chore:` commits on the base branch BEFORE fan-out, or forward-merged into the integration branch mid-execution. See Phase 1 step 7. |
 | Stale line-range citations in subagent prompts send the subagent to wrong code | Verify each `:L<start>-L<end>` reference against the cited file before pasting into the prompt (Phase 1 step 9). If the planning file is mutable, fix the planning file too; if frozen at a review SHA, raise a supersession-patch entry. |
+| Operator commits planning bullets (or any other commit) on the base branch instead of the integration branch | Phase 5 `--ff-only` will fail because the base branch has diverged from the integration branch. Recovery requires a rebase of base onto integration — only safe pre-push, single-developer state. Lock the rule in Worktree etiquette (operator worktree is read-only between Phase 1 and Phase 5) and Phase 2 step 6 (the `-C <integration-worktree>` path is load-bearing). Run the Phase 2 exit-criteria check (`git log <base>..HEAD --oneline` empty on the operator worktree) after every round to catch it inside the same session. |
 
 ---
 
@@ -458,7 +462,7 @@ This SOP is versioned at the package level (see `CHANGELOG.md`). All artifacts i
 
 Full machine-readable changelog: [[ai-brain/meta/procedures/multi-agent-iteration-execution/changelog]].
 
-Current version: **1.1** (2026-06-10; promotable conventions from M1-I2 + M2-I1 + M2-I2 execution-time learnings folded back into the SOP — see CHANGELOG entry).
+Current version: **1.2** (2026-06-10; worktree-discipline tightening surfaced by `prop-langgraph-0513` M3-I1 execution — planning commits during Phase 2 must land in the integration worktree, not the operator worktree, or Phase 5's `--ff-only` invariant breaks. See CHANGELOG entry).
 
 ---
 

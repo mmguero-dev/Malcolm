@@ -2,7 +2,7 @@
 title: Multi-Agent Iteration Execution — Quick Reference
 type: note
 permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/quick-reference
-version: "1.1"
+version: "1.2"
 tags:
 - quick-reference
 - sop
@@ -24,7 +24,8 @@ tags:
 ## Three worktree layers
 
 ```
-operator worktree     →  base branch (langchain-poc) — do not edit during execution
+operator worktree     →  base branch (langchain-poc) — READ-ONLY between Phase 1 and Phase 5
+                         (no edits, no commits — ALL commits land on integration branch)
 integration worktree  →  <initiative>/M<X>-I<Y>      — merges + planning + verification land here
 per-issue worktrees   →  <initiative>/M<X>-I<Y>-NN   — one per subagent; transient
 ```
@@ -186,6 +187,7 @@ Operator runs these in Phase 3 and updates the completion checklist.
 | Verification green on host, red in production | Prompt didn't pin runtime env. Add production pin set under "Resolved-for-you decisions" or "Runtime environment". |
 | Operator-env edits mixed into feature commits | Land operator-env changes as separate `infra:` commits on base before fan-out (or forward-merge mid-execution). |
 | Cross-cutting fix surfaced mid-execution | Fix operator-side, record as supersession patch, continue. Don't retroactively edit prior subagent prompts. |
+| Operator commits planning bullets on the base branch instead of integration | Phase 5 `--ff-only` will fail. Operator worktree is read-only Phase 1→Phase 5; use `-C <integration-worktree>` for all planning commits. Per-round check: `git log <base>..HEAD --oneline` on operator worktree must be empty. |
 
 ## Success criteria (must all be true at end of Phase 5)
 

@@ -22,6 +22,31 @@ Iterations executed against a specific SOP version record their compliance in th
 
 ---
 
+## [1.2] — 2026-06-10
+
+### Added
+
+Worktree-discipline tightening surfaced by `prop-langgraph-0513-langgraph-migration` M3-I1 execution (2026-06-10). The M3-I1 operator landed per-round `planning(M3-I1-NN): record execution outcome` commits on the base branch (`langchain-poc`) instead of the integration branch (`prop-langgraph-0513/M3-I1`); the next session's Phase 5 `--ff-only` failed because the branches had diverged. Recovery required a rebase of base onto integration — feasible only because the divergent commits had not yet been pushed past origin. v1.1 was implicit-by-example about this point (the Phase 2 step 6 command block used `-C ../<repo>-m<X>-i<Y>` but the surrounding prose never named the worktree, and Worktree etiquette said "do not edit" without clearly extending to "do not commit"). v1.2 closes the gap.
+
+- **Standard Procedure** §"Worktree etiquette" item 1 — replaced "**Do not edit files in this worktree** during execution" with "**Do not edit OR COMMIT in this worktree between Phase 1 and Phase 5**" plus an explicit enumeration of which commits land on the integration branch (merges, planning bullets, milestone-index, supersession-patch entries, post-merge cleanups, deferred-verification updates) and the one exception (Phase 1 step 7 `infra:` prep commit on base BEFORE the integration worktree exists). Spells out the failure mode: divergent base ↔ integration breaks the Phase 5 `--ff-only` invariant.
+- **Standard Procedure** §"Phase 2" step 6 — leading sentence now reads "**Update the iteration file — in the integration worktree (NOT the operator worktree).**" Closing paragraph after the command block emphasizes the `-C ../<repo>-m<X>-i<Y>` path is load-bearing.
+- **Standard Procedure** §"Phase 2" exit criteria — added a final check: `git -C <operator-worktree> log <base-branch>..HEAD --oneline` returns empty after every round. The cheapest mechanical guard that would have caught M3-I1's divergence inside the same session.
+- **Standard Procedure** §"Common pitfalls" — added a row for "Operator commits planning bullets (or any other commit) on the base branch instead of the integration branch", linking back to the tightened Worktree etiquette + Phase 2 step 6 + per-round exit check.
+- **Quick Reference** — three-worktree-layer diagram annotated with "READ-ONLY between Phase 1 and Phase 5" + the parenthetical "no edits, no commits — ALL commits land on integration branch". Common pitfalls table got the corresponding row.
+- **Standard Procedure** footer `Current version:` line bumped to 1.2 with a one-sentence note about the M3-I1 trigger.
+
+### Changed
+
+- All four artifact `version:` frontmatter fields bumped from `"1.1"` to `"1.2"`.
+
+### Notes
+
+- v1.2 is **additive and clarifying**, not a procedural change. Iterations executed under v1.0 or v1.1 already followed the spirit of v1.2; the gap was wording, not workflow. Any iteration that began under v1.0 or v1.1 can complete under that version without retroactive compliance. New iterations starting after 2026-06-10 default to v1.2.
+- Promotion criteria applied: (a) the failure mode occurred in real execution; (b) the wording gap was identifiable + minimally invasive to close; (c) the fix applies beyond the originating project (every project using this SOP has a Phase 5 `--ff-only` invariant to protect). Skipped: a CI check rejecting unmatched base-branch commits (brittle against legitimate base-branch commits — `infra:` prep, out-of-band SOP re-vendors, hotfixes — and over-engineered for a single-instance pattern). Skipped: a pre-commit hook that refuses commits on the base branch when sibling integration worktrees exist (maintenance surface not justified at one occurrence).
+- The per-project memory `feedback-multi-agent-execution` (Malcolm fork, rcooley) gains a corresponding rule #17 in parallel with this v1.2 release; the memory carries the rule with the specific M3-I1 recovery details (commits + tags) that don't belong in the cross-project SOP.
+
+---
+
 ## [1.1] — 2026-06-10
 
 ### Added
