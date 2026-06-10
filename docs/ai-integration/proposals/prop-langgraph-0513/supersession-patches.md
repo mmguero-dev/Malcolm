@@ -309,7 +309,7 @@ The amended params are already preserved on the resume's `AuditEntry.params["ame
 
 ## Patches surfaced post-M3 milestone (added 2026-06-10)
 
-The following three patches were ratified after the M3 milestone executed (commit `61efd27b`, 2026-06-10T17:00). Patches 15 + 17 were applied in a single post-M3 follow-up commit; Patch 16 is documented here but its implementation is deferred to a subsequent investigation iteration where a live reproduction is available.
+The following patches were ratified after the M3 milestone executed (commit `61efd27b`, 2026-06-10T17:00). Patches 15 + 17 were applied in a single post-M3 follow-up commit; Patch 16 was documented as a deferred-investigation candidate but the subsequent live-reproduction iteration (2026-06-10 evening) revealed the symptom traced to a different root cause — see **Patch 16 misdiagnosis note** below and Patch 18 for the actual fix that landed. Patches 18 + 19 were ratified during that same iteration: 18 is the real `/ask`-route routing-regression fix, and 19 is the dev-stack DNS wiring required to make Langfuse traces reach the dev cluster from inside the api container.
 
 ---
 
@@ -334,7 +334,13 @@ The following three patches were ratified after the M3 milestone executed (commi
 
 ---
 
-## Patch 16: Sync `StructuredTool` over `async def @tool` defect — **documented only; implementation deferred**
+## Patch 16: Sync `StructuredTool` over `async def @tool` defect — **misdiagnosed; superseded by Patch 18**
+
+> **2026-06-10 evening update — misdiagnosis correction.** The live end-to-end reproduction of the `intent=unknown`-from-Flask-`/ask` symptom (after the api container was rebuilt against the dev devstack with `AI_DEFAULT_MODEL=ollama-llama-3_1-8b`) revealed the actual root cause: **the Flask `/ask` route's RunnableConfig never carried `configurable.models.{router,default}` nor `configurable.model_lookup`**, so `_safety_single_impl` at `safety.py:649` hit the `model is None` branch and emitted `_ts_unparseable("no model configured on RunnableConfig")` *before* any LLM call (let alone any `_tool_executor` / `@tool` invocation) could happen. Confirmed by `POST /mapi/ai/v1/ask {"mode":"data"}` returning `{"params": {"reason": "no model configured on RunnableConfig"}, "model_used": "", "tool": "unknown"}` — the `_ts_unparseable` shape, never reachable from the async-tool path. The async `StructuredTool` issue described below may still be a latent defect in `_tool_executor`, but it cannot be the cause of the `intent=unknown` symptom Patch 16 was written to address: `/ask` in `navigate` mode pauses at `interrupt_before=tool_executor` and never enters `_tool_executor`, and the routing failure observed here happened *upstream* of any tool invocation.
+>
+> See **Patch 18** below for the actual landed fix. The diagnosis and three candidate approaches recorded below are preserved verbatim as historical record — they remain accurate descriptions of a *different* potential defect that would only surface if a future change wired `/ask` (or another sync caller) into a path that actually invokes a production async `@tool`. Tracking that latent risk: re-open as a new patch entry if/when reproduced.
+
+## Patch 16 (original entry, retained as historical): Sync `StructuredTool` over `async def @tool` defect
 
 **Affected files (when implemented)**:
 - `api/project/ai/agent/nodes.py` (or wherever `_tool_executor` is defined)
@@ -399,6 +405,56 @@ Only `graph.ainvoke(...)` paths work end-to-end today. The async-driven test sui
 
 ---
 
+## Patch 18: `/ask` RunnableConfig missing `configurable.models` + `model_lookup` — production routing regression
+
+**Affected files**:
+- `api/project/ai/routes.py` (`_get_confirm_graph()` and `ask_route()`)
+- `api/project/ai/config/models/factory.py` (new — promoted from `tests/benchmark_models.py:_build_chat_model`)
+- `api/project/ai/tests/benchmark_models.py` (import + thin shim retained for the per-step `no_think` signature)
+
+**Discovered**: M3-I2-08 follow-on UI-prep iteration (2026-06-10 evening). Live reproduction against the rebuilt api container with `AI_DEFAULT_MODEL=ollama-llama-3_1-8b` showed every routing query through `POST /mapi/ai/v1/ask` returning the off-topic `intent=unknown` envelope. The handoff doc (`/tmp/m3-i2-ui-prep-handoff-2026-06-10.md`) attributed this to Patch 16's async/sync `StructuredTool` defect; a one-shot diagnostic via `mode=data` revealed the actual fallback shape was `{"params": {"reason": "no model configured on RunnableConfig"}, "model_used": "", "tool": "unknown"}` — the `_ts_unparseable("no model configured on RunnableConfig")` branch at `safety.py:649`, fired *before* any LLM call.
+
+**Diagnosis**: `ask_route()` (`routes.py:235-240`) built its per-call `RunnableConfig` with only `thread_id` + `safety_mode`. The shared `_get_confirm_graph()` singleton wrapped the compiled graph in `.with_config({"callbacks": [...]})` for tracing (M1-I2-05) but never wired `configurable.models.{router,default}` nor a `configurable.model_lookup` callable. Result: `_models_from_config(config)` returned `{router: None, default: None}`, `model = None` at `safety.py:649`, `_ts_unparseable("no model configured on RunnableConfig")` fired, the response shaper at `routes.py:368-381` rendered the `_UNKNOWN_MESSAGES["off_topic"]` envelope. Tests didn't catch this because the test client uses `_set_confirm_graph_for_tests(graph)` with a stub model injected via `graph.with_config({"configurable": {"models": {"default": stub, ...}}})` at the test fixture layer (see `test_routes.py:185`, `test_hitl_resume.py:210`) — that injection path never exercises the production `_get_confirm_graph()` model-wiring. Analogous to the M3-I2-08 "live OpenSearch reveals what MemorySaver hides" gap.
+
+The benchmark harness (`benchmark_models.py:333-342`) avoids the bug by passing `configurable.models = {router: ..., default: chat_model}` per invocation — that's why benchmark queries scored 10-11/14 against the same model + same compiled graph while `/ask` returned `unknown` for every query.
+
+**Action (applied at this commit)**:
+- New module `api/project/ai/config/models/factory.py` houses `build_chat_model(model_def)` (promoted out of `tests/benchmark_models.py`, where it lived as `_build_chat_model`) and a new `build_model_lookup(catalog)` helper that returns a per-process-cached `(model_id) -> BaseChatModel | None` callable suitable for `safety._invoke_with_fallback_chain`'s `model_lookup` parameter (M2-I2-04 / ADR-007 defensive-routing).
+- `tests/benchmark_models.py:_build_chat_model` reduced to a thin shim that delegates to `factory.build_chat_model` (preserves the per-step `no_think` signature; zero behaviour change in benchmark runs).
+- `routes.py:_get_confirm_graph()` extended: at graph build time, resolves `AI_DEFAULT_MODEL` env via the catalog-backed model_lookup, bakes both `configurable.models.{default, router}` and `configurable.model_lookup` into the graph via `.with_config({...})` alongside the existing tracing callback. Fails soft when `AI_DEFAULT_MODEL` is unset / unknown / unavailable — logs a warning and leaves `models.default` unset so the legacy "no model configured" surface remains observable rather than crashing startup. The shared `_get_model_lookup()` helper ensures `ModelCatalog` loads once per process.
+- `routes.py:ask_route()` adds an opt-in per-request model override: when the request body carries `"model": "<catalog-id>"`, the route resolves it via the cached lookup and merges into `configurable.models.default` for that invocation only. LangChain's per-key config merge guarantees the per-call value beats the graph-level default; the model_lookup remains graph-level. Unknown / unavailable IDs are silently ignored — the graph-level default wins.
+
+**Verification before commit**:
+- Pre-fix repro: `POST /mapi/ai/v1/ask {"query":"show DNS traffic from 10.200.1.252","current_context":{"surface":"arkime"},"mode":"single"}` → `{"intent": "unknown", "message": "That request isn't related to Malcolm network analysis...", "status": "error"}` (consistent across every query).
+- Post-fix routing parity: 3/4 representative queries route correctly with proper tool + params; the remaining 1/4 (`"show DNS traffic from 10.200.1.252"`, `"who owns 10.50.1.10"`) come back `unknown` consistent with the benchmark's intrinsic ~75% accuracy for `llama3.1:8b`. Confirmed by `curl -X POST /mapi/ai/v1/ask {"query":"open arkime"}` returning `{"intent":"arkime:open","actions":[{"type":"url","url":"/arkime/sessions?expression=%2A&date=-1"}],"auto_navigate":true,"status":"resolved"}`.
+- Per-request override path: `{"query":"open arkime","model":"ollama-llama-3_1-8b"}` resolves cleanly; bogus ID (`"model":"bogus-model-name"`) gracefully falls through to graph default with no error.
+- Test suite: 310 passed / 7 skipped / 0 failed (no regressions; baseline 288 was on pre-venv-setup collection; M3 baseline 303/0 preserved minimum). `test_routes.py` + `test_hitl_resume.py` + `test_tracing_wiring.py` all green — stub-model injection via test-side `.with_config(...)` continues to work because LangChain merges per-key.
+
+**Relationship to Patch 16**: this fix is what should have been Patch 16. The original Patch 16 entry documented an async/sync `StructuredTool` defect that may still be a latent issue in `_tool_executor` for future sync callers, but it is *not* the cause of the `intent=unknown` symptom — that symptom originates upstream of any tool invocation. See the misdiagnosis note prepended to Patch 16's section for the discrimination evidence.
+
+**Open follow-ups** (not blockers for this commit):
+- The original Patch 16 defect remains potentially latent. Re-open as a fresh patch if/when a sync caller drives the graph into `_tool_executor` and reproduces `NotImplementedError`.
+- Per-request override is wired only at `/ask` today. `/workflow` and `/confirm` inherit the graph-level default but do not yet accept per-request `"model"` body fields. Add when first user need arises.
+- The fix lands a missing-test gap: a regression test that exercises the production `_get_confirm_graph()` path (not the `_set_confirm_graph_for_tests` short-circuit) with a stub model registry, asserting no `_ts_unparseable("no model configured on RunnableConfig")` for a routable query. Track as a separate stabilization task.
+
+**Land via**: this commit (post-M3 follow-up — production-fix lane), separate from the proposal-text revision lane.
+
+---
+
+## Patch 19: api container DNS for `langfuse.dev.asgard.lan` via compose `extra_hosts`
+
+**Affected file**: `docker-compose.override.yml` (dev-stack only — not landed in tracked compose files).
+
+**Discovered**: M3-I2-08 follow-on UI-prep iteration. Container-side `getent hosts langfuse.dev.asgard.lan` failed (`NameResolutionError` in OTel span-export retries every ~5s); host-side `getent` resolved the asgard ingress hostname to `172.16.37.70` via a host-only `/etc/hosts` entry that the container doesn't inherit. The cert bundle at `~/.local/share/malcolm-ai-tracing/langfuse-ca.pem` was already bind-mounted at `/etc/ssl/certs/langfuse-ca.pem` (referenced by `OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE`); DNS was the only missing piece for the Langfuse OTel exporter to land traces in the dev cluster.
+
+**Action (applied at this commit)**: added a single `extra_hosts:` mapping to the `api:` service in `docker-compose.override.yml` pinning `langfuse.dev.asgard.lan` to `172.16.37.70`. IP confirmed via `openssl s_client -connect langfuse.dev.asgard.lan:443 -showcerts` (CN matches) and host-side `getent hosts`. Container recreation required (not just restart — `extra_hosts` is a compose-time directive).
+
+**Verification before commit**: post-recreation `docker exec 31smart_malcolm-api-1 getent hosts langfuse.dev.asgard.lan` returns `172.16.37.70`. Tracing pipeline confirmed working: trace `6fdddba21fd1fa1507b2b6bf35e939c9` (thread_id `ask-29fabf332905`) landed in Langfuse at 2026-06-10T23:22:15Z within seconds of a `/ask` invocation; the recurring `NameResolutionError` spam in api logs is gone.
+
+**Land via**: this commit (post-M3 follow-up — test-stand-config lane). The `extra_hosts` entry is dev-stack-only and should not propagate to production deployments where Langfuse DNS comes from the cluster's own resolver.
+
+---
+
 ## Summary
 
 | # | Target | Action | Land path |
@@ -418,10 +474,12 @@ Only `graph.ainvoke(...)` paths work end-to-end today. The async-driven test sui
 | 13 | Proposal P4.2 (lines 368–375) — `/confirm` clears `pending_confirmation` on resume; 409 path becomes reachable | Tighten resume-contract description | Next proposal-text revision (applied at `6566f96a`) |
 | 14 | Proposal P2.2 + P6.1 — register `malcolm_ai_traces` index template alongside checkpoints; attach `LangGraphSpanCallbackHandler` to runtime graph via `.with_config({"callbacks": [...]})` gated by `MALCOLM_AI_TRACING_DISABLED` | Add bootstrap + runtime-wiring directives | Next proposal-text revision (applied at `56d0b0fb`) |
 | 15 | `api/project/ai/agent/safety.py` — rewire `_safety_two_step_impl` to use `_render_safety_system_prompt(state)` (routing-shortcut catalogue, both steps); delete dead `_tool_catalog` function + stale NOTE comment + unused `BaseTool` / `build_all_tools` imports | Apply | Post-M3 follow-up commit (applied at `5aaa360b`) |
-| 16 | `_tool_executor` + production direct-HTTP `@tool`s — sync `StructuredTool` over `async def` raises `NotImplementedError` under langchain-core>=1.0; Flask `/ask` sync `graph.invoke()` silently degrades to `intent=unknown` | **Documented only** — three candidate fix approaches recorded; decision deferred to next session's live end-to-end reproduction | Dedicated post-M3 iteration (NOT YET APPLIED) |
+| 16 | ~~`_tool_executor` + production direct-HTTP `@tool`s — sync `StructuredTool` over `async def` raises `NotImplementedError` under langchain-core>=1.0; Flask `/ask` sync `graph.invoke()` silently degrades to `intent=unknown`~~ | **MISDIAGNOSED — superseded by Patch 18**. The `intent=unknown` symptom traces to missing `configurable.models` in `/ask`'s RunnableConfig, not to the async-tool path. Original entry retained as historical record; the async-tool defect remains potentially latent. | — |
 | 17 | Proposal text (lines 160, 189, 538) — `malcolm_ai_threads-*` → `malcolm_ai_checkpoints-*` with provenance note pointing at M1-I2-01 | Apply | Post-M3 follow-up commit (applied at `5aaa360b`) |
+| 18 | `routes.py:_get_confirm_graph()` + `ask_route()` + new `config/models/factory.py` — bake `configurable.models.default` + `configurable.model_lookup` into the compiled graph via `.with_config({...})` so safety_single's `_invoke_with_fallback_chain` actually receives a model; per-request `"model"` body field opts into override via LangChain config-merge. Resolves the real `intent=unknown` regression that Patch 16 misdiagnosed. | Apply | Post-M3 follow-up commit (this iteration) |
+| 19 | `docker-compose.override.yml` (dev-stack only) — add `extra_hosts: ["langfuse.dev.asgard.lan:172.16.37.70"]` to the api service so the container resolves the dev-cluster Langfuse ingress (host-side `/etc/hosts` entry doesn't propagate to containers). | Apply | Post-M3 follow-up commit (this iteration — test-stand lane) |
 
-Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execution-time discoveries (with Patch 11 superseding Patch 7); patches 12–14 are M2 Phase 3 deferred-verification discoveries — latent defects in M1-I2-01 / M2-I2-03 / M1-I2-05 deliverables that the MemorySaver-based unit suite couldn't catch, surfaced only by driving the live `OpenSearchSaver` through the `/confirm` HITL flow. Patches 15–17 are post-M3 follow-up: 15 + 17 are mechanical alignment landed in a single commit; 16 is a production-path defect surfaced by M3-I2-03 + M3-I2-08-era UI prep whose fix is deferred until the next session can reproduce it end-to-end. No cross-session coordination required.
+Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execution-time discoveries (with Patch 11 superseding Patch 7); patches 12–14 are M2 Phase 3 deferred-verification discoveries — latent defects in M1-I2-01 / M2-I2-03 / M1-I2-05 deliverables that the MemorySaver-based unit suite couldn't catch, surfaced only by driving the live `OpenSearchSaver` through the `/confirm` HITL flow. Patches 15–17 are the first post-M3 follow-up: 15 + 17 are mechanical alignment landed in a single commit; 16 was documented as deferred-investigation but its hypothesis (sync `StructuredTool` over async `@tool`) turned out to be misdiagnosis — see the misdiagnosis note prepended to its section and **Patch 18** for the real root cause + fix. Patches 18 + 19 are the second post-M3 follow-up landed during the 2026-06-10-evening UI-prep iteration: 18 is the actual `/ask` routing-regression fix (the symptom Patch 16 was written to address); 19 is the dev-stack DNS wiring required for Langfuse traces to reach the dev cluster from inside the api container. No cross-session coordination required.
 
 ## Exit criteria — SOP Phase 7
 
@@ -434,5 +492,7 @@ Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execut
 - [x] Patch 11 (M2-I1-03 execution-discovered, supersedes Patch 7) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`)
 - [x] Patches 12–14 (M2 Phase 3 deferred-verification discoveries) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`)
 - [x] Patch 15 (post-M3 — `_safety_two_step_impl` rewire + `_tool_catalog` deletion) applied — landed 2026-06-10 post-M3 follow-up commit (`5aaa360b`)
-- [~] Patch 16 (post-M3 — sync `StructuredTool` over `async def` defect) **documented only**; implementation deferred to post-M3 investigation iteration after live end-to-end reproduction
+- [~] ~~Patch 16~~ (post-M3 — sync `StructuredTool` over `async def` defect) **MISDIAGNOSED**; superseded by Patch 18 after the 2026-06-10-evening live reproduction revealed the actual root cause was the `/ask` route's RunnableConfig missing `configurable.models`. Original hypothesis preserved as historical record; the async-tool defect remains potentially latent (re-open as a fresh patch if/when reproduced through a sync caller of `_tool_executor`).
 - [x] Patch 17 (post-M3 — proposal text `malcolm_ai_threads-*` → `malcolm_ai_checkpoints-*` catch-up) applied — landed 2026-06-10 post-M3 follow-up commit (`5aaa360b`)
+- [x] Patch 18 (post-M3 — `/ask` RunnableConfig wiring: `_get_confirm_graph` bakes `configurable.models.default` + `configurable.model_lookup`; `ask_route` opts into per-request `model` override; new `config/models/factory.py`) applied — landed 2026-06-10 post-M3 follow-up commit (this iteration)
+- [x] Patch 19 (post-M3 — dev-stack `docker-compose.override.yml` `extra_hosts` for `langfuse.dev.asgard.lan`) applied — landed 2026-06-10 post-M3 follow-up commit (this iteration)

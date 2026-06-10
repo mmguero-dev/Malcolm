@@ -64,6 +64,7 @@ from project.ai.agent.selections import ToolSelection  # noqa: E402
 from project.ai.agent.state import AgentState  # noqa: E402
 from project.ai.agent.tracing import make_tracing_callback  # noqa: E402
 from project.ai.config.models.catalog import ModelCatalog  # noqa: E402
+from project.ai.config.models.factory import build_chat_model  # noqa: E402
 
 
 def dbg(msg):
@@ -163,64 +164,15 @@ async def warmup_model(ollama_url, model_id):
 
 
 def _build_chat_model(model_def, no_think: bool = False):
-    """Instantiate a LangChain ``BaseChatModel`` for the given catalog card.
+    """Benchmark-side shim retained for backwards compat with the per-step
+    call signature; production callers use
+    :func:`project.ai.config.models.factory.build_chat_model` directly.
 
-    Provider routing follows the card's ``langchain_provider`` field. Only the
-    three providers the safety branches know how to use are supported here:
-
-    * ``langchain_ollama``    -> ``ChatOllama(model=..., base_url=..., num_predict=...)``
-    * ``langchain_anthropic`` -> ``ChatAnthropic(model=..., max_tokens=..., api_key=...)``
-    * ``langchain_openai``    -> ``ChatOpenAI(model=..., base_url=..., max_tokens=...,
-                                              api_key=...)`` for openai-compatible
-                                  cards (vllm / litellm).
-
-    The ``no_think`` flag is provider-specific: for Ollama models that
-    honour the ``/no_think\\n`` directive (legacy convention), the caller
-    prepends it to the user message — we don't need to do anything at
-    model-construction time. Kept as a parameter so future providers
-    that need a temperature/options switch can wire it here.
+    The ``no_think`` flag remains a per-message directive (see callsite);
+    no model-construction-time effect today.
     """
-    del no_think  # currently a per-message directive; see callsite
-    provider = model_def.langchain_provider
-    if provider == "langchain_ollama":
-        from langchain_ollama import ChatOllama
-
-        return ChatOllama(
-            model=model_def.model,
-            base_url=model_def.url,
-            num_predict=model_def.max_tokens,
-            # Honour the card's timeout when langchain_ollama supports it
-            # (the parameter is accepted-and-ignored on older versions; the
-            # langchain-ollama 1.x line accepts ``client_kwargs``).
-        )
-    if provider == "langchain_anthropic":
-        from langchain_anthropic import ChatAnthropic
-
-        api_key = model_def.api_key
-        if not api_key:
-            raise RuntimeError(
-                f"model {model_def.name!r}: ANTHROPIC_API_KEY not set; "
-                f"connection.api_key_env={model_def.connection.get('api_key_env')!r}"
-            )
-        return ChatAnthropic(
-            model=model_def.model,
-            max_tokens=model_def.max_tokens,
-            api_key=api_key,
-        )
-    if provider == "langchain_openai":
-        from langchain_openai import ChatOpenAI
-
-        return ChatOpenAI(
-            model=model_def.model,
-            base_url=model_def.url,
-            max_tokens=model_def.max_tokens,
-            api_key=model_def.api_key or "no-key",
-        )
-    raise RuntimeError(
-        f"model {model_def.name!r}: unsupported langchain_provider "
-        f"{provider!r}; benchmark only knows langchain_ollama / "
-        f"langchain_anthropic / langchain_openai."
-    )
+    del no_think
+    return build_chat_model(model_def)
 
 
 # ---------------------------------------------------------------------------

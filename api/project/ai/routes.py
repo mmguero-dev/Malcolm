@@ -232,7 +232,7 @@ def ask_route():
     )
 
     thread_id = f"ask-{uuid.uuid4().hex[:12]}"
-    config = {
+    config: dict = {
         "configurable": {
             "thread_id": thread_id,
             "safety_mode": safety_mode,
@@ -240,6 +240,18 @@ def ask_route():
     }
 
     graph = _get_confirm_graph()
+
+    # Optional per-request model override: ``data.get("model")`` is a model
+    # ID known to the catalog (e.g. ``ollama-llama-3_1-8b``). When present
+    # and resolvable, it replaces ``configurable.models.default`` for this
+    # invocation only; LangChain's per-key config merge takes the value
+    # here over the graph-level default baked in ``_get_confirm_graph``.
+    # When absent, the graph-level default wins.
+    override_id = (data.get("model") or "").strip()
+    if override_id:
+        override_model = _resolve_override_model(override_id)
+        if override_model is not None:
+            config["configurable"]["models"] = {"default": override_model}
     try:
         graph.invoke(initial_state, config=config)
     except Exception as e:
@@ -940,6 +952,36 @@ def execute_route():
 # ---------------------------------------------------------------------------
 
 _confirm_graph = None  # CompiledStateGraph | None
+_model_lookup = None  # Callable[[str], BaseChatModel | None] | None
+
+
+def _get_model_lookup():
+    """Return the process-wide catalog-backed ``model_lookup`` callable.
+
+    Built lazily on first use so importing :mod:`project.ai.routes` in
+    test contexts that never resolve a model doesn't load the YAML
+    catalog. The lookup is shared between ``_get_confirm_graph`` (for
+    the graph-level ``configurable.model_lookup`` + default-model
+    resolution) and ``_resolve_override_model`` (per-request override
+    path) so the catalog loads once per process.
+    """
+    global _model_lookup
+    if _model_lookup is None:
+        from .config.models.catalog import ModelCatalog
+        from .config.models.factory import build_model_lookup
+
+        _model_lookup = build_model_lookup(ModelCatalog())
+    return _model_lookup
+
+
+def _resolve_override_model(model_id: str):
+    """Resolve a per-request model-ID override to a ``BaseChatModel``.
+
+    Returns ``None`` when the ID is unknown, the card is unavailable, or
+    construction fails — the caller leaves the graph-level default in
+    place, which is the safe behaviour.
+    """
+    return _get_model_lookup()(model_id)
 
 
 def _set_confirm_graph_for_tests(graph) -> None:
@@ -988,6 +1030,34 @@ def _get_confirm_graph():
     ))
     graph = compile_graph(saver)
 
+    # Resolve the env-default chat model + a catalog-backed model_lookup
+    # callable, and bake them into the graph's RunnableConfig so every
+    # route inherits a usable ``configurable.models.default`` without
+    # threading the catalog through each handler. Per-request overrides
+    # at the route layer take precedence via LangChain's per-key config
+    # merge. ``AI_DEFAULT_MODEL`` unset / unavailable card: log + leave
+    # ``models.default`` absent so the legacy "no model configured"
+    # fallback surface remains observable rather than crashing startup.
+    model_lookup = _get_model_lookup()
+    default_model_id = os.environ.get("AI_DEFAULT_MODEL", "").strip()
+    default_model = None
+    if default_model_id:
+        default_model = model_lookup(default_model_id)
+        if default_model is None:
+            logger.warning(
+                "_get_confirm_graph: AI_DEFAULT_MODEL=%r unresolvable "
+                "(unknown ID, unavailable card, or construction error); "
+                "leaving configurable.models.default unset",
+                default_model_id,
+            )
+
+    graph_config: dict = {
+        "configurable": {
+            "models": {"router": None, "default": default_model},
+            "model_lookup": model_lookup,
+        }
+    }
+
     tracing_disabled = os.environ.get(
         "MALCOLM_AI_TRACING_DISABLED", ""
     ).lower() == "true"
@@ -1002,9 +1072,9 @@ def _get_confirm_graph():
         # picks it up without the route having to thread it through.
         from .agent.tracing import make_tracing_callback
 
-        handler = make_tracing_callback()
-        graph = graph.with_config({"callbacks": [handler]})
+        graph_config["callbacks"] = [make_tracing_callback()]
 
+    graph = graph.with_config(graph_config)
     return graph
 
 
