@@ -307,6 +307,98 @@ The amended params are already preserved on the resume's `AuditEntry.params["ame
 
 ---
 
+## Patches surfaced post-M3 milestone (added 2026-06-10)
+
+The following three patches were ratified after the M3 milestone executed (commit `61efd27b`, 2026-06-10T17:00). Patches 15 + 17 were applied in a single post-M3 follow-up commit; Patch 16 is documented here but its implementation is deferred to a subsequent investigation iteration where a live reproduction is available.
+
+---
+
+## Patch 15: `_safety_two_step_impl` — rewire to `render_tool_prompt()` + delete dead `_tool_catalog`
+
+**Affected file**: `api/project/ai/agent/safety.py`
+**Section**: `_safety_two_step_impl` (formerly `:L768-L1050`); `_tool_catalog` function (formerly `:L464-L475`); NOTE comment at `:L457`.
+**Discovered**: M3-I2-07 follow-on (the M3-I2-01 routing-shortcut restoration left the two-step branch on the old catalogue; M3-I2-07 marked `_tool_catalog` as a "Patch-15/16 candidate" but deferred the rewire so the M3 stabilization commit could land cleanly).
+
+**Issue**: Post M3-I2-01, `_safety_single_impl` constructs its system prompt via `_render_safety_system_prompt(state)`, which wraps `render_tool_prompt(dashboard_catalog, command_catalog, prompt_catalog, ui_context, surface_tools, all_tools)` with `current_context.surface` threaded from `state.messages[0].additional_kwargs`. That restored routing accuracy from the 3/14 M2-I2 regression to the 10-11/14 pre-langgraph baseline. The two-step branch (`_safety_two_step_impl`) was left on the old `_tool_catalog(build_all_tools())` body for two reasons: (a) the M3-I2-01 fix focused on the production single-step path; (b) the two-step step-2 description lookup (`for t in tools: if t.name == route.tool: chosen_desc = (t.description or "").strip()`) is incompatible with routing-shortcut names from step-1 — shortcuts like `arkime:open`, `opensearch_dashboards:open`, `netbox:search` are not BaseTool names in `build_all_tools()`, so the lookup silently degrades to `chosen_desc = ""` and the model sees only the bare tool name with no context.
+
+**Action (applied at post-M3 commit)**:
+- Step-1 (router) prompt construction now uses `_render_safety_system_prompt(state)` — same routing-shortcut catalogue + `_SAFETY_SUFFIX` as `_safety_single_impl`. The legacy "pick exactly one tool" lead-in is preserved.
+- Step-2 (params) prompt drops the per-tool description lookup entirely; the LLM sees the full routing catalogue (which already includes per-tool descriptions via `render_tool_prompt`) plus an explicit `"You are filling parameters for the Malcolm tool: {route.tool}"` lead-in.
+- `_tool_catalog(tools: list[BaseTool]) -> str` function deleted (zero remaining callers; verified via `grep -rn "_tool_catalog" api/project/ai/`).
+- M3-I2-01-era NOTE comment marking `_tool_catalog` as a Patch-15/16 candidate removed.
+- Unused imports cleaned: `from langchain_core.tools import BaseTool` and `from project.ai.agent.tools_registry import build_all_tools` both dropped from `safety.py`'s import block.
+
+**Verification before commit**: full host-runnable test suite — 288 passed / 1 skipped (the M3 baseline) preserved. No new regressions in `tests/test_safety.py` (the two-step impl's targeted test file).
+
+**Land via**: post-M3 follow-up commit (this iteration's commit).
+
+---
+
+## Patch 16: Sync `StructuredTool` over `async def @tool` defect — **documented only; implementation deferred**
+
+**Affected files (when implemented)**:
+- `api/project/ai/agent/nodes.py` (or wherever `_tool_executor` is defined)
+- `api/project/ai/agent/tools.py` and the production direct-HTTP `@tool` decorators (`arkime`, `opensearch`, `netbox` tool modules)
+- `api/project/ai/agent/middleware/pagination.py` (`paginate` wrapper)
+- `api/project/ai/agent/middleware/audit_wrap.py` (`audit_wrap` wrapper)
+- `api/project/ai/routes.py` (Flask `/ask` route)
+
+**Discovered**: M3-I2-03 (`test_e2e_workflow.py`) authoring surfaced the underlying error; the M3-I2-08-era UI prep (rebuilding the api container against the live Malcolm devstack) reproduced the symptom end-to-end as Flask `/ask` returning `intent=unknown` for queries that route correctly under the benchmark harness.
+
+**Diagnosis**: `StructuredTool` over `async def` `@tool`-decorated functions raises `NotImplementedError: StructuredTool does not support sync invocation.` under `langchain-core>=1.0` (P1.1 / Patch 11 ecosystem) whenever the tool is invoked via the sync `.invoke()` API. The pre-1.0 stack would silently call the underlying coroutine; the 1.0 contract requires `.ainvoke()` for async tools. The breakage path in this fork:
+
+1. Production direct-HTTP tools (`@tool async def arkime_list_sessions(...)` etc.) decorate to `StructuredTool` instances with `coroutine=...` set and `func=None`.
+2. `paginate(...)` and `audit_wrap(...)` middleware both call `tool.invoke(kwargs)` synchronously (no `await`, no `ainvoke`).
+3. The graph's `_tool_executor` node calls the wrapped tool sync.
+4. When the graph is driven via `graph.invoke(...)` from the Flask `/ask` route, the sync path is taken; the tool raises `NotImplementedError`.
+5. The exception is swallowed somewhere upstream (probably in the audit-wrap try/except), the tool-prompt construction degrades, and the router returns `intent=unknown` — masking the real error.
+
+Only `graph.ainvoke(...)` paths work end-to-end today. The async-driven test suite (`test_e2e_workflow.py`, `test_hitl_resume.py`) passes because those tests use `await graph.ainvoke(...)`; the sync benchmark harness happens to route correctly because it constructs the tool prompt directly without invoking tools (it asserts on the routed `ToolSelection`, not on tool execution).
+
+**Three candidate fix approaches** (with trade-offs):
+
+**(a) Convert `_tool_executor` and graph callers to async; route `graph.ainvoke()` from Flask `/ask`.**
+- *Pros*: Most idiomatic for the langgraph-1.x + langchain-core-1.x stack. Aligns with how `langchain-mcp-adapters` 0.2.2 expects tools to be driven. Future-proof.
+- *Cons*: Biggest blast radius. Changes signatures of `_tool_executor`, `paginate`, `audit_wrap`, plus the Flask handler (which must `asyncio.run()` or use `asgiref.sync.async_to_sync` since Flask is sync-by-default in this fork). Risks subtle behaviour changes if any middleware relied on sync-call ordering.
+- *Effort*: Large. Touches ~8-10 files and the live HTTP entrypoint.
+
+**(b) Wrap async tools in sync shims in `build_all_tools()` via `asyncio.run`-style adapters.**
+- *Pros*: Contained — only `build_all_tools()` and the `@tool` registration site need to change. The graph + middleware stay sync.
+- *Cons*: Risks event-loop reentry issues. If any caller is already inside a running event loop (e.g., a future async Flask handler, or pytest-asyncio test fixtures), `asyncio.run()` raises `RuntimeError: asyncio.run() cannot be called from a running event loop`. Workarounds (`nest_asyncio`, a long-lived background loop in a thread) add their own fragility.
+- *Effort*: Medium. Localized but fragile.
+
+**(c) Fix the `StructuredTool` creation in `@tool` to provide BOTH `func` (sync wrapper) and `coroutine` (the original async).**
+- *Pros*: Most surgical. The `@tool` decorator wraps the async function once and emits a `StructuredTool` whose `func` calls a `run_until_complete`-style adapter and whose `coroutine` retains the original. Sync `.invoke()` works; async `.ainvoke()` works without spawning a new loop. No changes to the graph, middleware, or Flask handler.
+- *Cons*: Requires intercepting the `@tool` decoration path for the production direct-HTTP tools (we don't own `langchain_core.tools.tool` — we'd write our own decorator, or post-process the `StructuredTool` returned by the upstream decorator). Has the same event-loop-reentry concern as (b) but localized to the sync-wrapper path.
+- *Effort*: Small-to-medium. Code change is small; the design needs care.
+
+**Recommendation**: investigation needed. The next session will rebuild the local Malcolm devstack chat UI, reproduce the `intent=unknown` failure end-to-end through Flask `/ask`, and validate the chosen approach against that reproduction. Decision criteria:
+- Does the reproduction repro reliably under `graph.invoke()` (confirming the diagnosis above)?
+- Does swapping to `graph.ainvoke()` from the Flask handler immediately fix it (validating (a))?
+- If the team prefers to keep the Flask handler sync, (c) is the next-most-defensible path; fall back to (b) only if (c)'s decorator-surgery turns out to be invasive.
+
+**Land path status**: **NOT YET APPLIED**. This iteration documents the defect; implementation lands in a dedicated post-M3 iteration after the next session's end-to-end reproduction.
+
+**Land via**: dedicated post-M3 iteration (or a focused PR after the next session's investigation), separate from the proposal-text revision lane.
+
+---
+
+## Patch 17: Proposal text — `malcolm_ai_threads-*` → `malcolm_ai_checkpoints-*`
+
+**Affected file**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
+**Sections**: line 160 (P2 saver intro), line 189 (cross-cutting integration points table), line 538 (M3 deliverables index-name list).
+**Discovered**: M1-I2-01 chose `malcolm_ai_checkpoints-*` as the checkpoint index family name; AI_BRANCH_OVERVIEW.md + ADR-007 were aligned to landed reality in M3-I2-08; the proposal text was deferred until a post-M3 cleanup pass.
+
+**Issue**: Three `malcolm_ai_threads-*` references in the proposal text contradicted the landed index name and confused readers cross-checking the proposal against the running index in OpenSearch.
+
+**Action (applied at post-M3 commit)**: every `malcolm_ai_threads` occurrence in the proposal text replaced with `malcolm_ai_checkpoints`. A one-line provenance comment was added immediately after the §"Checkpointer: `OpenSearchSaver`" paragraph noting that M1-I2-01 was the rename source.
+
+**Verification before commit**: `grep -n 'malcolm_ai_threads' docs/ai-integration/proposals/langgraph-migration-05-13-2026.md` returns only the provenance-comment line.
+
+**Land via**: post-M3 follow-up commit (this iteration's commit, alongside Patch 15).
+
+---
+
 ## Summary
 
 | # | Target | Action | Land path |
@@ -325,8 +417,11 @@ The amended params are already preserved on the resume's `AuditEntry.params["ame
 | 12 | Proposal P2.2 (lines 262–273) — `OpenSearchSaver.put_writes` scripted_upsert + `put` bounded retry-on-conflict | Add write-path clarifications | Next proposal-text revision (applied at `343b2f75` + `21dd766a`) |
 | 13 | Proposal P4.2 (lines 368–375) — `/confirm` clears `pending_confirmation` on resume; 409 path becomes reachable | Tighten resume-contract description | Next proposal-text revision (applied at `6566f96a`) |
 | 14 | Proposal P2.2 + P6.1 — register `malcolm_ai_traces` index template alongside checkpoints; attach `LangGraphSpanCallbackHandler` to runtime graph via `.with_config({"callbacks": [...]})` gated by `MALCOLM_AI_TRACING_DISABLED` | Add bootstrap + runtime-wiring directives | Next proposal-text revision (applied at `56d0b0fb`) |
+| 15 | `api/project/ai/agent/safety.py` — rewire `_safety_two_step_impl` to use `_render_safety_system_prompt(state)` (routing-shortcut catalogue, both steps); delete dead `_tool_catalog` function + stale NOTE comment + unused `BaseTool` / `build_all_tools` imports | Apply | Post-M3 follow-up commit (applied at `5aaa360b`) |
+| 16 | `_tool_executor` + production direct-HTTP `@tool`s — sync `StructuredTool` over `async def` raises `NotImplementedError` under langchain-core>=1.0; Flask `/ask` sync `graph.invoke()` silently degrades to `intent=unknown` | **Documented only** — three candidate fix approaches recorded; decision deferred to next session's live end-to-end reproduction | Dedicated post-M3 iteration (NOT YET APPLIED) |
+| 17 | Proposal text (lines 160, 189, 538) — `malcolm_ai_threads-*` → `malcolm_ai_checkpoints-*` with provenance note pointing at M1-I2-01 | Apply | Post-M3 follow-up commit (applied at `5aaa360b`) |
 
-Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execution-time discoveries (with Patch 11 superseding Patch 7); patches 12–14 are M2 Phase 3 deferred-verification discoveries — latent defects in M1-I2-01 / M2-I2-03 / M1-I2-05 deliverables that the MemorySaver-based unit suite couldn't catch, surfaced only by driving the live `OpenSearchSaver` through the `/confirm` HITL flow. No cross-session coordination required. No defer-with-rationale patches.
+Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execution-time discoveries (with Patch 11 superseding Patch 7); patches 12–14 are M2 Phase 3 deferred-verification discoveries — latent defects in M1-I2-01 / M2-I2-03 / M1-I2-05 deliverables that the MemorySaver-based unit suite couldn't catch, surfaced only by driving the live `OpenSearchSaver` through the `/confirm` HITL flow. Patches 15–17 are post-M3 follow-up: 15 + 17 are mechanical alignment landed in a single commit; 16 is a production-path defect surfaced by M3-I2-03 + M3-I2-08-era UI prep whose fix is deferred until the next session can reproduce it end-to-end. No cross-session coordination required.
 
 ## Exit criteria — SOP Phase 7
 
@@ -338,3 +433,6 @@ Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execut
 - [x] Patches 8–10 (M1-execution-discovered) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`) — Patch 7 superseded by Patch 11 (not applied); Patch 9 `workflow_step_planner → safety_gate` ratified per M2-I2-01 landing
 - [x] Patch 11 (M2-I1-03 execution-discovered, supersedes Patch 7) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`)
 - [x] Patches 12–14 (M2 Phase 3 deferred-verification discoveries) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`)
+- [x] Patch 15 (post-M3 — `_safety_two_step_impl` rewire + `_tool_catalog` deletion) applied — landed 2026-06-10 post-M3 follow-up commit (`5aaa360b`)
+- [~] Patch 16 (post-M3 — sync `StructuredTool` over `async def` defect) **documented only**; implementation deferred to post-M3 investigation iteration after live end-to-end reproduction
+- [x] Patch 17 (post-M3 — proposal text `malcolm_ai_threads-*` → `malcolm_ai_checkpoints-*` catch-up) applied — landed 2026-06-10 post-M3 follow-up commit (`5aaa360b`)

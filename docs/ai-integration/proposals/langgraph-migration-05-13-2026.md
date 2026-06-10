@@ -157,7 +157,10 @@ Selection is per model card via a new `langchain_provider:` field on `ModelDef`.
 
 ### Checkpointer: `OpenSearchSaver` (built upfront)
 
-A custom `BaseCheckpointSaver` implementation backed by OpenSearch. Index naming: `malcolm_ai_threads-<YYYY.MM>` (daily roll-up; matches Malcolm's existing index conventions). The checkpointer implements `put`, `get_tuple`, `list`, `put_writes` against OpenSearch's stable APIs, with optimistic locking via `_seq_no` / `_primary_term` for concurrent-update safety.
+A custom `BaseCheckpointSaver` implementation backed by OpenSearch. Index naming: `malcolm_ai_checkpoints-<YYYY.MM>` (daily roll-up; matches Malcolm's existing index conventions). The checkpointer implements `put`, `get_tuple`, `list`, `put_writes` against OpenSearch's stable APIs, with optimistic locking via `_seq_no` / `_primary_term` for concurrent-update safety.
+
+<!-- M1-I2-01 chose `malcolm_ai_checkpoints-*` over the original `malcolm_ai_threads-*` proposal text; this prose was retro-aligned in post-M3 Patch 17. -->
+
 
 Trade-off acknowledged: OpenSearch's eventual-consistency model means checkpoints are visible to subsequent reads within the refresh interval (typically 1s), not immediately. The `result_postprocessor` node does NOT depend on prior-step checkpoints (state is already in-process); the eventual-consistency window only affects cross-thread queries (e.g., "list all investigations") which can be staled by ≤1s without semantic harm.
 
@@ -186,7 +189,7 @@ The proposal flips `AI_DEFAULT_MODEL` from `llama-3_2-3b` to `ollama-llama-3_1-8
 
 | Integration point | Consumers | Producers | Constraints |
 |---|---|---|---|
-| OpenSearch index `malcolm_ai_threads-*` | LangGraph checkpointer (write), Investigation IR projection (read), Dashboards UI (read) | This proposal (P2) | Index template must be created before first checkpoint write; ILM policy defines retention; aligns with existing Malcolm index naming |
+| OpenSearch index `malcolm_ai_checkpoints-*` | LangGraph checkpointer (write), Investigation IR projection (read), Dashboards UI (read) | This proposal (P2) | Index template must be created before first checkpoint write; ILM policy defines retention; aligns with existing Malcolm index naming |
 | OpenSearch index `malcolm_ai_audit-*` | OpenSearch+OTel exporter (write), Dashboards / SIEM consumers (read) | This proposal (P4) | Replaces the never-invoked `audit.py` write path; must be created before first audit entry; aligns with `rafe-notes.md` OTel-via-OpenSearch direction |
 | MCP `malcolm` server streamable-HTTP endpoint | In-process LangGraph (consume), external Claude Desktop / Cursor (consume via stdio side) | This proposal (P3) | Port must not collide with existing services; expose only to in-network clients by default; document the port in `config/process.env.example` |
 | Flask `/mapi/ai/v1/confirm` (new) | Analyst widget (`malcolm-ai-widget.js`) | This proposal (P4) | Must accept `{thread_id, approve: bool}`; resume via `Command(resume=...)`; widget update is a separate small UI proposal — for v1 the endpoint is callable via curl/Postman until the widget is updated |
@@ -535,7 +538,7 @@ Add `docs/ai-integration/AI_BRANCH_OVERVIEW.md` updates documenting:
 - The new `langchain_provider:` model card field
 - The new `fallback_chain:` model card field
 - The new MCP streamable-HTTP port + config
-- Index name conventions: `malcolm_ai_threads-*`, `malcolm_ai_audit-*`, `malcolm_ai_traces-*`
+- Index name conventions: `malcolm_ai_checkpoints-*`, `malcolm_ai_audit-*`, `malcolm_ai_traces-*`
 
 ### Deliverables
 

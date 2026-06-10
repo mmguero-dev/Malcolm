@@ -103,12 +103,10 @@ from typing import Any, Callable
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig, RunnableLambda
-from langchain_core.tools import BaseTool
 from pydantic import BaseModel
 
 from project.ai.agent.selections import ToolParams, ToolRoute, ToolSelection
 from project.ai.agent.state import AgentState, AuditEntry, RoutingAttempt
-from project.ai.agent.tools_registry import build_all_tools
 from project.ai.agent.workflow_executor import CURRENT_STEP_KEY
 
 
@@ -452,27 +450,6 @@ def _user_messages(state: AgentState) -> list[BaseMessage]:
         # message and doesn't raise on empty input.
         out = [HumanMessage(content="")]
     return out
-
-
-# NOTE: ``_tool_catalog`` is retained for the legacy ``_safety_two_step_impl``
-# routing path (see line ~847). Its previous companion ``_tool_system_prompt``
-# was removed in M3-I2-07 — it had no remaining callers after ``_safety_single_impl``
-# was rewired to ``render_tool_prompt(...)`` in M3-I2-01. Removing
-# ``_tool_catalog`` is blocked on the still-pending rewire of
-# ``_safety_two_step_impl`` to ``render_tool_prompt(...)`` (Patch-15/16
-# candidate surfaced from M3-I2-07).
-def _tool_catalog(tools: list[BaseTool]) -> str:
-    """Build a compact ``name: description`` listing of the audited tools.
-
-    Used as the body of the tool system prompt. Matches the legacy
-    SafetyGate's tool-system-prompt shape closely enough for behaviour
-    parity without re-authoring the prompt text.
-    """
-    lines: list[str] = ["Available tools:"]
-    for t in tools:
-        desc = (t.description or "").splitlines()[0].strip() if t.description else ""
-        lines.append(f"- {t.name}: {desc}")
-    return "\n".join(lines)
 
 
 # --- Legacy render_tool_prompt routing-catalog wiring (M3-I2-01) -----------
@@ -831,8 +808,13 @@ def _safety_two_step_impl(
                 else:
                     default_model = override_model
 
-    tools = build_all_tools()
-    catalog = _tool_catalog(tools)
+    # M3 post-supersession Patch 15: use the same routing-shortcut catalogue
+    # as ``_safety_single_impl`` (via ``_render_safety_system_prompt``). The
+    # pre-patch path advertised raw BaseTool names from ``build_all_tools()``
+    # — incompatible with the legacy routing-shortcut targets
+    # (``arkime:open``, ``opensearch_dashboards:open``, ``netbox:search``,
+    # ``unknown``) that ``/ask`` + the benchmark harness expect.
+    system_text = _render_safety_system_prompt(state)
 
     prior_attempts = list(state.routing_attempts or [])
     new_attempts: list[RoutingAttempt] = []
@@ -848,8 +830,7 @@ def _safety_two_step_impl(
             "You are picking exactly one Malcolm tool for the user's request. "
             "Set the ``tool`` field to the chosen tool name; do NOT fill in "
             "parameters in this step.\n\n"
-            + catalog
-            + _SAFETY_SUFFIX
+            + system_text
         )
         messages: list[BaseMessage] = (
             [SystemMessage(content=route_prompt)] + _user_messages(state)
@@ -965,25 +946,22 @@ def _safety_two_step_impl(
         return update
 
     # --- Step 2: params ----------------------------------------------------
-    # Find the chosen tool's description for the params prompt. Per the
-    # M2-I2-01 spec: the per-tool param schema hookup is M2-I2-02's job;
-    # for now, the per-tool description from the audited tool catalogue
-    # is the binding context the params model sees.
-    chosen_desc: str = ""
-    for t in tools:
-        if t.name == route.tool:
-            chosen_desc = (t.description or "").strip()
-            break
-
+    # M3 post-supersession Patch 15: the legacy per-tool-description lookup
+    # (``for t in tools: if t.name == route.tool: ...``) was incompatible
+    # with the routing-shortcut names (e.g. ``arkime:open``) that step-1
+    # now emits — those shortcuts are not BaseTool names in
+    # ``build_all_tools()``. Replace the brittle lookup with the full
+    # routing-shortcut catalogue (the LLM already sees per-tool descriptions
+    # via ``render_tool_prompt``) plus an explicit "now fill params" lead-in.
     fallback_exhausted = False
     if default_model is None:
         params_dict: dict[str, Any] = {}
         error_params = "no default model configured"
     else:
         params_prompt = (
-            f"You are filling parameters for the Malcolm tool: {route.tool}\n"
-            f"Tool description: {chosen_desc or route.tool}\n\n"
-            "Based on the user's query, fill in the params dict. "
+            f"You are filling parameters for the Malcolm tool: {route.tool}\n\n"
+            + system_text
+            + "\n\nBased on the user's query, fill in the params dict. "
             "Return ONLY the params object, nothing else."
         )
         messages = (
