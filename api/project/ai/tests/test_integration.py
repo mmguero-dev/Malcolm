@@ -15,8 +15,19 @@ import asyncio
 import json
 import sys
 
+import pytest
+
 from mcp.client.streamable_http import streamablehttp_client
 from mcp import ClientSession
+
+
+# Every test in this module talks to an external community MCP server
+# (Arkime :8086, OpenSearch :8087, Malcolm API :8088, orchestrator :8085).
+# Apply the skip gate at module scope so we don't have to decorate each
+# function individually and so any future test added here inherits the
+# same skip behaviour. The actual probe + skip logic lives in
+# api/project/ai/tests/conftest.py.
+pytestmark = pytest.mark.skip_if_no_external_mcp
 
 
 PASS = 0

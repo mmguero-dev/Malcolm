@@ -1,0 +1,14 @@
+[tool.pytest.ini_options]
+# Marker registration only. The repo has no Python build metadata to declare here;
+# this file's sole purpose is to silence PytestUnknownMarkWarning across the AI
+# test suite under api/project/ai/tests/ and to advertise the canonical marker
+# vocabulary used by the iteration-plan tests added in M3-I2.
+#
+# Adding a marker here is paperwork — it does NOT change behaviour for tests that
+# don't use the marker. Keep this list alphabetised.
+markers = [
+    "opensearch: integration tests that require a live OpenSearch instance reachable on OPENSEARCH_URL (see api/project/ai/tests/test_opensearch_saver.py).",
+    "skip_if_no_external_mcp: tests that depend on external community MCP servers running on 127.0.0.1:8086 / 127.0.0.1:8087. Auto-skipped via the session-scoped TCP probe in api/project/ai/tests/conftest.py when those ports are not open. Per proposal P7.2, restoring the missing community MCPs is out of scope.",
+    "slow: tests with long wall-clock runtime (≥ several seconds). Allows `-m 'not slow'` to skip during quick iteration.",
+    "unit: pure unit test — no infra deps (no network, no OpenSearch, no Ollama, no external MCP). Safe to run anywhere with only the API requirements installed.",
+]
