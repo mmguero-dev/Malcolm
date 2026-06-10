@@ -89,9 +89,11 @@ Scope (what this module deliberately does NOT do)
 -------------------------------------------------
 * Destructive-tool detection / ``pending_confirmation`` writes — M2-I2-02.
 * Per-step model override sourcing from
-  ``state.workflow_ctx.steps[step_idx].get("model")`` — M2-I2-05 wires
-  this through workflow_executor; the hook point is marked with a TODO
-  comment in :func:`safety_two_step`.
+  ``state.workflow_ctx.prev_results[CURRENT_STEP_KEY]["model"]`` —
+  consumed in :func:`safety_two_step` (M3-I1-02 closed the M2-I2-05
+  hand-off). Workflow-author-declared model overrides the step-2 params
+  call via the configured ``model_lookup`` callable; warn-and-fallback
+  on resolution failures (matches M2-I2-04 chain-exhaustion semantics).
 """
 from __future__ import annotations
 
@@ -106,6 +108,7 @@ from pydantic import BaseModel
 
 from project.ai.agent.state import AgentState, AuditEntry, RoutingAttempt
 from project.ai.agent.tools_registry import build_all_tools
+from project.ai.agent.workflow_executor import CURRENT_STEP_KEY
 from project.ai.llm.safety import _SAFETY_SUFFIX, ToolParams, ToolRoute, ToolSelection
 
 
@@ -663,12 +666,43 @@ def _safety_two_step_impl(
     default_model = models.get("default") or router_model
     model_lookup = _model_lookup_from_config(config)
 
-    # TODO(M2-I2-05): per-step model override. When workflow_executor (the
-    # M2-I2-05 deliverable) is the active path, the per-step config from
-    # ``state.workflow_ctx.steps[step_idx].get("model")`` should override
-    # ``default_model`` for the step-2 params call. The hook point is
-    # here: resolve a per-step model from state.workflow_ctx before the
-    # step-2 ``with_structured_output(ToolParams)`` call.
+    # Per-step model override (closes the M2-I2-05 hand-off). When
+    # workflow_executor.execute_step stashed a per-step model card ID on
+    # ``state.workflow_ctx.prev_results[CURRENT_STEP_KEY]["model"]`` (the
+    # YAML's ``model:`` field for the active step), rebind ``default_model``
+    # to the resolved override so the step-2 params call honours the
+    # workflow author's choice. The router (step-1) is NOT affected.
+    # Warn-and-fallback semantics: if the override ID fails to resolve via
+    # ``model_lookup`` (no callable supplied, ID not in catalog, or any
+    # other exception), log WARNING and keep the legacy resolution chain.
+    # This matches the M2-I2-04 chain-exhaustion contract: workflow YAML
+    # may declare models unavailable in a given deployment; warn-and-fall
+    # back rather than raising.
+    ctx = state.workflow_ctx
+    if ctx is not None and model_lookup is not None:
+        step_stash = ctx.prev_results.get(CURRENT_STEP_KEY) or {}
+        override_id = step_stash.get("model")
+        if isinstance(override_id, str) and override_id:
+            try:
+                override_model = model_lookup(override_id)
+            except Exception as exc:  # noqa: BLE001 — warn-and-fallback
+                logger.warning(
+                    "safety_two_step: per-step model override %r failed "
+                    "to resolve via model_lookup (%s); falling back to "
+                    "default_model",
+                    override_id,
+                    exc,
+                )
+            else:
+                if override_model is None:
+                    logger.warning(
+                        "safety_two_step: per-step model override %r "
+                        "resolved to None via model_lookup; falling back "
+                        "to default_model",
+                        override_id,
+                    )
+                else:
+                    default_model = override_model
 
     tools = build_all_tools()
     catalog = _tool_catalog(tools)

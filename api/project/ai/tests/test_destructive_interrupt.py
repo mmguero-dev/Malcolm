@@ -205,13 +205,13 @@ def test_interrupt_before_pauses_at_tool_executor():
     assert snapshot.next == ("tool_executor",), (
         f"interrupt_before must pause at tool_executor; got next={snapshot.next!r}"
     )
-    # Downstream nodes have NOT run yet — no tool_executor.stub /
-    # result_postprocessor.stub / workflow_advance.stub entries in the
+    # Downstream nodes have NOT run yet — no tool_executor /
+    # result_postprocessor.stub / workflow_advance entries in the
     # audit trail.
     trail_names = [e.tool_name for e in snapshot.values["audit_trail"]]
-    assert "tool_executor.stub" not in trail_names
+    assert "tool_executor" not in trail_names
     assert "result_postprocessor.stub" not in trail_names
-    assert "workflow_advance.stub" not in trail_names
+    assert "workflow_advance" not in trail_names
 
 
 # ===========================================================================
