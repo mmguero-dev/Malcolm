@@ -34,15 +34,16 @@ Inventory (16, byte-for-byte names preserved for M3-P6.2 caller migration):
 
 Audit §2.4 fixes embedded in this migration (proposal P3.1 "fixes" callouts):
 
-  (a) **SSL-verify honors env vars.** The old ``ToolRegistry`` hard-coded
-      ``verify=False`` on its single async client. The new ``@tool`` bodies
-      pass ``verify=OPENSEARCH_VERIFY_SSL`` / ``verify=ARKIME_VERIFY_SSL`` /
-      ``verify=MALCOLM_API_VERIFY_SSL`` / ``verify=NETBOX_VERIFY_SSL`` per
-      service, all sourced from the env-var conventions in
-      :mod:`project.ai.connections` (``NETBOX_VERIFY_SSL`` added in this
-      issue to round out the pattern). Defaults remain ``false``
-      (backwards-compatible); a future proposal can flip the default once
-      the deployment story for trusted CAs is settled.
+  (a) **SSL-verify honors env vars.** The legacy hard-coded
+      ``verify=False`` on a single shared async client is gone — the new
+      ``@tool`` bodies pass ``verify=OPENSEARCH_VERIFY_SSL`` /
+      ``verify=ARKIME_VERIFY_SSL`` / ``verify=MALCOLM_API_VERIFY_SSL`` /
+      ``verify=NETBOX_VERIFY_SSL`` per service, all sourced from the
+      env-var conventions in :mod:`project.ai.connections`
+      (``NETBOX_VERIFY_SSL`` added in P3.1 to round out the pattern).
+      Defaults remain ``false`` (backwards-compatible); a future proposal
+      can flip the default once the deployment story for trusted CAs is
+      settled.
 
   (b) **NetBox token wired into Authorization header.** The old code read
       ``NETBOX_TOKEN`` from env but never sent it. The new NetBox tool bodies
@@ -56,18 +57,16 @@ services). Pagination wrapping (M2-I1-04) and audit wrapping (M2-I1-05) ride
 on the outside via middleware/factory layers — those layers consume what
 :func:`build_direct_tools` returns.
 
-The legacy :class:`ToolRegistry` is retained as a thin shim — ``mcp/
-malcolm_server.py``, ``agent/loop.py``, and ``routes.py`` still construct it
-during the M2 → M3 transition. Its ``execute()`` now delegates to the
-matching ``@tool`` function via ``ainvoke``, so the SSL-verify and NetBox
-token fixes apply uniformly across both call paths. The class disappears
-in M3 (P6.3) when the hand-rolled loop is deleted.
+The legacy ``ToolRegistry`` shim, kept transiently during the M2 → M3
+caller migration, was deleted by M3-I1-06 (proposal P6.3) once
+``mcp/malcolm_server.py``, ``agent/loop.py``, and ``routes.py`` were all
+migrated off it. This module now exposes only the ``@tool``-decorated
+direct-HTTP surface.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any, Optional
 
 import httpx
@@ -93,7 +92,8 @@ from ..connections import (
 
 logger = logging.getLogger(__name__)
 
-# Default timeout matches the legacy ToolRegistry.execute timeout (30s).
+# Default per-tool HTTP timeout (30s) — preserves the prior behaviour
+# of the legacy registry-shim execute path that this surface replaces.
 _DEFAULT_TIMEOUT = 30.0
 
 
@@ -141,8 +141,9 @@ async def _do_request(
 ) -> dict[str, Any]:
     """Run an httpx request and return parsed JSON or a structured error.
 
-    Mirrors the legacy ``ToolRegistry.execute`` error envelope so callers
-    that switch from the registry to ``@tool.ainvoke`` see the same shape.
+    Returns a ``{"error": "<message>"}`` envelope on failure — the same
+    shape the prior registry-shim execute path returned, kept stable so
+    downstream tool-result consumers don't need to special-case.
     """
 
     try:
@@ -656,117 +657,3 @@ def build_direct_tools() -> list[BaseTool]:
     """
 
     return list(_DIRECT_TOOLS)
-
-
-# ---------------------------------------------------------------------------
-# Legacy ToolRegistry shim — kept for the M2 → M3 transition.
-#
-# Current callers still in the tree:
-#   - api/project/ai/agent/loop.py  (hand-rolled loop; deleted in M3 P6.3)
-#   - api/project/ai/mcp/malcolm_server.py  (MCP server; migrated in M3 P6.2)
-#   - api/project/ai/routes.py  (Flask routes; migrated in M3 P6.2)
-#
-# The shim preserves: .get(name), .list_tools(), .describe_all(),
-# .describe_subset(names), and .execute(name, params) — the surface those
-# callers actually use. Internally, .execute() now delegates to the matching
-# @tool function via ainvoke(), which means the audit §2.4 fixes (SSL-verify,
-# NetBox token) apply uniformly across both the new @tool call path and the
-# legacy registry call path.
-# ---------------------------------------------------------------------------
-
-
-class ToolDef:
-    """Legacy descriptor — name + description metadata for the shim."""
-
-    def __init__(self, name: str, description: str, service: str):
-        self.name = name
-        self.description = description
-        self.service = service
-
-
-# Descriptions sourced from the @tool functions' first-line docstrings so the
-# legacy LLM-prompt builder (describe_all / describe_subset) stays in sync
-# with the @tool surface without manual duplication.
-def _tool_descriptions() -> dict[str, ToolDef]:
-    descs: dict[str, ToolDef] = {}
-    # Map tool-name -> service name for the legacy "service" field.
-    service_by_prefix = {
-        "opensearch:": "opensearch",
-        "arkime:": "arkime",
-        "malcolm_api:": "malcolm_api",
-        "netbox:": "netbox",
-    }
-    for t in _DIRECT_TOOLS:
-        service = "unknown"
-        for prefix, svc in service_by_prefix.items():
-            if t.name.startswith(prefix):
-                service = svc
-                break
-        descs[t.name] = ToolDef(
-            name=t.name,
-            description=(t.description or "").strip(),
-            service=service,
-        )
-    return descs
-
-
-class ToolRegistry:
-    """Legacy registry shim around :func:`build_direct_tools`.
-
-    Kept intact for M2-era callers. Delete in M3 (proposal P6.3).
-    """
-
-    def __init__(self) -> None:
-        self._tools: dict[str, ToolDef] = _tool_descriptions()
-        self._by_name: dict[str, BaseTool] = {t.name: t for t in _DIRECT_TOOLS}
-
-    def register(self, tool_def: ToolDef) -> None:
-        """Register an extra ToolDef (legacy callers may add custom tools)."""
-        self._tools[tool_def.name] = tool_def
-
-    def get(self, name: str) -> ToolDef | None:
-        return self._tools.get(name)
-
-    def list_tools(self) -> list[str]:
-        return list(self._tools.keys())
-
-    def describe_all(self) -> str:
-        lines = []
-        for i, (name, td) in enumerate(self._tools.items(), 1):
-            lines.append(f"{i}. {name} — {td.description}")
-        return "\n".join(lines)
-
-    def describe_subset(self, tool_names: list[str]) -> str:
-        lines = []
-        for i, name in enumerate(tool_names, 1):
-            td = self._tools.get(name)
-            if td:
-                lines.append(f"{i}. {name} — {td.description}")
-        return "\n".join(lines)
-
-    async def execute(self, tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
-        """Execute by name, delegating to the @tool function.
-
-        Returns the same JSON-shaped dict the legacy implementation
-        returned: either the parsed service response or
-        ``{"error": "<message>"}``. The SSL-verify and NetBox-token fixes
-        are honored automatically because the @tool bodies own those
-        decisions.
-        """
-
-        bt = self._by_name.get(tool_name)
-        if bt is None:
-            return {"error": f"Unknown tool: {tool_name}"}
-        try:
-            result = await bt.ainvoke(params or {})
-        except Exception as e:  # pragma: no cover — defensive
-            return {"error": str(e)}
-        # @tool already returns dict; just pass through.
-        if isinstance(result, dict):
-            return result
-        return {"result": result}
-
-
-# Silence "imported but unused" for the os import — kept available for any
-# downstream patch that needs ad-hoc env lookups without re-importing.
-_ = os

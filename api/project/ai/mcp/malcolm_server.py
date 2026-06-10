@@ -20,9 +20,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from mcp.server.fastmcp import FastMCP
 
 from ..agent.graph import _read_tool_selection_stash, compile_graph
-from ..agent.loop import run_agent
 from ..agent.state import AgentState, WorkflowContext
-from ..agent.tools import ToolRegistry
 from ..agent.workflows import WorkflowRegistry
 from ..audit import AuditLogger
 from ..rag import (
@@ -37,8 +35,6 @@ from ..config.prompts import PromptCatalog
 from ..config.tools import ToolManifest
 from ..context import merge_filters, inherit_time_range
 from ..enrichment import extract as extract_artifacts
-from ..llm.client import LLMClient
-from ..llm.safety import SafetyGate
 from ..llm.prompts import render_tool_prompt
 from ..connections import (
     ARKIME_URL, ARKIME_AUTH, ARKIME_VERIFY_SSL,
@@ -56,10 +52,7 @@ mcp = FastMCP(name="malcolm")
 
 # Lazy-initialized singletons (created on first tool call)
 _config = None
-_llm = None
-_safety = None
 _audit = None
-_tool_registry = None
 _workflow_registry = None
 _model_catalog = None
 _command_catalog = None
@@ -69,8 +62,14 @@ _tool_manifest = None
 
 
 def _init():
-    """Initialize catalogs and LLM client on first use."""
-    global _config, _llm, _safety, _audit, _tool_registry, _workflow_registry, _model_catalog, _command_catalog, _dashboard_catalog, _prompt_catalog, _tool_manifest
+    """Initialize catalogs and audit logger on first use.
+
+    M3-I1-06 removed the legacy ``LLMClient`` / ``SafetyGate`` /
+    ``ToolRegistry`` trio: the compiled LangGraph singleton
+    (:func:`_get_mcp_graph`) now owns LLM clients + safety + tool
+    dispatch end-to-end, so these globals are no longer constructed.
+    """
+    global _config, _audit, _workflow_registry, _model_catalog, _command_catalog, _dashboard_catalog, _prompt_catalog, _tool_manifest
 
     if _config is not None:
         return
@@ -81,17 +80,10 @@ def _init():
     _dashboard_catalog = DashboardCatalog()
     _prompt_catalog = PromptCatalog()
     _tool_manifest = ToolManifest()
-    _llm = LLMClient(_model_catalog)
-    _safety = SafetyGate(
-        _llm, mode=_config.safety_mode,
-        router_model=_config.router_model or None,
-        tool_manifest=_tool_manifest,
-    )
     _audit = AuditLogger(
         index_prefix=_config.audit_index,
         enabled=_config.audit_enabled,
     )
-    _tool_registry = ToolRegistry()
     _workflow_registry = WorkflowRegistry()
 
 

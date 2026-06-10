@@ -1,7 +1,8 @@
 """Translator functions for converting UI-level tool params to service-level params.
 
 Each function takes the params dict from the LLM's tool selection and returns
-a params dict suitable for the service-level tool (MCP server or ToolRegistry).
+a params dict suitable for the service-level tool (MCP server or direct-HTTP
+``@tool`` function from :mod:`project.ai.agent.tools`).
 """
 
 from ...field_mappings import ecs_filters_to_arkime_expression, ecs_filters_to_lucene_query
