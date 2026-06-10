@@ -207,15 +207,17 @@ The proposal flips `AI_DEFAULT_MODEL` from `llama-3_2-3b` to `ollama-llama-3_1-8
 Add to `api/requirements.txt` (the AI-application dependency file — Malcolm has per-service `requirements.txt` files; there is no top-level one. The existing pins at `api/requirements.txt:12-15` for `any-llm-sdk[ollama,anthropic,openai]`, `mcp>=1.0.0`, and `pydantic>=2.7.2,<3.0.0` remain alongside the new pins below):
 
 ```
-langgraph>=0.3,<0.4
-langchain>=0.3,<0.4
-langchain-core>=0.3,<0.4
-langchain-anthropic>=0.3,<0.4
-langchain-ollama>=0.3,<0.4
-langchain-openai>=0.3,<0.4
+langgraph>=1.0,<2
+langchain>=1.0,<2
+langchain-core>=1.0,<2
+langchain-anthropic>=1.0,<2
+langchain-ollama>=1.0,<2
+langchain-openai>=1.0,<2
 langchain-mcp-adapters>=0.2.2,<0.3
 mcp>=1.6
 ```
+
+*Note on the 1.x bump (Patch 11, ratified at integration commit `bd2b4022`)*: the proposal's original `>=0.3,<0.4` window for the langchain-* + langgraph ecosystem is not satisfiable in combination with `langchain-mcp-adapters>=0.2.2,<0.3` — adapter 0.2.2 requires `langchain-core>=1.0.0`, adapter 0.2.0 fails at import (`ModuleNotFoundError: langchain_core.messages.content`), and `langgraph>=0.3,<0.4` itself pins `langchain-core<0.4`. The only viable resolution is to bump the entire ecosystem to 1.x, at which point the adapter window resolves to 0.2.2 cleanly. LangGraph 1.0 release notes (2025-10-22) state "no breaking changes" in the core `StateGraph`/`BaseCheckpointSaver` API surface; the only deprecation relevant to this fork (`create_react_agent`) is not in use.
 
 Keep `any-llm-sdk[ollama,anthropic,openai]` and `pydantic>=2.7.2,<3.0.0` — both still used by the HYBRID provider layer and the state schema respectively.
 
@@ -237,11 +239,13 @@ ADR-007 documents the migration decision (one page, references this proposal). I
 
 ### prop-langgraph-0513/P1.3 Model card schema extension
 
-Add `langchain_provider:` field to `ModelDef` (`config/models/catalog.py`). Default: `null` (means "use `any-llm` bridge"). Add this field to each existing model card with the appropriate value:
+Add `langchain_provider:` field to `ModelDef` (`config/models/catalog.py`). Default: `null` (means "use `any-llm` bridge"). The allowed values match the Python package names (disambiguating from the existing `provider:` field and aligning with the import strings each card resolves to); the catalog loader rejects any value not in `ALLOWED_LANGCHAIN_PROVIDERS`. Add this field to each existing model card with the appropriate value:
 
-- Anthropic cards → `langchain_provider: anthropic`
-- Ollama cards → `langchain_provider: ollama`
-- (no OpenAI cards exist yet)
+- Anthropic cards → `langchain_provider: langchain_anthropic`
+- Ollama cards → `langchain_provider: langchain_ollama`
+- OpenAI cards (when added) → `langchain_provider: langchain_openai`
+
+*Note on state schema:* the landed `AgentState.investigation` field is the singular `InvestigationDelta` folded by `_investigation_reducer` (deep-merge framing), NOT a list. The schema snippet earlier in this proposal renders it with `list[...]` but the iteration spec's singular wording won the deviation during M1-I1-04/05; the singular form is authoritative.
 
 ### Deliverables
 
@@ -264,10 +268,18 @@ Implement `api/project/ai/agent/state.py` containing `AgentState`, `AuditEntry`,
 Implement `api/project/ai/agent/checkpoint/opensearch_saver.py` as a `BaseCheckpointSaver` subclass. Index template lives at `api/project/ai/agent/checkpoint/index_template.json`. Bootstrap is via a one-shot script run at container start (extension of the existing `docker-compose.override.yml` startup) — gated by an `AI_CHECKPOINT_BOOTSTRAP_ON_START=true` env var so re-runs are idempotent.
 
 Functional requirements:
-- `put(config, checkpoint, metadata, new_versions)` — atomic write via `_seq_no`/`_primary_term`
-- `get_tuple(config)` — latest checkpoint for a `thread_id`
-- `list(config, ...)` — paged enumeration, ordered by version desc
-- `put_writes(config, writes, task_id, task_path)` — pending writes for resumability
+- `put(config, checkpoint, metadata, new_versions)` — atomic write via `_seq_no`/`_primary_term`; MUST retry on `VersionConflictEngineException` (bounded — landed `_MAX_PUT_RETRIES=5`) so an interleaved `put_writes` bumping seq_no doesn't propagate as `CheckpointConflictError` to the caller
+- `get_tuple(config)` — latest checkpoint for a `thread_id`; sort by `checkpoint_id` keyword desc (langgraph's ULID-prefix ordering is the authoritative monotonic order)
+- `list(config, ...)` — paged enumeration. Primary sort is `checkpoint_id` desc; the `version` field exists only for `before=` range filters. Tests asserting "latest first" MUST sort by `checkpoint_id`, not `version`.
+- `put_writes(config, writes, task_id, task_path)` — pending writes for resumability. MUST be `scripted_upsert` (or `doc_as_upsert`) so a fresh `checkpoint_id` whose parent `put` hasn't landed yet creates a minimal seed doc (`{thread_id, checkpoint_ns, checkpoint_id, pending_writes: []}`) instead of raising `NotFoundError(404, 'document_missing_exception')`. langgraph's interrupt/resume flow legitimately calls `put_writes` for a `checkpoint_id` whose parent `put` hasn't landed yet (the resume `Command` writes channel deltas before the next full snapshot). The existing painless dedup script (negative-slot OVERWRITE / positive-slot SKIP-EXISTING) runs on both fresh and existing docs.
+
+**Client construction**: pure dependency injection — `OpenSearchSaver(client=os_client, index_prefix=...)`. A future env-vars-to-client builder helper is intentionally NOT inside the saver: bootstrap (the container-startup wiring under `agent/checkpoint/bootstrap.py`) owns startup wiring; tests own per-fixture client construction.
+
+**`version` field semantics**: `version` is a `long` field derived from a hash of the first 8 bytes of `checkpoint_id` — it is monotonic-ish but NOT a strict counter. Use `checkpoint_id` for ordering; `version` for `before=` range filters only.
+
+**Index template registration**: bootstrap MUST register BOTH the `malcolm_ai_checkpoints` template AND the `malcolm_ai_traces` template (see P2.4 + P6.1); both are idempotent. The traces template carries the 19 Data-Prepper-compatible top-level fields (`traceId`, `spanId`, `parentSpanId`, `traceState`, `name`, `kind`, `startTime`, `endTime`, `durationInNanos`, `serviceName`, `traceGroup`, `traceGroupFields`, `droppedAttributesCount`, `droppedEventsCount`, `droppedLinksCount`, `status`, `attributes`, `instrumentationScope`, `resource`, plus `events` and `links`).
+
+**Rollover note**: the single-rollover-style `{index_prefix}-000001` index is the M1 target; ISM/rollover is a forward-compatible post-M1 follow-on (no saver API change required).
 
 Tests live at `tests/test_opensearch_saver.py` and run against the in-compose `opensearch` service. The integration test container (which currently expects external MCPs on ports 8086/8087 — audit §2.13.R) is **not** modified; this proposal's tests use the existing `opensearch` service and pytest fixtures, not the `tests/test_integration.py` external-MCP fixture.
 
@@ -282,6 +294,14 @@ Implement `api/project/ai/agent/graph.py` containing the `compile_graph()` facto
 - `tool_executor` — `ToolNode` over the merged direct + MCP tool list
 - `result_postprocessor` — flattens `opensearch:search` / `arkime:list_sessions` hits, derives navigation URLs
 - `workflow_advance` — applies `{prev.field}` substitution to next step, increments `step_idx`, decides loop vs terminate
+
+Edge wiring (key edges, ratified by M1-I2-04 + M2-I2-01):
+
+- `router → workflow_step_planner` (workflow path) or `router → safety_gate` (single-step path)
+- `workflow_step_planner → safety_gate` — safety gating applies per workflow step (workflows do NOT bypass `safety_gate`); M2-I2-01's workflow runtime executor consumes this routing
+- `safety_gate → {safety_single, safety_two_step, safety_disabled}` (conditional on `state.safety_mode`)
+- each safety branch → `tool_selector`
+- `tool_selector → tool_executor` (with `interrupt_before` pause if `state.pending_confirmation` set)
 
 Static `interrupt_before=["tool_executor"]` per OQ-3 resolution.
 
@@ -371,6 +391,8 @@ Tool manifest (`config/tools/manifest.yml`) gains a `destructive: true` flag on 
 
 Flask side: new `POST /mapi/ai/v1/confirm` accepting `{thread_id, approve: bool, modifications?: dict}`. The handler resumes the graph via `Command(resume=approve)` after optionally amending params from `modifications`. Audit entry is written regardless of approve/deny.
 
+**Resume contract**: `/confirm` MUST clear `state.pending_confirmation` (write `None`) on the resume `Command`. The amended params are preserved on the resume's `AuditEntry.params["amended_params"]` — that is the authoritative record of any modifications; the `pending_confirmation` field is for HITL signaling only. This makes the documented HTTP 409 `{"error": "already_resolved", "thread_id": ...}` branch reachable for a second-operator UI surface: a second `/confirm` call against the same `thread_id` sees no `pending_confirmation` and returns 409 instead of attempting to re-resume.
+
 Cost-estimate computation for `arkime:export_pcap` and `arkime:hunt_create` is best-effort — uses the search-result count from the preceding step if available; otherwise returns `null` with `estimate_unavailable: true`. Better cost-estimation is out of scope (future proposal).
 
 ### prop-langgraph-0513/P4.3 R-override defensive routing
@@ -435,6 +457,8 @@ Rewrite `api/project/ai/routes.py`:
 - `GET /commands` — unchanged
 
 The module docstring's stale `/intent` reference (audit §2.13.Q) is also fixed in this rewrite.
+
+**Runtime tracing-callback wiring**: any caller compiling a graph against `OpenSearchSaver` MUST attach `LangGraphSpanCallbackHandler` to the runtime invoke config — typically via `graph.with_config({"callbacks": [handler]})` at compile time so every subsequent `.invoke(...)` picks it up. Gate via the `MALCOLM_AI_TRACING_DISABLED` env var (presence ⇒ no-op; absence ⇒ wire the callback). The `make_tracing_callback()` builder is idempotent at the `TracerProvider` level (bootstraps OpenSearch `_bulk` primary + optional Langfuse secondary on first call; subsequent calls return the existing provider's handler). Without this wiring the `malcolm_ai_traces-*` index stays empty system-wide even after successful checkpoint commits — the M1-I2-05 OTel exporter exists but is never installed into the api runtime's invoke config until P6.1 lands.
 
 ### prop-langgraph-0513/P6.2 MCP `ask` and `workflow` tools
 

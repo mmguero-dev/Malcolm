@@ -72,6 +72,8 @@ Both live in `docs/ai-integration/` (and `malcolm-ai-integration.md` is also dup
 
 Compiled from four parallel deep-read passes over the codebase (MCP/agent/LLM, config/RAG/enrichment, widget/routes/deploy, roadmap-vs-reality). Citations are `file:line`.
 
+> **Update (2026-05-13)**: This audit captured the project state as of 2026-05-08. Several of the rejection-and-deferral claims in §2.3 and §2.7 (specifically: "LangChain explicitly rejected", "LangGraph orchestrator ❌→ rejected and replaced with hand-rolled loop") are being **reversed** by proposal `prop-langgraph-0513` (`docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`) and ADR-007. The audit body below is preserved unedited as a snapshot; the reversal is recorded here for readers who arrive at the audit via search and need to know the current direction.
+
 ### 2.1 At-a-glance scorecard
 
 | Subsystem | Status | One-line summary |
