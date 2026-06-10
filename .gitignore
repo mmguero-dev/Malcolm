@@ -50,6 +50,9 @@ malcolm_netbox_backup_*.gz
 Gemfile.lock
 _site
 
+# proposal-pdf build artifacts (rendered PDFs + Quarto staging)
+docs/ai-integration/proposals/*/_book/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 __pypackages__/
