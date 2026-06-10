@@ -17,9 +17,12 @@ import collections
 import logging
 import os
 import time
+import uuid
 
 from flask import Blueprint, current_app, jsonify, request
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from .agent.state import AgentState, WorkflowContext
 from .connections import AI_EXECUTE_ENABLED
 from .field_mappings import (
     ecs_filters_to_arkime_expression,
@@ -124,15 +127,38 @@ _UNKNOWN_MESSAGES = {
 
 @ai_bp.route("/ask", methods=["POST"])
 def ask_route():
-    """Process a natural language query.
+    """Process a natural language query via the compiled LangGraph.
 
-    Two modes (set via 'mode' in request body):
-      navigate (default): Returns URL + auto_navigate for the widget.
-      data: Returns raw tool selection for MCP/API consumers.
+    M3-I1-03 rewrite: invokes the shared ``_get_confirm_graph()`` singleton
+    (same instance ``/confirm`` and ``/workflow`` use) so destructive-tool
+    pauses can be resumed via ``/confirm`` against the returned ``thread_id``.
+
+    Two mode axes:
+
+    * **Request-level ``mode`` body field** (legacy axis (i)): selects the
+      response envelope shape — ``navigate`` (default) | ``data`` |
+      ``execute``. Preserved verbatim from the legacy handler.
+    * **Safety-mode axis** (axis (ii)): ``single`` | ``two_step`` |
+      ``disabled``. Independent of the body's ``mode``; sourced from the
+      ``AI_DEFAULT_SAFETY_MODE`` env var (default ``single``) and passed
+      into ``state.safety_mode`` so the graph's safety_gate router picks
+      the right branch.
+
+    Response shapes (per ``tests/_route_contracts.py``):
+
+    * ``navigate`` (resolved)  -> ASK_NAVIGATE_RESOLVED_FIELDS
+    * ``navigate`` (blocked / unknown) -> ASK_NAVIGATE_ERROR_FIELDS
+    * ``data``                 -> ASK_DATA_FIELDS
+    * ``execute``              -> ASK_EXECUTE_FIELDS
+
+    Any branch may additionally carry ``thread_id`` + ``paused_at`` +
+    ``pending`` when the graph paused at the destructive interrupt — the
+    client is expected to call ``/confirm`` with the ``thread_id`` to
+    approve/deny and resume.
 
     Request body:
         query: str — The user's natural language query
-        mode: str — 'navigate' (default) or 'data'
+        mode: str — 'navigate' (default) | 'data' | 'execute'
         current_context: dict — UI context (surface, dashboard, filters, time)
     """
     _ensure_init()
@@ -147,106 +173,292 @@ def ask_route():
         return jsonify({"error": "Query too long (max 2000 chars)"}), 400
 
     ctx = data.get("current_context", {})
-    surface = ctx.get("current_tool", "")
     command_hint = ""
-    filters = ctx.get("existing_filters", {})
-    time_from = ctx.get("time_range_from", "")
-    time_to = ctx.get("time_range_to", "")
 
     if query.startswith("/"):
         parts = query.split(None, 1)
         command_hint = parts[0]
         query = parts[1] if len(parts) > 1 else ""
 
+    # Execute mode is gated by env regardless of the graph's runtime
+    # state — preserve the legacy 403 behaviour to keep the
+    # widget/MCP contract stable.
+    if mode == "execute" and not AI_EXECUTE_ENABLED:
+        return jsonify({
+            "error": "Execute mode is disabled. Set AI_EXECUTE_ENABLED=true.",
+        }), 403
+
+    # Safety-mode axis (independent of body mode). Sourced from env so
+    # operators can flip safety_mode globally without redeploying the
+    # widget; per-request override via ``data.get("safety_mode")`` is
+    # accepted for MCP/API consumers.
+    safety_mode = data.get("safety_mode") or os.environ.get(
+        "AI_DEFAULT_SAFETY_MODE", "single"
+    )
+    if safety_mode not in ("single", "two_step", "disabled"):
+        safety_mode = "single"
+
+    # Compose the initial AgentState. The HumanMessage carries the user
+    # query (possibly with a slash-command hint preserved in
+    # ``additional_kwargs`` so a future router can use it). UI context
+    # rides on ``additional_kwargs`` too — out of scope for this issue
+    # to wire into the graph but persisted so downstream nodes can grow
+    # into it.
+    initial_state = AgentState(
+        messages=[
+            HumanMessage(
+                content=query,
+                additional_kwargs={
+                    "command_hint": command_hint,
+                    "current_context": ctx,
+                },
+            )
+        ],
+        safety_mode=safety_mode,
+    )
+
+    thread_id = f"ask-{uuid.uuid4().hex[:12]}"
+    config = {
+        "configurable": {
+            "thread_id": thread_id,
+            "safety_mode": safety_mode,
+        }
+    }
+
+    graph = _get_confirm_graph()
     try:
-        result = _run_async(_ask_fn(
-            query=query,
-            surface=surface,
-            command_hint=command_hint,
-            filters=filters if filters else None,
-            time_from=time_from,
-            time_to=time_to,
-        ))
+        graph.invoke(initial_state, config=config)
     except Exception as e:
-        logger.exception("Ask processing failed")
-        return jsonify({"error": str(e)}), 500
+        logger.exception("/ask graph invocation failed")
+        return jsonify({
+            "error": str(e),
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+        }), 500
+
+    snapshot = graph.get_state(config)
+    final_values = snapshot.values if snapshot else {}
+    paused_at_executor = bool(snapshot and snapshot.next == ("tool_executor",))
+
+    # Extract the most recent ToolSelection stash from messages — same
+    # convention safety_single/safety_two_step push and tool_selector reads.
+    selection_stash = _last_tool_selection(final_values.get("messages") or [])
+    tool = str(selection_stash.get("tool", "")) if selection_stash else ""
+    params = dict(selection_stash.get("params") or {}) if selection_stash else {}
+    safe = bool(selection_stash.get("safe", True)) if selection_stash else True
+
+    # Pull the model name (best effort) from the routing_attempts trail
+    # or fall back to env default. Legacy /ask carried ``model_used`` so
+    # MCP consumers could attribute the response to a model — keep that.
+    model_used = ""
+    for attempt in reversed(final_values.get("routing_attempts") or []):
+        # The first attempt's model_id is the model that ultimately ran
+        # (subsequent attempts are fallbacks). Walking newest-first lands
+        # on the last attempt, which on a successful run is the same as
+        # the only attempt; on a fallback run is the model that
+        # succeeded — either is reasonable for ``model_used``.
+        model_used = getattr(attempt, "model_id", "")
+        if model_used:
+            break
+
+    # Pause envelope: present on every branch when the destructive
+    # interrupt fired so the client can route to /confirm with thread_id.
+    pause_envelope: dict | None = None
+    if paused_at_executor:
+        pending = final_values.get("pending_confirmation")
+        if pending is not None:
+            pause_envelope = {
+                "thread_id": thread_id,
+                "paused_at": "destructive_confirmation_required",
+                "pending": _model_dump(pending),
+            }
 
     duration_ms = int((time.monotonic() - t0) * 1000)
 
-    if not result or not isinstance(result, dict):
-        return jsonify({"error": "LLM returned no result", "duration_ms": duration_ms}), 500
-
-    tool = result.get("tool", "")
-    status = result.get("status", "error")
-
-    # === Data mode: raw tool selection for MCP/API consumers ===
+    # === Data mode: raw tool selection envelope ===
     if mode == "data":
-        return jsonify({
+        # Status mirrors the legacy mapping: blocked from safety, error
+        # if no tool was selected, resolved otherwise.
+        if not safe:
+            status = "blocked"
+        elif not tool or tool == "unknown":
+            status = "error"
+        else:
+            status = "resolved"
+        envelope: dict = {
             "status": status,
             "tool": tool,
-            "params": result.get("params", {}),
-            "model_used": result.get("model_used", ""),
-            "artifacts": result.get("artifacts"),
+            "params": params,
+            "model_used": model_used,
+            "artifacts": _artifacts_from_state(final_values),
             "duration_ms": duration_ms,
-        })
+        }
+        if pause_envelope:
+            envelope.update(pause_envelope)
+        return jsonify(envelope)
 
-    # === Execute mode: pick tool AND run it, return data ===
-    if mode == "execute" and not AI_EXECUTE_ENABLED:
-        return jsonify({"error": "Execute mode is disabled. Set AI_EXECUTE_ENABLED=true."}), 403
-    if mode == "execute" and status == "resolved" and tool and tool != "unknown":
-        from .agent.tools import ToolRegistry
-        registry = ToolRegistry()
-
-        # Map navigation tool names to executable service tools
-        exec_tool, exec_params = _tool_manifest.resolve(tool, result.get("params", {}))
-
-        try:
-            tool_data = _run_async(registry.execute(exec_tool, exec_params))
-        except Exception as e:
-            logger.exception("Execute mode tool execution failed: %s", exec_tool)
-            tool_data = {"error": str(e)}
-
+    # === Execute mode: dispatch through graph + return tool data ===
+    if mode == "execute":
+        if paused_at_executor:
+            # Destructive selection — the graph paused before the
+            # executor could run. Return the pause envelope so the
+            # client can /confirm to actually execute.
+            return jsonify({
+                "status": "pending_confirmation",
+                "tool": tool,
+                "params": params,
+                "data": {},
+                "model_used": model_used,
+                "duration_ms": duration_ms,
+                **pause_envelope,
+            } if pause_envelope else {
+                "status": "pending_confirmation",
+                "tool": tool,
+                "params": params,
+                "data": {},
+                "model_used": model_used,
+                "duration_ms": duration_ms,
+            })
+        tool_data = _last_tool_message_data(final_values.get("messages") or [])
         return jsonify({
             "status": "ok" if "error" not in tool_data else "error",
             "tool": tool,
-            "params": result.get("params", {}),
+            "params": params,
             "data": tool_data,
-            "model_used": result.get("model_used", ""),
-            "duration_ms": int((time.monotonic() - t0) * 1000),
+            "model_used": model_used,
+            "duration_ms": duration_ms,
         })
 
-    # === Navigate mode: URL + action for widget ===
-    if status == "resolved" and tool and tool != "unknown":
-        nav_params = dict(result.get("params", {}))
-        # Inject dashboard context so _build_action can rebuild filter URLs
+    # === Navigate mode (default): URL + action for the widget ===
+    if safe and tool and tool != "unknown":
+        nav_params = dict(params)
         if ctx.get("dashboard_id"):
             nav_params["_dashboard_id"] = ctx["dashboard_id"]
         action = _build_action(tool, nav_params)
         if action:
-            return jsonify({
+            envelope = {
                 "status": "resolved",
                 "intent": tool,
                 "actions": [action],
                 "auto_navigate": True,
                 "message": action.get("description", f"Opening {tool}"),
                 "duration_ms": duration_ms,
-            })
+            }
+            if pause_envelope:
+                envelope.update(pause_envelope)
+                # Auto-navigate must be false when a pause requires
+                # operator action before any URL becomes meaningful.
+                envelope["auto_navigate"] = False
+            return jsonify(envelope)
 
-    # Blocked or unknown
-    if status == "blocked":
+    # Blocked / unknown branch
+    if not safe:
         msg = _UNKNOWN_MESSAGES["unsafe"]
-    elif tool == "unknown":
+    elif tool == "unknown" or not tool:
         msg = _UNKNOWN_MESSAGES["off_topic"]
     else:
         msg = _UNKNOWN_MESSAGES["no_tool"]
 
-    return jsonify({
+    envelope = {
         "status": "error",
-        "intent": tool,
+        "intent": tool or "unknown",
         "message": msg,
         "auto_navigate": False,
         "duration_ms": duration_ms,
-    })
+    }
+    if pause_envelope:
+        envelope.update(pause_envelope)
+    return jsonify(envelope)
+
+
+def _last_tool_selection(messages: list) -> dict | None:
+    """Walk ``messages`` newest-first for an AIMessage carrying a
+    ``tool_selection`` stash on ``additional_kwargs``.
+
+    Mirrors :func:`project.ai.agent.graph._read_tool_selection_stash` but
+    operates on the post-invoke ``snapshot.values["messages"]`` list (the
+    pydantic-dumped form may carry messages as dicts depending on the
+    checkpointer's round-trip; handle both).
+    """
+    for msg in reversed(messages):
+        # AIMessage instance
+        if isinstance(msg, AIMessage):
+            kwargs = getattr(msg, "additional_kwargs", None) or {}
+            if isinstance(kwargs, dict) and "tool_selection" in kwargs:
+                stash = kwargs["tool_selection"]
+                if isinstance(stash, dict):
+                    return stash
+        # Dict-form (checkpointer round-trip)
+        elif isinstance(msg, dict):
+            if msg.get("type") == "ai" or msg.get("type") == "AIMessage":
+                kwargs = msg.get("additional_kwargs") or {}
+                stash = kwargs.get("tool_selection") if isinstance(kwargs, dict) else None
+                if isinstance(stash, dict):
+                    return stash
+    return None
+
+
+def _last_tool_message_data(messages: list) -> dict:
+    """Return the most recent ToolMessage's content decoded as a dict.
+
+    Used by ``/ask`` ``mode=execute`` and ``/workflow`` to surface the
+    underlying tool output. ToolMessage.content is typically a string —
+    audited tools serialize their result via ``json.dumps`` so we try
+    ``json.loads`` and fall back to wrapping the raw content.
+    """
+    import json
+    for msg in reversed(messages):
+        if isinstance(msg, ToolMessage):
+            content = msg.content
+        elif isinstance(msg, dict) and msg.get("type") in ("tool", "ToolMessage"):
+            content = msg.get("content", "")
+        else:
+            continue
+        if isinstance(content, dict):
+            return content
+        if isinstance(content, str):
+            try:
+                decoded = json.loads(content)
+            except (TypeError, ValueError):
+                return {"output": content}
+            if isinstance(decoded, dict):
+                return decoded
+            return {"output": decoded}
+        return {"output": str(content)}
+    return {}
+
+
+def _model_dump(obj) -> dict:
+    """JSON-safe dict view of a pydantic model or pass-through dict."""
+    if obj is None:
+        return {}
+    if hasattr(obj, "model_dump"):
+        return obj.model_dump(mode="json")
+    if isinstance(obj, dict):
+        return obj
+    return {"value": str(obj)}
+
+
+def _artifacts_from_state(values: dict) -> dict | None:
+    """Best-effort artifact map drawn from ``state.investigation.artifacts``.
+
+    The legacy ``mode=data`` response carried ``artifacts`` populated from
+    the MCP ``ask`` tool's ``extract_artifacts`` step. In the graph the
+    equivalent surface is the ``InvestigationDelta.artifacts`` dict — when
+    populated by upstream extractors it surfaces here unchanged.
+    Returns ``None`` when no artifacts have accumulated yet (matches the
+    legacy semantics where ``artifacts`` was ``None`` on empty extractions).
+    """
+    investigation = values.get("investigation")
+    if investigation is None:
+        return None
+    artifacts = (
+        investigation.artifacts
+        if hasattr(investigation, "artifacts")
+        else (investigation.get("artifacts") if isinstance(investigation, dict) else None)
+    )
+    if not artifacts:
+        return None
+    return dict(artifacts)
 
 
 @ai_bp.route("/commands", methods=["GET"])
@@ -260,29 +472,263 @@ def commands():
 
 @ai_bp.route("/workflow", methods=["POST"])
 def workflow_route():
-    """Run a multi-step investigation workflow via the agent loop.
+    """Run a multi-step investigation workflow via the compiled graph.
+
+    M3-I1-03 rewrite: drives the same ``_get_confirm_graph()`` singleton
+    ``/ask`` and ``/confirm`` use. The graph's ``workflow_ctx`` branch
+    runs the multi-step planner; the static
+    ``interrupt_before=["tool_executor"]`` pauses on destructive
+    selections mid-workflow. The caller resumes via ``/confirm`` using
+    the returned ``thread_id``.
+
+    Returns:
+        * Synchronous completion: the legacy ``AgentResult``-shaped
+          envelope (success / total_steps / steps / answer / etc.)
+          synthesized from ``state.investigation`` + ``state.audit_trail``
+          so the contract from ``c639e740`` holds.
+        * Destructive pause: ``{thread_id, paused_at, pending}`` —
+          shape captured in
+          ``tests/_route_contracts.WORKFLOW_PAUSED_FIELDS``.
 
     Request body:
         query: str — Natural language description
         workflow_id: str — Optional workflow ID
     """
     _ensure_init()
+    t0 = time.monotonic()
 
     data = request.get_json() or {}
     query = data.get("query", "").strip()
+    workflow_id = data.get("workflow_id", "")
     if not query:
         return jsonify({"error": "Empty query"}), 400
 
+    # Resolve the workflow YAML — same registry-lookup the legacy
+    # ``_workflow_fn`` used. We keep the registry resolution here
+    # because the LangGraph topology consumes the resolved step list as
+    # the ``WorkflowContext.steps`` payload; the graph nodes do not
+    # re-run the keyword-trigger match themselves.
     try:
-        result = _run_async(_workflow_fn(
-            query=query,
-            workflow_id=data.get("workflow_id", ""),
-        ))
-    except Exception as e:
-        logger.exception("Workflow execution failed")
-        return jsonify({"error": str(e)}), 500
+        wf, user_params = _resolve_workflow(query, workflow_id)
+    except _WorkflowResolutionError as exc:
+        return jsonify({
+            "error": str(exc),
+            "available": exc.available,
+        }), 400
 
-    return jsonify(result)
+    safety_mode = data.get("safety_mode") or os.environ.get(
+        "AI_DEFAULT_SAFETY_MODE", "single"
+    )
+    if safety_mode not in ("single", "two_step", "disabled"):
+        safety_mode = "single"
+
+    initial_state = AgentState(
+        messages=[HumanMessage(content=query)],
+        workflow_ctx=WorkflowContext(
+            workflow_name=wf.id,
+            step_idx=0,
+            steps=wf.get_steps(user_params),
+            prev_results={},
+        ),
+        safety_mode=safety_mode,
+    )
+
+    thread_id = f"workflow-{uuid.uuid4().hex[:12]}"
+    config = {
+        "configurable": {
+            "thread_id": thread_id,
+            "safety_mode": safety_mode,
+        }
+    }
+
+    graph = _get_confirm_graph()
+    try:
+        graph.invoke(initial_state, config=config)
+    except Exception as e:
+        logger.exception("/workflow graph invocation failed")
+        return jsonify({
+            "error": str(e),
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+        }), 500
+
+    snapshot = graph.get_state(config)
+    final_values = snapshot.values if snapshot else {}
+    paused_at_executor = bool(snapshot and snapshot.next == ("tool_executor",))
+
+    if paused_at_executor:
+        pending = final_values.get("pending_confirmation")
+        return jsonify({
+            "thread_id": thread_id,
+            "paused_at": "destructive_confirmation_required",
+            "pending": _model_dump(pending),
+        })
+
+    # Synchronous completion: synthesise the AgentResult-shaped envelope
+    # from the graph's accumulated state so the legacy ``/workflow``
+    # contract (WORKFLOW_FIELDS in tests/_route_contracts.py) holds.
+    audit_trail = final_values.get("audit_trail") or []
+    investigation = final_values.get("investigation")
+    steps_records = _steps_from_audit(audit_trail)
+    investigation_dump = _model_dump(investigation) if investigation else {}
+
+    # ``success`` is True iff every recorded tool_executor entry resolved
+    # to ``outcome=success``. The wrapper's audit row carries this on
+    # ``result_summary`` as a JSON-encoded payload; the executor's
+    # skip rows carry ``outcome=skipped`` — both are treated as
+    # non-success for the legacy contract.
+    success = _audit_success(audit_trail)
+
+    model_used = ""
+    for attempt in reversed(final_values.get("routing_attempts") or []):
+        model_used = getattr(attempt, "model_id", "")
+        if model_used:
+            break
+
+    return jsonify({
+        "success": success,
+        "answer": (investigation_dump.get("summary") or "") if isinstance(investigation_dump, dict) else "",
+        "steps": steps_records,
+        "urls": (investigation_dump.get("artifacts") or {}).get("urls", {}) if isinstance(investigation_dump, dict) else {},
+        "data": investigation_dump,
+        "error": "" if success else "one or more steps did not complete successfully",
+        "model_used": model_used,
+        "total_steps": len(steps_records),
+        "thread_id": thread_id,
+    })
+
+
+# ---------------------------------------------------------------------------
+# /workflow helpers (M3-I1-03)
+# ---------------------------------------------------------------------------
+
+
+class _WorkflowResolutionError(Exception):
+    """Raised when no workflow matches the query / workflow_id."""
+
+    def __init__(self, message: str, available: list[dict] | None = None):
+        super().__init__(message)
+        self.available = available or []
+
+
+def _resolve_workflow(query: str, workflow_id: str):
+    """Resolve a workflow from the registry + extract user params.
+
+    Mirrors the legacy ``mcp.malcolm_server.workflow`` resolution step
+    so the new graph-driven ``/workflow`` route preserves the body
+    contract (query + workflow_id) and the available-workflows error
+    surface from SHA c639e740.
+    """
+    from .agent.workflows import WorkflowRegistry
+    from .enrichment import extract as extract_artifacts
+
+    registry = WorkflowRegistry()
+    if workflow_id:
+        wf = registry.get(workflow_id)
+    else:
+        wf = registry.match(query)
+    if wf is None:
+        raise _WorkflowResolutionError(
+            f"No workflow matched: {query}",
+            available=registry.list_workflows(),
+        )
+
+    artifacts = extract_artifacts(query)
+    user_params: dict = {}
+    if artifacts.ips:
+        user_params["ip"] = artifacts.ips[0]
+        user_params["query_filter"] = f"source.ip:{artifacts.ips[0]}"
+
+    return wf, user_params
+
+
+def _steps_from_audit(audit_trail: list) -> list[dict]:
+    """Project ``audit_trail`` into the legacy StepRecord-shape list.
+
+    Each ``tool_executor`` AuditEntry becomes one step row: ``{step,
+    tool, params, reasoning, result_summary, result_data, error}`` —
+    same shape ``project.ai.agent.models.StepRecord`` carried. We pull
+    ``tool`` + ``params`` from the entry's params and surface the
+    ``result_summary`` JSON unchanged for clients that introspect it.
+    """
+    import json
+    out: list[dict] = []
+    step_num = 0
+    for entry in audit_trail:
+        tool_name = getattr(entry, "tool_name", "") or (
+            entry.get("tool_name", "") if isinstance(entry, dict) else ""
+        )
+        # Only tool_executor + wrapped-tool entries are "steps" in the
+        # legacy sense; tool_selector/safety_gate/router stubs are not
+        # steps the operator cares about.
+        is_step = tool_name == "tool_executor" or ":" in tool_name
+        if not is_step:
+            continue
+        step_num += 1
+        params = (
+            getattr(entry, "params", None)
+            if not isinstance(entry, dict)
+            else entry.get("params")
+        ) or {}
+        result_summary = (
+            getattr(entry, "result_summary", "")
+            if not isinstance(entry, dict)
+            else entry.get("result_summary", "")
+        )
+        # Try to decode the JSON-encoded result_summary so result_data
+        # can carry the structured outcome dict; fall back to {}.
+        result_data: dict = {}
+        if isinstance(result_summary, str) and result_summary:
+            try:
+                decoded = json.loads(result_summary)
+                if isinstance(decoded, dict):
+                    result_data = decoded
+            except (TypeError, ValueError):
+                pass
+        out.append({
+            "step": step_num,
+            "tool": tool_name if tool_name != "tool_executor" else str(params.get("tool", "")),
+            "params": dict(params),
+            "reasoning": "",
+            "result_summary": result_summary if isinstance(result_summary, str) else str(result_summary),
+            "result_data": result_data,
+            "error": result_data.get("reason", "") if result_data.get("outcome") == "skipped" else "",
+        })
+    return out
+
+
+def _audit_success(audit_trail: list) -> bool:
+    """Return True iff every step's outcome decodes to ``success``.
+
+    A workflow that never dispatched a real tool (e.g. all
+    ``tool_executor`` rows were ``outcome=skipped``) is considered
+    non-success — matches the legacy contract where a workflow that
+    failed to produce any tool output had ``success=False``.
+    """
+    import json
+    saw_step = False
+    for entry in audit_trail:
+        tool_name = getattr(entry, "tool_name", "") or (
+            entry.get("tool_name", "") if isinstance(entry, dict) else ""
+        )
+        if tool_name != "tool_executor" and ":" not in tool_name:
+            continue
+        saw_step = True
+        result_summary = (
+            getattr(entry, "result_summary", "")
+            if not isinstance(entry, dict)
+            else entry.get("result_summary", "")
+        )
+        if not isinstance(result_summary, str):
+            continue
+        try:
+            decoded = json.loads(result_summary)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(decoded, dict):
+            continue
+        if decoded.get("outcome") not in ("success", None):
+            return False
+    return saw_step
 
 
 @ai_bp.route("/execute", methods=["POST"])
