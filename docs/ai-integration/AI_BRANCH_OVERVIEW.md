@@ -1,15 +1,15 @@
 # Malcolm AI Integration — Branch Overview
 
-**Branch:** `malcolm-ai-integration`  
-**63 commits, 101 files changed (95 new, 6 modified), ~8,500 lines** (7,600 Python/YAML + 906-line JS widget)
+**Branch:** `malcolm-ai-integration` (post-migration tip: `langchain-poc` — see ADR-007)
+**Substrate (post 2026-06-10 cutover):** LangGraph `StateGraph` with `OpenSearchSaver` checkpointer, MCP tools surfaced via `langchain-mcp-adapters` over streamable-HTTP, defensive-routing fallback chain, HITL `interrupt_before` on destructive tools.
 
 ## What This Is
 
 An AI-powered analyst assistant for Malcolm that works in two modes:
 
-1. **Analyst Widget** — A floating chat panel injected into every Malcolm UI page. Analysts type natural language or slash commands to navigate dashboards, search sessions, and investigate alerts. Runs on a local 3B-parameter LLM (llama3.2:3b) via Ollama for air-gapped deployments.
+1. **Analyst Widget** — A floating chat panel injected into every Malcolm UI page. Analysts type natural language or slash commands to navigate dashboards, search sessions, and investigate alerts. The default model is now `ollama-llama-3_1-8b` (Llama 3.1 8B via Ollama) for air-gapped deployments, with `anthropic-claude-haiku` as the cloud fallback in the defensive-routing chain.
 
-2. **MCP Interface** — External AI agents (Claude, Gemini, ChatGPT, custom SOC tools) connect via Model Context Protocol to query Malcolm programmatically. Malcolm is a "useful dumb tool" that exposes its data — it doesn't try to be the AI.
+2. **MCP Interface** — External AI agents (Claude, Gemini, ChatGPT, custom SOC tools) connect via Model Context Protocol to query Malcolm programmatically. Malcolm is a "useful dumb tool" that exposes its data — it doesn't try to be the AI. The MCP servers (`malcolm`, `malcolm-api`) ship **two transports**: streamable-HTTP (in-compose use by the same-stack LangGraph) and stdio (external clients).
 
 ## Architecture
 
@@ -18,42 +18,65 @@ An AI-powered analyst assistant for Malcolm that works in two modes:
                     │         External AI Agents           │
                     │   (Claude, Gemini, SOC tooling)      │
                     └────────────┬─────────────────────────┘
-                                 │ MCP
+                                 │ MCP (stdio  OR  streamable-HTTP)
                     ┌────────────▼─────────────────────────┐
-                    │      Malcolm MCP Server              │
-                    │  (ask, pivot, workflow, dashboards)  │
-                    │         malcolm_server.py            │
+                    │       Malcolm MCP Servers            │
+                    │   malcolm        :8085 (HTTP) + stdio│
+                    │   malcolm-api    :8088 (HTTP) + stdio│
+                    └────────────┬─────────────────────────┘
+                                 │ in-compose: MultiServerMCPClient (HTTP)
+                    ┌────────────▼─────────────────────────┐
+                    │   LangGraph StateGraph (agent/graph) │
+                    │                                      │
+                    │  workflow_step_planner               │
+                    │     │                                │
+                    │     ▼                                │
+                    │  safety_gate (route guard)           │
+                    │     │                                │
+                    │     ▼                                │
+                    │  tool_selector  (defensive routing:  │
+                    │     │            primary + fallback  │
+                    │     │            chain per ModelDef) │
+                    │     ▼                                │
+                    │  [interrupt_before destructive tools]│
+                    │     │                                │
+                    │     ▼                                │
+                    │  tool_executor                       │
+                    │     │                                │
+                    │     ▼                                │
+                    │  END → final answer + Investigation  │
+                    │                                      │
+                    │  Checkpointer: OpenSearchSaver       │
+                    │  Callbacks:    LangGraphSpanHandler  │
                     └────────────┬─────────────────────────┘
                                  │
               ┌──────────────────┼─────────────────┐
-              │                 │                  │
-    ┌─────────▼──────┐ ┌────────▼───────┐ ┌────────▼───────┐
-    │   SafetyGate   │ │  Agent Loop    │ │   Workflows    │
-    │  (tool routing)│ │ (multi-step)   │ │  (YAML-driven) │
-    └─────────┬──────┘ └────────┬───────┘ └────────┬───────┘
-              │                 │                  │
-              ▼                 ▼                  ▼
+              │                  │                 │
+    ┌─────────▼──────┐  ┌────────▼───────┐ ┌───────▼────────┐
+    │ Direct-HTTP    │  │ MCP-sourced    │ │ Audit wrapper  │
+    │ tools          │  │ tools (via     │ │ (every tool    │
+    │ (agent/tools)  │  │ adapter)       │ │ passes through)│
+    └─────────┬──────┘  └────────┬───────┘ └────────────────┘
+              │                  │
+              ▼                  ▼
     ┌─────────────────────────────────────────────────────┐
-    │              Tool Registry (agent/tools.py)         │
-    │    Direct HTTP calls to Arkime, OpenSearch, NetBox  │
-    └──────────────────────┬──────────────────────────────┘
-                           │
-         ┌─────────────────┼────────────────┐
-         │                 │                │
-    ┌────▼────┐      ┌─────▼─────┐     ┌────▼────┐
-    │ Arkime  │      │ OpenSearch│     │ NetBox  │
-    └─────────┘      └───────────┘     └─────────┘
+    │     Arkime · OpenSearch · NetBox · Strelka          │
+    └─────────────────────────────────────────────────────┘
 
     ┌──────────────────────────────────────────────┐
     │            Analyst Chat Widget               │
     │    (nginx-injected JS, non-Shadow-DOM)       │
     │         malcolm-ai-widget.js                 │
     │                    │                         │
-    │     Flask routes (routes.py)                 │
+    │   Flask routes (routes.py)                   │
+    │   /ask · /workflow · /execute · /confirm     │
     │         │                                    │
-    │    Malcolm MCP Server (same as above)        │
+    │   shared _get_confirm_graph() singleton      │
+    │   bound to OpenSearchSaver(checkpoints)      │
     └──────────────────────────────────────────────┘
 ```
+
+The runtime substrate is a compiled LangGraph `StateGraph` (`agent/graph.py:compile_graph()`); the legacy hand-rolled loop, `SafetyGate`, and `ToolRegistry` shim were deleted at M3-I1-06.
 
 ## Code Location
 
@@ -66,17 +89,33 @@ api/project/ai/
 ├── mcp/                          # MCP servers (what we ship)
 │   ├── malcolm_server.py         #   AI orchestrator — ask, pivot, workflow, dashboards
 │   ├── malcolm_api_server.py     #   Wraps Malcolm's own /mapi/ endpoints
-│   └── run_servers.py            #   Dev launcher
+│   ├── run_servers.py            #   HTTP + stdio launcher (see api/project/ai/mcp/README.md)
+│   └── README.md                 #   Operator-facing transport + env-var reference
 │
-├── llm/                          # LLM interaction layer
-│   ├── client.py                 #   Provider-agnostic calls via any-llm
-│   ├── safety.py                 #   SafetyGate — tool routing with safety check
-│   └── prompts.py                #   Context-aware system prompt building
+├── llm/                          # LLM interaction layer (legacy any-llm path retained for airgap fallback)
+│   ├── client.py                 #   Provider-agnostic calls via any-llm (secondary path)
+│   └── prompts.py                #   Context-aware system prompt building (still used by safety.py
+│                                 #   to assemble the routing-shortcut catalogue)
 │
-├── agent/                        # Multi-step agent for investigations
-│   ├── loop.py                   #   Agent execution loop (plan → tool → observe)
-│   ├── models.py                 #   StepDecision, AgentState, AgentResult
-│   ├── tools.py                  #   ToolRegistry — direct HTTP to services
+├── agent/                        # LangGraph substrate (replaces the hand-rolled loop)
+│   ├── graph.py                  #   compile_graph() — StateGraph factory (proposal P2.3)
+│   ├── state.py                  #   AgentState (Pydantic), reducers, AuditEntry,
+│   │                             #   PendingConfirmation, InvestigationDelta (singular)
+│   ├── safety.py                 #   safety_gate + tool_selector nodes + R-override
+│   │                             #   defensive-routing fallback chain (proposal P4.1/P4.3)
+│   ├── selections.py             #   ToolSelection / ToolParams / ToolRoute (canonical home)
+│   ├── tools.py                  #   Direct-HTTP @tool functions (audit-wrapped)
+│   ├── mcp_client.py             #   MultiServerMCPClient wiring (streamable-HTTP transport)
+│   ├── middleware/pagination.py  #   Pagination + audit_wrap middleware
+│   ├── checkpoint/
+│   │   ├── opensearch_saver.py   #   OpenSearchSaver (BaseCheckpointSaver impl) + dedup script
+│   │   ├── bootstrap.py          #   Idempotent index-template + index registration:
+│   │   │                         #     malcolm_ai_checkpoints-000001
+│   │   │                         #     malcolm_ai_traces-000001
+│   │   ├── index_template.json   #   Checkpoint mapping
+│   │   └── traces_index_template.json  # Data-Prepper-compatible OTel trace mapping
+│   ├── tracing/                  #   LangGraphSpanCallbackHandler + OpenSearch _bulk exporter
+│   │                             #   (optional Langfuse secondary OTLP-HTTP path)
 │   └── workflows.py              #   WorkflowRegistry — YAML workflow loader
 │
 ├── config/                       # All YAML-driven configuration
@@ -132,38 +171,31 @@ nginx/landingpage/js/
 
 Each entry has a `translator` function that converts ECS-style params to service-native params. Adding a tool = add YAML + translator function. SafetyGate, routes, and prompts all derive from this file.
 
-### 2. SafetyGate — LLM Tool Routing
+### 2. Safety + Tool Routing (LangGraph nodes)
 
-`llm/safety.py` — Currently two modes, with a three-step architecture planned:
+`agent/safety.py` — the routing & safety logic is now two graph nodes (`safety_gate` and `tool_selector`) inside the compiled `StateGraph`.
 
 **Current modes:**
-- **Single mode** (default): One LLM call returns safety check + tool + params
-- **Two-step mode**: Fast model picks the tool (from 7 choices), default model fills params with per-tool schema
+- **Single mode** (default): One LLM call returns safety check + tool + params via `with_structured_output(ToolSelection)`. The system prompt is built via `render_tool_prompt(dashboard_catalog, command_catalog, prompt_catalog, ui_context, surface_tools, all_tools)` (M3-I2-01 restoration) — it advertises the **routing-shortcut catalogue** (e.g., `arkime:open`) rather than the raw MCP registry tool names (e.g., `arkime:list_sessions`). Re-routing to `tool_selector` re-applies the manifest allowlist.
+- **Two-step mode**: Fast model picks the tool (from 7 choices), default model fills params with per-tool schema. NOTE: the step-2 description lookup against `build_all_tools()` is currently incompatible with the routing-shortcut names emitted by step-1; this is a known issue tracked as a Patch-15/16 candidate.
 
-**Planned three-step architecture:**
+**Defensive-routing fallback chain (R-override mitigation, ADR-007):**
 
-| Step | Decision | Complexity | Model |
-|------|----------|-----------|-------|
-| 1. Safety | Is this query safe? | Binary yes/no | Tiny model or deterministic pre-hook |
-| 2. Routing | Which of 7 tools? | Pick from small list | Fast 3B model (llama3.2:3b) |
-| 3. Params | What does the tool need? | Extract filters, time, IPs from natural language | Potentially bigger model per-tool |
+Each `ModelDef` may declare a `fallback_chain: [<model-id>, ...]` field on its model-card YAML (`config/models/*.yml`). When the primary model's `with_structured_output(ToolSelection)` call fails (empty `tool_calls`, malformed JSON, exception thrown, or LangChain Issue #36349 empty `structured_response`), the agent's safety branch walks the chain in order, capping at 5 total attempts, and appends each attempt to `state.routing_attempts`. The shipped default chain is `ollama-llama-3_1-8b → anthropic-claude-haiku`. If the chain exhausts, the graph emits a `core:fallback_exhausted` final answer carrying the failure trail.
 
-Step 3 is where per-tool model overrides would make sense — after routing decides the tool, a more capable model could fill complex params. A simple `netbox:search` just needs a query string (3B is fine), but `arkime:open` with compound filter logic might benefit from a larger model. This split is deferred until single-mode accuracy becomes insufficient.
-
-**Model selection (current):**
-1. `ai.yml` `default_model` → used for all LLM calls (single mode) or param filling (two-step)
-2. `ai.yml` `router_model` → used for step 1 routing only (two-step mode)
-3. Model card YAML → connection details for whichever model was selected
-4. any-llm → Ollama/Anthropic
-
-No per-tool or per-command model overrides exist today. One model does the work. This is intentional — the model must be chosen before the LLM picks a tool, so tool-specific model selection is inverted in single-mode. Per-tool models only become viable when step 2 (routing) and step 3 (params) are separate LLM calls.
+**Model selection:**
+1. `ai.yml` `default_model` → primary model for `tool_selector` (single mode) or param filling (two-step)
+2. Model card YAML → declares `langchain_provider:` (one of `langchain_ollama` / `langchain_anthropic` / `langchain_openai`) for the LangChain provider import, plus `fallback_chain:` for the R-override chain (opt-in: cards without an explicit chain default to primary-only).
+3. LangChain provider (`langchain-ollama`, `langchain-anthropic`, `langchain-openai`) → the LLM call.
+4. `any-llm` → secondary path, retained as a library for airgap fallback (no gateway container).
 
 **Prompt context** — the LLM receives a context-aware system prompt built from:
-- Current surface (arkime, opensearch_dashboards, netbox)
+- Current surface (arkime, opensearch_dashboards, netbox) — threaded from `state.messages[0].additional_kwargs.current_context.surface`
 - Dashboard profile (data source, primary fields, pivot affordances)
 - Pre-extracted artifacts (IPs, ports, domains, hashes, protocols, time ranges)
 - Slash command verb hints
 - Per-adapter few-shot examples
+- The routing-shortcut catalogue (one entry per UI-level tool, lazily cached at module scope)
 
 ### 3. Analyst Widget
 
@@ -241,9 +273,11 @@ Malcolm does **not** ship MCP servers for services it doesn't own. Official exte
 
 ### 9. Model Benchmarks
 
-40 runs across 19 models using a 14-query benchmark suite (`python -m ai.tests.benchmark_models`).
+40+ runs across 19 models using a 14-query benchmark suite (`python -m ai.tests.benchmark_models`).
 
-**Default model: llama3.2:3b** (Meta, Llama Community License) — 11–12/14 routing accuracy, ~1.3s average. Chosen over qwen2.5:3b (13/14) for US-origin supply-chain trust; accuracy delta is within one query on the 14-query suite.
+**Default model (post-migration): `ollama-llama-3_1-8b`** — primary 10–11/14 routing accuracy (≥ baseline 10/14), validated at M3-I2-01 + M3-I2-02 as the P7.1 acceptance gate. The fallback model `anthropic-claude-haiku` scored 14/14 (well above the ≥95% floor).
+
+**Fallback chain validated end-to-end:** `ollama-llama-3_1-8b → anthropic-claude-haiku`.
 
 Full leaderboard in `tests/benchmark_results/results.jsonl`.
 
@@ -252,7 +286,7 @@ Full leaderboard in `tests/benchmark_results/results.jsonl`.
 ### Engine Config (`config/ai.yml`)
 
 ```yaml
-default_model: ${AI_DEFAULT_MODEL:-llama-3_2-3b}
+default_model: ${AI_DEFAULT_MODEL:-ollama-llama-3_1-8b}
 safety:
   mode: ${AI_SAFETY_MODE:-single}      # single, two_step, disabled
   router_model: ${AI_ROUTER_MODEL:-}   # fast model for two_step mode
@@ -261,50 +295,134 @@ audit:
   index: malcolm_ai_audit
 ```
 
+### Model Card Schema — new fields
+
+Each `config/models/*.yml` card now declares two LangGraph-substrate fields:
+
+```yaml
+name: ollama-llama-3_1-8b
+provider: ollama
+langchain_provider: langchain_ollama   # NEW (M1-I1-03, Patch 8): which langchain-* package
+                                       # supplies the BaseChatModel. Allowed values:
+                                       # langchain_ollama, langchain_anthropic, langchain_openai.
+connection:
+  url: ${OLLAMA_URL:-http://ollama:11434}
+model: ${OLLAMA_MODEL:-llama3.1:8b}
+structured_output: json
+
+fallback_chain:                        # NEW (M2-I2-04, Patch 8): opt-in R-override
+  - anthropic-claude-haiku             # discriminator for defensive routing.
+```
+
+The loader (`config/models/catalog.py`) rejects any `langchain_provider:` value not in `ALLOWED_LANGCHAIN_PROVIDERS`. Cards without a `fallback_chain:` field default to primary-only (no fallback).
+
 ### Centralized Connections (`connections.py`)
 
-All service URLs, auth, and SSL config in one place. Used by audit, RAG, agent tools, MCP servers, and routes.
+All service URLs, auth, and SSL config in one place. Used by audit, RAG, agent tools, MCP servers, the `OpenSearchSaver`, the tracing OpenSearch `_bulk` exporter, and routes.
+
+Module-level constants honored from env vars (M2-I1-01 + the bootstrap module):
+
+| Module constant            | Env var                                  | Default                       |
+| -------------------------- | ---------------------------------------- | ----------------------------- |
+| `OPENSEARCH_URL`           | `OPENSEARCH_URL`                         | `https://opensearch:9200`     |
+| `OPENSEARCH_VERIFY_SSL`    | `OPENSEARCH_SSL_CERTIFICATE_VERIFICATION`| `false` (verify=False)        |
+| `OPENSEARCH_AUTH`          | `OPENSEARCH_USER` / `OPENSEARCH_PASSWORD`| `admin/admin`                 |
+| `ARKIME_VERIFY_SSL`        | `ARKIME_SSL_CERTIFICATE_VERIFICATION`    | `false`                       |
+| `MALCOLM_API_VERIFY_SSL`   | `MALCOLM_API_VERIFY_SSL`                 | `false`                       |
+
+All `agent/tools.py` direct-HTTP @tool bodies pass `verify=OPENSEARCH_VERIFY_SSL` (and the per-service equivalents) through to `requests`. Operators wanting strict TLS on the OpenSearch traffic from the AI subsystem set `OPENSEARCH_SSL_CERTIFICATE_VERIFICATION=true` on the api container.
+
+### OpenSearch index conventions
+
+The LangGraph substrate creates and maintains three OpenSearch index families. All three are bootstrapped idempotently at api-container start when `AI_CHECKPOINT_BOOTSTRAP_ON_START=true` by `agent/checkpoint/bootstrap.py`.
+
+| Index pattern                  | Purpose                                                 | Template registered by                  | Env-var override                    |
+| ------------------------------ | ------------------------------------------------------- | --------------------------------------- | ----------------------------------- |
+| `malcolm_ai_checkpoints-*`     | LangGraph state checkpoints (per `thread_id`)           | `bootstrap.py:_put_template`            | `AI_CHECKPOINT_INDEX_PREFIX`        |
+| `malcolm_ai_audit-*`           | `AuditEntry` writes from `audit_wrap` middleware        | `audit.py` (legacy, pre-existing)       | `AI_AUDIT_INDEX` (via `ai.yml`)     |
+| `malcolm_ai_traces-*`          | OTel trace spans (Data-Prepper shape) from LangGraph    | `bootstrap.py:_put_traces_template`     | `AI_TRACES_INDEX_PREFIX`            |
+
+The single concrete indices `malcolm_ai_checkpoints-000001` and `malcolm_ai_traces-000001` are created at bootstrap time; ISM/rollover is a forward-compatible post-M2 follow-on (no saver API change required).
+
+Note: the proposal-original index name was `malcolm_ai_threads-*`; the landed implementation uses `malcolm_ai_checkpoints-*` (matches the LangGraph `BaseCheckpointSaver` terminology). The bootstrap module is authoritative.
+
+### Tracing (OTel via OpenSearch + optional Langfuse)
+
+`agent/tracing/` wires a `LangGraphSpanCallbackHandler` onto every compiled graph via `graph.with_config({"callbacks": [handler]})`. The primary exporter is an OpenSearch `_bulk` writer into `malcolm_ai_traces-*`; a secondary Langfuse OTLP-HTTP path is opt-in via standard `LANGFUSE_*` env vars. Tracing is no-op when `MALCOLM_AI_TRACING_DISABLED` is set.
 
 ### Docker Dev Setup (`docker-compose.override.yml`)
 
 - API container bind-mounts `api/project/` for hot-reload
 - Nginx bind-mounts widget JS and wheel SVG
 - `AI_ENABLED=true`, `OLLAMA_URL=http://172.19.0.1:11434`
+- `AI_CHECKPOINT_BOOTSTRAP_ON_START=true` (idempotent template + index registration)
+- `OPENSEARCH_SSL_CERTIFICATE_VERIFICATION` controls TLS verification for AI traffic to OpenSearch
 
 ## API Endpoints
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/mapi/ai/v1/status` | Is AI enabled? Widget checks before rendering |
-| POST | `/mapi/ai/v1/ask` | Natural language query → tool selection + navigation |
-| POST | `/mapi/ai/v1/workflow` | Run multi-step investigation workflow |
+| POST | `/mapi/ai/v1/ask` | Natural language query → tool selection + navigation. May return `status: "pending_confirmation"` when the route hits a destructive-tool interrupt; the client must follow up via `/confirm`. |
+| POST | `/mapi/ai/v1/workflow` | Run multi-step investigation workflow. Same pause/resume semantics as `/ask`. |
 | GET | `/mapi/ai/v1/commands` | List available slash commands |
-| POST | `/mapi/ai/v1/execute` | Execute a tool directly (disabled by default) |
+| POST | `/mapi/ai/v1/execute` | Execute a tool directly (rate-limited; `AI_EXECUTE_ENABLED=true` to enable). Pre-stashes a `pending_confirmation` for destructive tools and returns `paused_at` for the operator UI to drive `/confirm`. |
+| POST | `/mapi/ai/v1/confirm` | **NEW (M2-I2-03 + M3-I1-04)** — resume a HITL-paused destructive-tool invocation. |
+
+### `/confirm` HITL flow
+
+Destructive tools (e.g., `arkime:export_pcap` writes) are gated by LangGraph's `interrupt_before=["tool_executor"]`. The flow is:
+
+1. Operator calls `/ask` (or `/workflow`, or `/execute`). The graph routes to a destructive tool and pauses at the interrupt; the response carries `status: "pending_confirmation"`, `thread_id: "..."`, and `paused_at: "destructive_confirmation_required"`.
+2. Operator UI surfaces the pending tool name + params, lets the user approve / deny / modify, and calls:
+   ```json
+   POST /mapi/ai/v1/confirm
+   {
+     "thread_id": "<paused-graph thread id>",
+     "approve": true | false,
+     "modifications": {"<param>": "<new value>", ...}   // optional
+   }
+   ```
+3. `/confirm` loads the paused checkpoint via the shared `_get_confirm_graph()` singleton (bound to `OpenSearchSaver(index_prefix="malcolm_ai_checkpoints")`), amends `pending_confirmation.params` with the modifications dict, emits an `AuditEntry` (the canonical record of the operator decision — denied actions remain traceable), and resumes with `graph.invoke(Command(resume=approve, update={"audit_trail": [...], "pending_confirmation": None}), config={"configurable": {"thread_id": ...}})`. Clearing `pending_confirmation` on resume (Patch 13) is what makes the documented HTTP 409 `{"error": "already_resolved"}` race path reachable.
+4. A second `/confirm` against the same `thread_id` after the first has resumed returns **HTTP 409** with the `already_resolved` envelope so the UI can render "already resolved" rather than failing opaquely.
+
+The same `_get_confirm_graph()` singleton backs `/ask`, `/workflow`, `/execute`, and `/confirm` — the cross-process HITL flow works because all routes share the same `OpenSearchSaver` binding.
+
+### MCP transport + ports
+
+The MCP servers (`api/project/ai/mcp/README.md`) ship two transports:
+
+| Transport          | Use                                                                            | Default ports                       | Env-var override                                  |
+| ------------------ | ------------------------------------------------------------------------------ | ----------------------------------- | ------------------------------------------------- |
+| streamable-HTTP    | In-compose: same-stack LangGraph (`MultiServerMCPClient`) consumes as HTTP     | `malcolm:8085`, `malcolm-api:8088`  | `AI_MCP_MALCOLM_PORT`, `AI_MCP_MALCOLM_API_PORT`  |
+| stdio              | External clients: Claude Desktop, Cursor, custom SOC tooling                   | n/a (point-to-point)                | n/a                                               |
+
+`python -m project.ai.mcp.run_servers` launches both servers as threaded uvicorn apps (HTTP). For stdio, pass `--transport stdio --server <name>`. See `api/project/ai/mcp/README.md` for the full env-var reference and a Claude Desktop config example.
 
 ## Design Principles
 
-1. **Air-gapped first** — Everything works offline with local Ollama models
-2. **Malcolm is a tool, not a command center** — MCP for external agents, widget for convenience
-3. **Python handles facts, LLM handles language** — Deterministic enrichment before LLM, deterministic execution after
+1. **Air-gapped first** — Everything works offline with local Ollama models; the cloud fallback (`anthropic-claude-haiku`) is an opt-in via the `fallback_chain:` model-card field.
+2. **Malcolm is a tool, not a command center** — MCP for external agents, widget for convenience.
+3. **Python handles facts, LLM handles language** — Deterministic enrichment before LLM, deterministic execution after.
 4. **YAML plug-and-play** — Drop a file, system discovers it. No code changes.
-5. **Single source of truth** — Tool manifest owns tool definitions, connections.py owns service config
-6. **Two-tier tool names** — Small vocabulary (7 tools) for 3B model accuracy, service-level tools (16+) for execution
-7. **any-llm is the standard** — No custom LLM backends. Provider-agnostic via Mozilla's any-llm SDK.
+5. **Single source of truth** — Tool manifest owns tool definitions, connections.py owns service config.
+6. **Two-tier tool names** — Small routing-shortcut vocabulary (7 UI-level tools) for small-model accuracy, service-level tools (16+) for execution.
+7. **LangChain + LangGraph is the substrate (post-migration)** — First-party LangChain providers (`langchain-ollama`, `langchain-anthropic`, `langchain-openai`) drive the LLM calls; `any-llm` is retained as a library for airgap fallback only (no gateway container). MCP tools are surfaced through `langchain-mcp-adapters` over streamable-HTTP. State, checkpointing, HITL, audit, and tracing are properties of the graph substrate, not bespoke code.
 
 ## What's NOT Here
 
-- ~~**No LangChain/LangGraph** — Hand-rolled agent loop, simpler and controllable~~ *(historical — superseded by `prop-langgraph-0513` on 2026-05-13; the hand-rolled loop is being replaced with an idiomatic LangGraph `StateGraph` per `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md` and `docs/adr/007-langgraph-orchestrator.md`.)*
-- **No session memory** — Stateless API, widget scrapes context from URL
-- **No custom service MCPs** — Use official external MCPs for Arkime/OpenSearch/NetBox
+- ~~**No LangChain/LangGraph** — Hand-rolled agent loop, simpler and controllable~~ *(historical — the rejection recorded in March 2026 at `docs/ai-integration/malcolm-ai-integration.md:510` was superseded by `prop-langgraph-0513` (proposal 2026-05-13) and ADR-007. The migration landed across M1 + M2 + M3 (2026-06-05 → 2026-06-10); the hand-rolled loop, `SafetyGate`, `ToolRegistry` shim, and legacy `AgentState` were deleted at M3-I1-06. The post-migration substrate is described above.)*
+- **No session memory in the widget** — Stateless from the widget's perspective; long-running investigations are checkpointed by `OpenSearchSaver` per `thread_id` and replayable via that key.
+- **No custom service MCPs** — Use official external MCPs for Arkime/OpenSearch/NetBox.
 - **No Shadow DOM** (yet) — Widget injects CSS directly for Playwright testing. Shadow DOM planned for production CSS isolation.
 
 ## Known Issues / Next Steps
 
-- Agent ToolRegistry duplicates HTTP client logic that external MCPs would provide
-- Widget non-Shadow-DOM may conflict with host page CSS in some edge cases
-- AI subsystem will eventually move to its own Docker container
-- Strelka MCP server doesn't exist yet (strelka:open routes through OpenSearch)
-- Workflow YAML format is beta — may evolve toward more structured `tool: / args:` steps
-- Three-step safety/routing/params split is designed but deferred — single mode at 13/14 accuracy is sufficient for now
-- Per-tool model overrides require the three-step split to be viable (model chosen before tool is known in single mode)
-- `field_mappings.py` duplicates knowledge from Malcolm's `docs/queries-cheat-sheet.md` — could be generated from it or from Arkime's `/api/fields` endpoint at runtime in the future
+- **Sync `StructuredTool`-over-async @tool defect (Patch-15/16 candidate)** — surfaced during M3-I2-03. Production direct-HTTP tools in `agent/tools.py` are `async def @tool`; `langchain-core>=1.0` raises `NotImplementedError` when `StructuredTool.invoke()` (sync) is called on an async-only tool. `paginate` + `audit_wrap` middleware currently call sync `.invoke()`. Net effect: sync `graph.invoke()` cannot drive any production direct-HTTP tool today — only `ainvoke` paths work end-to-end. M3-I2-03/04/05 tests used sync stubs / stub models to side-step this. A fix (async-all-the-way or a sync-shim wrapper) is needed in a follow-on iteration.
+- **`_safety_two_step_impl` is incompatible with the routing-shortcut catalogue** — step-2's description lookup against `build_all_tools()` does not match the shortcut names step-1 emits. Rewire is a Patch-15/16 candidate; `_tool_catalog` retained pending that work.
+- Widget non-Shadow-DOM may conflict with host page CSS in some edge cases.
+- AI subsystem will eventually move to its own Docker container.
+- Strelka MCP server doesn't exist yet (`strelka:open` routes through OpenSearch).
+- Workflow YAML format is beta — may evolve toward more structured `tool: / args:` steps.
+- Three-step safety/routing/params split is designed but deferred — single mode at the validated 10-11/14 accuracy on `ollama-llama-3_1-8b` is sufficient for now.
+- `field_mappings.py` duplicates knowledge from Malcolm's `docs/queries-cheat-sheet.md` — could be generated from it or from Arkime's `/api/fields` endpoint at runtime in the future.

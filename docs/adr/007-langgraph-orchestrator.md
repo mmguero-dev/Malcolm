@@ -1,7 +1,8 @@
 # ADR-007: LangGraph as the AI agent orchestrator (greenfield rewrite with defensive routing)
 
-- **Status**: Accepted
-- **Date**: 2026-06-05
+- **Status**: Implemented
+- **Date (Accepted)**: 2026-06-05
+- **Date (Implemented)**: 2026-06-10 (M3 milestone acceptance gate landed; see Post-implementation realities)
 - **Deciders**: rcooley (sole maintainer on `langchain-poc`)
 - **Consulted**: prior-art summary and four parallel research slices R1–R4
   recorded under
@@ -377,6 +378,301 @@ subsequent iteration assumes the LangGraph substrate exists (state
 schema, reducers, OpenSearchSaver, graph topology, safety/routing).
 The binding is conditional on the P7.1 gate; should the gate fail,
 M1–M3's deliverables are subject to the rollback above.
+
+## Post-implementation realities (appended 2026-06-10)
+
+The body above is preserved unedited as the historical "Accepted"
+record. This appended section captures the deviations and corrections
+discovered during M1–M3 execution. ADRs are historical records by
+convention; the original decision rationale stays intact.
+
+The P7.1 acceptance gate was cleared at M3-I2-01 + M3-I2-02
+(`ollama-llama-3_1-8b` primary 10–11/14 ≥ baseline 10/14;
+`anthropic-claude-haiku` fallback 14/14 ≥ 95% floor). M3 advanced to
+`executed` at this issue's commit (M3-I2-08); Status flipped from
+`Accepted` to `Implemented` accordingly.
+
+### 1. Dependency pins — full langchain-* + langgraph 1.x bump
+
+**Supersedes Patch 7 with Patch 11.** The proposal's `langchain-core
+>=0.3,<0.4` pin combined with any `langchain-mcp-adapters` window is
+unsatisfiable: adapter 0.2.0 fails at import
+(`ModuleNotFoundError: langchain_core.messages.content`), 0.2.1
+requires `langchain-core>=1.0.0`, and `langgraph>=0.3,<0.4` itself
+pins `langchain-core<0.4`. The only viable resolution was to bump the
+entire ecosystem to 1.x:
+
+```
+langgraph>=1.0,<2
+langchain>=1.0,<2
+langchain-core>=1.0,<2
+langchain-anthropic>=1.0,<2
+langchain-ollama>=1.0,<2
+langchain-openai>=1.0,<2
+langchain-mcp-adapters>=0.2.2,<0.3
+```
+
+Applied at integration commit `bd2b4022` (M2-I1-03). LangGraph 1.0
+release notes confirm no breaking changes in the `StateGraph` /
+`BaseCheckpointSaver` API surface that this fork uses.
+
+### 2. State schema framing — singular `InvestigationDelta`
+
+The proposal markdown rendered `investigation: list["InvestigationDelta"]`
+but the landed schema (M1-I1-04 + M1-I1-05) uses the singular
+`investigation: InvestigationDelta` folded by `_investigation_reducer`
+(the deep-merge framing in the proposal supports the singular
+reading). The iteration spec's wording won the deviation. (Patch 8
+footnote.)
+
+### 3. Model-card schema — `langchain_provider:` longer-form values
+
+Proposal P2.1 listed bare `ollama` / `anthropic` as the allowed values
+for the new `langchain_provider:` field. Landed implementation uses
+`langchain_ollama` / `langchain_anthropic` / `langchain_openai` —
+matches the Python package names and lines up with the import strings
+each card resolves to. The loader (`config/models/catalog.py`) rejects
+any value not in `ALLOWED_LANGCHAIN_PROVIDERS`. All 22 model cards in
+`api/project/ai/config/models/*.yml` were updated. (Patch 8.)
+
+### 4. Graph topology — `workflow_step_planner → safety_gate` edge
+
+Proposal P2.3's node enumeration was clear, but the edge from
+`workflow_step_planner` to the next node was not explicitly diagrammed.
+M1-I2-04 wired `workflow_step_planner → safety_gate` (safety gating
+applies per workflow step). M2-I2-01 ratified the landed routing
+without rerouting; the proposal text update is captured as Patch 9.
+
+### 5. Safety / routing — InjectedState wrapper-schema-composition fix
+
+`InjectedState` consumers in `agent/safety.py` initially produced a
+runtime composition error when the wrapped schema introspection
+sequence ran against LangChain 1.x's revised type machinery. M2-I2-01
+applied the schema-composition fix; the affected wrappers in
+`agent/safety.py` and `agent/tools.py` now compose cleanly.
+
+### 6. Safety / routing — routing-shortcut catalogue restoration
+
+Discovered M3-I2-01. The M2-I2-era `_tool_system_prompt(tools)` helper
+advertised raw MCP registry tool names (e.g., `arkime:list_sessions`)
+to the LLM, instead of the routing-shortcut catalogue
+(`arkime:open` and friends). Benchmark regressed from baseline 10/14
+to 3/14 until the legacy prompt builder was restored.
+
+Resolution: `_safety_single_impl` rewired to build the system prompt
+via `render_tool_prompt(dashboard_catalog, command_catalog,
+prompt_catalog, ui_context, surface_tools, all_tools)` with
+`current_context.surface` threaded from
+`state.messages[0].additional_kwargs`. Catalogs are lazily cached at
+module scope. `_SAFETY_SUFFIX` is still appended.
+
+`_safety_two_step_impl` is left untouched — step-2's description
+lookup against `build_all_tools()` is incompatible with the
+routing-shortcut names emitted by step-1. Rewire is a Patch-15/16
+candidate; `_tool_catalog` retained pending that work.
+
+### 7. Safety branch — `_SAFETY_SUFFIX` inlined; `SafetyGate` deleted
+
+`_SAFETY_SUFFIX` was inlined into `agent/safety.py`; the legacy
+`SafetyGate` class was deleted entirely at M3-I1-06. The hand-rolled
+loop, `agent/models.py:AgentState`, `llm/safety.py`, and the
+`ToolRegistry` shim were also deleted in the same iteration.
+
+### 8. Tool execution — hand-rolled `_tool_executor` over prebuilt `ToolNode`
+
+M3-I1-04 chose a hand-rolled `_tool_executor` body over LangGraph's
+prebuilt `ToolNode` because the M2-I2-01 convention is to carry the
+`ToolSelection` on `AIMessage.additional_kwargs["tool_selection"]`,
+not on `AIMessage.tool_calls`. Choosing the prebuilt `ToolNode` would
+have required either changing that convention or layering a
+translation shim — both costlier than the bespoke executor.
+
+Defensive choices baked in:
+
+- `_tool_executor` re-applies `enforce_allowlist` rather than relying
+  on `_tool_selector` to restash — keeps the node self-contained.
+- Graceful-no-op paths beyond strict spec for: no-stash;
+  `tool="unknown"`; `build_all_tools()` raises; registry-miss.
+
+### 9. Canonical home for selection types
+
+`agent/selections.py` is the new canonical home for `ToolSelection`,
+`ToolParams`, and `ToolRoute`. Replaces the M2-era ad-hoc placement
+under multiple modules.
+
+### 10. `/ask` `execute` sub-mode envelope
+
+`/ask` and `/workflow` now return a `status: "pending_confirmation"`
+envelope shape (NEW; additive) when a destructive-tool interrupt
+fires. The `paused_at` + `thread_id` fields allow the operator UI to
+drive `/confirm`.
+
+### 11. Saver correctness — `put_writes` upsert + `put` retry-on-conflict
+
+**Patches 12 + 13.** Two write-path failure modes in
+`OpenSearchSaver` (M1-I2-01 deliverable) that the
+`MemorySaver`-backed unit suite couldn't catch, surfaced only by
+driving live `OpenSearchSaver` through the `/confirm` HITL flow at
+M2 Phase 3:
+
+1. **`put_writes` on a missing parent doc** — the original
+   `client.update(..., retry_on_conflict=3)` required the parent doc
+   to exist. LangGraph's interrupt / resume flow legitimately calls
+   `put_writes` for a `checkpoint_id` whose parent `put` has not yet
+   landed (the resume `Command` writes channel deltas before the next
+   full snapshot), producing `NotFoundError(404,
+   'document_missing_exception')`. Fix: `scripted_upsert` (or
+   `doc_as_upsert`) so a fresh `checkpoint_id` seeds a minimal doc.
+2. **`put` seq_no race vs. concurrent `put_writes`** — once the
+   upsert was in place, the next `put` for the same `checkpoint_id`
+   read stale `seq_no` (bumped by the `put_writes`) and raised 409.
+   Fix: bounded retry-on-conflict (`_MAX_PUT_RETRIES=5`).
+
+Applied at `343b2f75` + `21dd766a`. 278/278 host-runnable tests
+green post-fix; live-OS regression test
+`test_put_writes_upserts_on_missing_parent` added to
+`tests/test_opensearch_saver.py`.
+
+### 12. HITL `/confirm` — clear `pending_confirmation` on resume
+
+**Patch 13.** The M2-I2-03 implementation re-stamped
+`state.pending_confirmation` with the amended `PendingConfirmation`
+on the resume `Command`, which made the documented HTTP 409
+`{"error": "already_resolved", "thread_id": ...}` race path
+**unreachable**: a second `/confirm` against the same `thread_id`
+saw `pending_confirmation` still set and tried to resume again.
+
+Fix (`6566f96a`): `/confirm` MUST clear `state.pending_confirmation`
+(write `None`) on the resume `Command`; the audit entry's
+`params["amended_params"]` is the canonical record of any
+modifications. `tests/test_confirm_endpoint.py::test_confirm_409_on
+_double_resolve` tightened from `== 200 or == 409` to strict
+`== 409`.
+
+### 13. Tracing wiring — OTel callback + traces index template
+
+**Patch 14.** Two related wiring gaps the unit suite couldn't catch:
+
+1. **`LangGraphSpanCallbackHandler` was never installed into the api
+   runtime's invoke config.** The handler existed (M1-I2-05), the
+   OpenSearch `_bulk` exporter pipeline existed, the Langfuse
+   secondary OTLP-HTTP path existed — but no production code path
+   attached it to a compiled graph or to any `graph.invoke(...)`
+   config. `malcolm_ai_traces-*` was empty system-wide after 18
+   successful HITL checkpoint commits.
+2. **No index template registered for `malcolm_ai_traces-*`.** The
+   concrete index existed with a dynamically-inferred mapping; no
+   template lived alongside the checkpoint template in
+   `agent/checkpoint/bootstrap.py`.
+
+Fix (`56d0b0fb`):
+
+- `bootstrap.py` registers BOTH the `malcolm_ai_checkpoints` template
+  AND the `malcolm_ai_traces` template (the 19 Data-Prepper-compatible
+  top-level fields plus `events` and `links`). Both idempotent.
+- Any caller compiling a graph against `OpenSearchSaver` attaches
+  `LangGraphSpanCallbackHandler` via
+  `graph.with_config({"callbacks": [handler]})` at compile time.
+  Gated by `MALCOLM_AI_TRACING_DISABLED`.
+
+Live verification: 57 trace documents landed in `malcolm_ai_traces-*`
+from the post-fix HITL smoke (4 graph invocations × ~14 spans each).
+
+### 14. Defensive routing — `fallback_chain:` opt-in discriminator
+
+**Patch 8 + M2-I2-04.** The `fallback_chain:` model-card field
+(proposal P4.3) is the opt-in discriminator that makes the R-override
+fallback chain `model_lookup`-callable. Cards without an explicit
+chain default to primary-only (no fallback). The shipped chain is
+`ollama-llama-3_1-8b → anthropic-claude-haiku`, validated
+end-to-end at M3-I2-01 + M3-I2-02.
+
+### 15. Legacy field-mapping cleanup — OQ-005 resolution
+
+`LEGACY_FIELD_MAPPING` (the M2-era compatibility shim) was removed
+at M2-I2-05; the ECS ↔ Arkime translation in `field_mappings.py` is
+now the single source of truth. The `arkime` MCP server and direct
+`agent/tools.py` callers both consume the canonical mapping.
+
+### 16. Index naming — `malcolm_ai_checkpoints-*` (not `malcolm_ai_threads-*`)
+
+The proposal originally named the checkpoint index family
+`malcolm_ai_threads-*`. Landed reality (M1-I2-02 bootstrap) uses
+`malcolm_ai_checkpoints-*` — matches the LangGraph
+`BaseCheckpointSaver` terminology and avoids "thread" ambiguity
+against Python concurrency. The bootstrap module
+(`api/project/ai/agent/checkpoint/bootstrap.py`) is authoritative.
+Proposal-text alignment is a Patch-15+ candidate (not yet
+authored — the supersession-patch list closes here).
+
+### 17. Async/sync invocation defect (Patch-15/16 candidate)
+
+**Discovered M3-I2-03.** `StructuredTool` over an `async def @tool`
+raises `NotImplementedError` under sync `.invoke()` in
+`langchain-core>=1.0`. Production direct-HTTP tools in
+`agent/tools.py` are async; both `paginate` and `audit_wrap`
+middleware currently call sync `.invoke()`. **Net effect:** sync
+`graph.invoke()` cannot drive any production direct-HTTP tool today
+— only `ainvoke` paths work end-to-end. M3-I2-03 test workaround:
+monkeypatched `build_all_tools()` to return sync stubs. M3-I2-04 +
+M3-I2-05 used stub models. Flagged for its own iteration — likely
+either async-all-the-way or wrap tools in a sync-shim.
+
+### 18. Acceptance benchmark cleared (M3-I2-01 + M3-I2-02)
+
+`ollama-llama-3_1-8b` primary scored 10–11/14 (≥ baseline 10/14);
+`anthropic-claude-haiku` fallback scored 14/14 (≥ 95% floor).
+OQ-007 (alternative default-model evaluation) was NOT promoted. The
+P7.1 acceptance gate cleared; this ADR's supersession of
+`malcolm-ai-integration.md:510` is no longer provisional in spirit.
+
+### 19. First-class test contracts (`_route_contracts.py`)
+
+`tests/_route_contracts.py` was promoted from an inline helper to a
+first-class deliverable in M3-I1: 9 typed-dict response-shape
+constants plus a helper. Every route test asserts against the
+canonical envelope; envelope drift is caught at the contract level
+rather than scattered across each test file.
+
+### 20. Lazy graph builders for cross-process HITL
+
+`_get_mcp_graph()` lazy-builder mirrors `_get_confirm_graph()`; both
+share an `OpenSearchSaver(index_prefix="malcolm_ai_checkpoints")`
+binding so cross-process `/confirm` works. The shared singleton is
+what makes the documented HTTP 409 `already_resolved` path
+observable from a second-operator UI surface.
+
+### Patch index (post-implementation)
+
+| # | Theme | Land status |
+|---|---|---|
+| 1 | `malcolm-ai-integration.md:510` reversal marker | applied 2026-06-10 (M3-I2-07) |
+| 2 | `AI_BRANCH_OVERVIEW.md` historicize "No LangChain/LangGraph" | applied 2026-06-10 (M3-I2-07); finalized this issue |
+| 3 | `onboarding-05-08-2026.md` update block | applied 2026-06-10 (M3-I2-07) |
+| 4 | `proposals/README.md` intro rewrite | applied 2026-06-10 (M3-I2-07) |
+| 5 | `rafe-notes.md:7` strike `any-llm gateway` | applied 2026-06-10 (M3-I2-07) |
+| 6 | Delete fork-local `new-idea-investigation` SOP | applied 2026-06-10 (M3-I2-07) |
+| 7 | `langchain-mcp-adapters` pin window narrow | **SUPERSEDED by Patch 11** — not applied |
+| 8 | `langchain_provider:` longer-form naming + singular-`investigation` footnote | applied 2026-06-10 (M3-I2-07) |
+| 9 | `workflow_step_planner → safety_gate` edge | applied 2026-06-10 (M3-I2-07); landed behavior ratified per M2-I2-01 |
+| 10 | Saver DI + `version` semantics + rollover note | applied 2026-06-10 (M3-I2-07) |
+| 11 | Full langchain-* + langgraph 1.x bump (supersedes Patch 7) | applied 2026-06-10 (M3-I2-07) |
+| 12 | `OpenSearchSaver.put_writes` scripted_upsert + `put` retry | applied 2026-06-10 (M3-I2-07) |
+| 13 | `/confirm` clears `pending_confirmation` on resume | applied 2026-06-10 (M3-I2-07) |
+| 14 | Register `malcolm_ai_traces` template + wire `LangGraphSpanCallbackHandler` | applied 2026-06-10 (M3-I2-07) |
+
+### Patch-15/16 candidates (flagged; not authored here)
+
+1. **`_safety_two_step_impl` rewire** — make the step-2 description
+   lookup consume routing-shortcut names rather than
+   `build_all_tools()` names.
+2. **Sync `StructuredTool`-over-async @tool defect** — production
+   direct-HTTP tools require either async-all-the-way invocation in
+   `paginate` + `audit_wrap`, or a sync-shim wrapper. Today only
+   `ainvoke` paths work end-to-end.
+3. **Proposal-text catch-up for `malcolm_ai_checkpoints-*`** — the
+   proposal still names the index family `malcolm_ai_threads-*`. A
+   future patch should align the proposal with the landed bootstrap.
 
 ## References
 
