@@ -35,15 +35,18 @@ workflow_advance``. ``START -> router``.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
+import uuid
 from typing import Any
 
-from langchain_core.messages import AIMessage
-from langchain_core.runnables import RunnableLambda
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
 
 from project.ai.agent.destructive import detect_destructive
 from project.ai.agent.safety import safety_disabled, safety_single, safety_two_step
@@ -53,6 +56,7 @@ from project.ai.agent.state import (
     InvestigationDelta,
     WorkflowContext,
 )
+from project.ai.agent.tools_registry import build_all_tools
 from project.ai.agent.workflow_executor import (
     enforce_allowlist,
     execute_step,
@@ -234,13 +238,278 @@ def _tool_selector(state: AgentState) -> dict[str, Any]:
     return update
 
 
-def _tool_executor(state: AgentState) -> dict[str, Any]:
-    """Stub: ``interrupt_before=["tool_executor"]`` pauses the graph before this.
+def _executor_skip_audit(
+    state: AgentState,
+    reason: str,
+    *,
+    tool: str = "",
+    params: dict[str, Any] | None = None,
+) -> AuditEntry:
+    """Build the graceful-no-op AuditEntry tagged ``tool_executor``.
 
-    On resume, this stub just emits an audit entry. M2 replaces this with a
-    ``ToolNode`` over the merged direct + MCP tool list.
+    Per the M3-I1-01 contract: when the executor cannot dispatch a real
+    tool (no stash, allowlist-rejected ``tool="unknown"``, registry miss)
+    it emits a single AuditEntry tagged ``"tool_executor"`` whose
+    ``result_summary`` decodes to ``{"outcome":"skipped","reason":...}``.
+    No call into ``audit_wrap`` happens on this path, so this audit row
+    is the only record of the skip.
     """
-    return {"audit_trail": [_stub_audit("tool_executor", state)]}
+    payload = {"outcome": "skipped", "reason": reason}
+    if tool:
+        payload["tool"] = tool
+    return AuditEntry(
+        tool_name="tool_executor",
+        params=dict(params or {}),
+        result_summary=json.dumps(payload, default=str, separators=(",", ":")),
+        thread_id=_thread_id_from_state(state),
+        user_decision_for_destructive_tools=None,
+    )
+
+
+def _tool_executor(
+    state: AgentState,
+    config: RunnableConfig | None = None,
+) -> Command | dict[str, Any]:
+    """Dispatch the stashed ``ToolSelection`` through the audited registry.
+
+    Replaces the M1-I2-04 stub with a real LangGraph ``ToolNode``-equivalent
+    body that walks ``state.messages`` (via :func:`_read_tool_selection_stash`)
+    newest-first for the most recent stash pushed by the safety branches
+    (M2-I2-01), re-applies :func:`enforce_allowlist` (M2-I2-08) so the
+    workflow-step allowlist is honoured at dispatch time, looks up the
+    bound tool by name in :func:`build_all_tools` (M2-I1-05), and invokes
+    it via the ``{"name", "args", "id", "type": "tool_call"}`` envelope so
+    LangChain routes ``InjectedState`` / ``InjectedToolCallId`` markers
+    correctly into the wrapper schema composed by
+    :func:`project.ai.agent.middleware._schema.compose_injected_schema`.
+
+    Contract (per the M3-I1-01 spec):
+
+    * **No stash**: graceful no-op. One AuditEntry tagged ``"tool_executor"``
+      with ``result_summary='{"outcome":"skipped","reason":...}"`` and a
+      ToolMessage placeholder. No real-tool invocation.
+    * **enforce_allowlist replaces with ``tool="unknown"``**: graceful
+      no-op. Use ``params["reason"]`` from the enforced selection as the
+      ToolMessage content. Mirrors the "fail loud, not silent" semantics
+      of :func:`enforce_allowlist`. ``state.pending_confirmation`` is NOT
+      cleared on this path (success-only).
+    * **Registry miss** (tool name not in the audited registry): graceful
+      no-op with a registry-miss reason. Mirrors the unknown-handling
+      shape so the route-level confirm flow doesn't get a synthetic
+      ``ToolNode`` exception.
+    * **Successful dispatch**: ``tool.invoke({...envelope...}, config=config)``
+      is called; the wrapper's ``audit_wrap`` factory appends its own
+      AuditEntry to ``state.audit_trail`` (no double-write from this
+      node) and forwards a Command(update=...) carrying the inner tool's
+      ToolMessage. When ``state.pending_confirmation is not None`` on
+      success, the wrapper's Command is unpacked and a
+      ``pending_confirmation=None`` write is merged in — this closes the
+      M2-I2-03 follow-up by clearing pending_confirmation at the
+      tool-executor side for non-HITL flows (the route-level Fix #2
+      clearing covers the resume-path).
+    * **Exception path**: the wrapper logs the error AuditEntry and
+      re-raises; we let the exception propagate (LangGraph's standard
+      error-handling contract). ``pending_confirmation`` is NOT cleared
+      on the exception path.
+
+    Why hand-rolled (not prebuilt ``ToolNode``)
+    -------------------------------------------
+    Our ToolSelection lives in ``AIMessage.additional_kwargs["tool_selection"]``
+    per the M2-I2-01 convention, NOT in ``AIMessage.tool_calls``. Prebuilt
+    ``ToolNode`` reads from ``tool_calls`` and cannot consume our stash
+    without an upstream adapter. The hand-rolled body mirrors the
+    invocation idiom that ``audit_wrap`` already supports: pass the
+    ``{"name","args","id","type":"tool_call"}`` envelope into
+    ``tool.invoke(..., config=config)`` so the composed
+    ``InjectedState``/``InjectedToolCallId`` schema fires correctly.
+
+    Why ``enforce_allowlist`` is re-applied here
+    --------------------------------------------
+    ``_tool_selector`` calls :func:`enforce_allowlist` but only mutates a
+    local variable — it does not restash the enforced selection back onto
+    ``state.messages``. To honour the spec's "tool='unknown' from
+    enforce_allowlist is a graceful no-op" contract, this node reads the
+    original stash and re-runs ``enforce_allowlist`` itself. A future
+    refactor could push the enforced result into the stash from
+    ``_tool_selector``; see the iteration report follow-up.
+    """
+    thread_id = _thread_id_from_state(state)
+
+    stash = _read_tool_selection_stash(state)
+    if stash is None:
+        reason = "no tool_selection stash on state.messages"
+        entry = _executor_skip_audit(state, reason)
+        return {
+            "audit_trail": [entry],
+            "messages": [
+                ToolMessage(
+                    content=reason,
+                    tool_call_id=f"m3-tool-exec-{uuid.uuid4().hex[:12]}",
+                    name="tool_executor",
+                )
+            ],
+        }
+
+    # Reconstruct the ToolSelection from the stash and re-run the
+    # workflow-step allowlist enforcement. The stash carries the
+    # post-LLM, pre-enforce_allowlist shape from _tool_selector's
+    # reading; running enforce_allowlist here keeps this node
+    # self-contained without needing _tool_selector to restash.
+    raw_params = stash.get("params")
+    selection = ToolSelection(
+        safe=bool(stash.get("safe", True)),
+        tool=str(stash.get("tool", "unknown")),
+        params=dict(raw_params) if isinstance(raw_params, dict) else {},
+    )
+    enforced = enforce_allowlist(selection, state)
+
+    if enforced.tool == "unknown":
+        reason = str(
+            (enforced.params or {}).get(
+                "reason", "tool_selector produced unknown"
+            )
+        )
+        entry = _executor_skip_audit(
+            state, reason, tool="unknown", params=dict(enforced.params or {})
+        )
+        return {
+            "audit_trail": [entry],
+            "messages": [
+                ToolMessage(
+                    content=reason,
+                    tool_call_id=f"m3-tool-exec-{uuid.uuid4().hex[:12]}",
+                    name="tool_executor",
+                )
+            ],
+        }
+
+    # Build the audited registry. The registry is single-source-of-truth
+    # for tool resolution: every entry is audit_wrap(paginate(tool)) so
+    # invoking via tool.invoke({...envelope...}, config=config) triggers
+    # the composed InjectedState / InjectedToolCallId injection path and
+    # the audit_wrap appends its own AuditEntry on success/error.
+    try:
+        tools = build_all_tools(state)
+    except Exception as exc:  # noqa: BLE001 — degrade gracefully on registry build failure
+        logger.warning(
+            "tool_executor: build_all_tools() raised %s: %s; treating as skip",
+            type(exc).__name__,
+            exc,
+        )
+        reason = f"build_all_tools failed: {type(exc).__name__}: {exc}"
+        entry = _executor_skip_audit(
+            state, reason, tool=enforced.tool, params=dict(enforced.params or {})
+        )
+        return {
+            "audit_trail": [entry],
+            "messages": [
+                ToolMessage(
+                    content=reason,
+                    tool_call_id=f"m3-tool-exec-{uuid.uuid4().hex[:12]}",
+                    name="tool_executor",
+                )
+            ],
+        }
+
+    by_name = {tool.name: tool for tool in tools}
+    bound = by_name.get(enforced.tool)
+    if bound is None:
+        reason = (
+            f"tool {enforced.tool!r} not in audited registry "
+            f"(build_all_tools yielded {len(tools)} tools)"
+        )
+        entry = _executor_skip_audit(
+            state, reason, tool=enforced.tool, params=dict(enforced.params or {})
+        )
+        return {
+            "audit_trail": [entry],
+            "messages": [
+                ToolMessage(
+                    content=reason,
+                    tool_call_id=f"m3-tool-exec-{uuid.uuid4().hex[:12]}",
+                    name="tool_executor",
+                )
+            ],
+        }
+
+    # Synthesise a tool_call_id (our stash is not an AIMessage.tool_calls
+    # entry, so there's no LLM-supplied id). audit_wrap routes the id
+    # into InjectedToolCallId and the resulting ToolMessage carries it.
+    tool_call_id = f"m3-tool-exec-{uuid.uuid4().hex[:12]}"
+    envelope = {
+        "name": enforced.tool,
+        "args": dict(enforced.params or {}),
+        "id": tool_call_id,
+        "type": "tool_call",
+    }
+
+    logger.debug(
+        "tool_executor: dispatching tool=%r tool_call_id=%r thread=%r",
+        enforced.tool,
+        tool_call_id,
+        thread_id,
+    )
+
+    # Dispatch through the audited registry. audit_wrap returns a
+    # Command(update={"audit_trail": [...], "messages": [ToolMessage(...)]})
+    # — the single source of truth for the success-path AuditEntry. We
+    # do NOT emit our own AuditEntry here on the success path (would
+    # double-write).
+    result = bound.invoke(envelope, config=config)
+
+    # Merge pending_confirmation=None into the wrapper's Command update
+    # when (a) the dispatch succeeded (no exception above) AND (b) the
+    # incoming state had pending_confirmation set. This closes the
+    # M2-I2-03 follow-up at the tool-executor side; the route-level
+    # confirm Fix #2 still owns the resume-path clearing.
+    should_clear_pending = state.pending_confirmation is not None
+
+    if isinstance(result, Command):
+        if should_clear_pending:
+            merged = dict(result.update or {})
+            merged["pending_confirmation"] = None
+            return Command(update=merged)  # type: ignore[arg-type]
+        return result
+
+    # Non-Command return: shouldn't happen with audit_wrap (which always
+    # returns Command), but be defensive — surface the raw result as a
+    # ToolMessage with a self-emitted AuditEntry so audit isn't lost.
+    logger.warning(
+        "tool_executor: bound tool %r returned non-Command (%s); "
+        "wrapping as fallback",
+        enforced.tool,
+        type(result).__name__,
+    )
+    fallback_entry = AuditEntry(
+        tool_name=enforced.tool,
+        params=dict(enforced.params or {}),
+        result_summary=json.dumps(
+            {
+                "outcome": "success",
+                "node_name": "tool_executor",
+                "size": 1,
+                "first_row_keys": None,
+                "note": "non-Command return from audited tool",
+            },
+            default=str,
+            separators=(",", ":"),
+        ),
+        thread_id=thread_id,
+        user_decision_for_destructive_tools=None,
+    )
+    update: dict[str, Any] = {
+        "audit_trail": [fallback_entry],
+        "messages": [
+            ToolMessage(
+                content=str(result),
+                tool_call_id=tool_call_id,
+                name=enforced.tool,
+            )
+        ],
+    }
+    if should_clear_pending:
+        update["pending_confirmation"] = None
+    return update
 
 
 def _result_postprocessor(state: AgentState) -> dict[str, Any]:
