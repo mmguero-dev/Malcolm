@@ -2,7 +2,7 @@
 title: Subagent Prompt Template
 type: note
 permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/agents/subagent-prompt-template
-version: "1.0"
+version: "1.1"
 tags:
 - agent-prompt
 - template
@@ -87,6 +87,27 @@ issue, name those edges explicitly and tell the subagent NOT to do them.
 Example: "Sub-schemas X, Y, Z are defined in M<X>-I<Y>-05 — not here. Use
 forward references." This prevents scope creep.>
 
+## Runtime environment (when applicable)
+
+<Include this section ONLY when this issue's verification step runs
+language-runtime checks (tests, type-check, compile). The operator's host
+environment is NOT a reliable proxy for production: it may have newer
+libraries than production pins, or lack libraries that production has.
+Tests passing against the host can fail against production.
+
+Name the production dependency pin set the subagent must resolve against.
+Examples of what to write here:
+
+- "Build a worktree-local Python venv with these pins (mirrors production):
+  `langgraph==1.2.4`, `langchain==1.3.4`, `langchain-core==1.4.2`, ...
+  Use `uv venv` + `uv pip install --python .venv/bin/python ...`; do NOT
+  fall back to the host environment."
+- "Run tests via `cd <subdir> && PYTHONPATH=. .venv/bin/python -m pytest <path>`
+  — do not invoke the system pytest."
+
+Omit this section when the verification is environment-agnostic (file
+existence, grep audits, docstring checks).>
+
 ## Verification
 
 <Acceptance check the subagent runs. Distinguish:
@@ -98,6 +119,12 @@ forward references." This prevents scope creep.>
 - `<command>`: <pass criterion, or "skipped — defer to parent if X">
 
 ## Commit
+
+**Before staging**: run `git status` and confirm the working tree contains
+ONLY the files you intend to commit. If verification produced stray
+scripts (`_smoke_test.py`, ad-hoc debug files, scratch outputs), delete
+them. A dirty tree blocks `git worktree remove` in the operator's
+post-merge teardown.
 
 Stage `<files>` and create one commit using a HEREDOC for the message:
 
@@ -178,6 +205,9 @@ The operator's prompt-writing rule of thumb: a colleague who just walked into th
 | Report-back format without exact field list | Subagents return prose that the operator can't compare across rounds |
 | Allowing pushes or planning-doc edits | Subagents step on the operator's audit trail; merge conflicts in planning files |
 | Letting subagents resolve scope-creep ambiguities themselves | The spec was reviewed for a reason; subagent decisions don't get reviewed |
+| Skipping the `git status` cleanliness check before commit | Stray verification scripts left in the worktree block `git worktree remove`; operator teardown stalls |
+| Omitting the production dependency pin set for runtime checks | Subagent resolves against the host environment; verification passes locally but breaks in production |
+| Skipping line-range verification when pasting binding context | Stale `:L<start>-L<end>` ranges send the subagent to wrong code |
 
 ## When the template needs an extension
 

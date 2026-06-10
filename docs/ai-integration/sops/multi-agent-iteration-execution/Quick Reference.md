@@ -2,7 +2,7 @@
 title: Multi-Agent Iteration Execution — Quick Reference
 type: note
 permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/quick-reference
-version: "1.0"
+version: "1.1"
 tags:
 - quick-reference
 - sop
@@ -102,10 +102,14 @@ First action: create your own worktree branched off <integration branch>:
 ## What to do
 <step list with explicit file paths>
 
+## Runtime environment (when issue runs language-runtime checks)
+<production pin set the subagent must resolve against; host env is not a reliable proxy>
+
 ## Verification
 <acceptance check; what to defer when env doesn't cooperate>
 
 ## Commit
+<pre-commit `git status` cleanliness check — delete stray verification scripts>
 <HEREDOC template with conventional message + Co-Authored-By trailer>
 
 ## Report back (final reply IS the report; this format, no preamble)
@@ -178,6 +182,10 @@ Operator runs these in Phase 3 and updates the completion checklist.
 | `--ff-only` fails | Base diverged. Stop. Investigate before merging. |
 | Subagent skipped reading binding context | Prompt wasn't strict enough. Tighten for next iteration. |
 | Deferred verification forgotten | Surface in Phase 4 recap as an open item. |
+| Stray verification scripts block `git worktree remove` | Prompt's Commit section requires `git status` cleanliness check before staging. |
+| Verification green on host, red in production | Prompt didn't pin runtime env. Add production pin set under "Resolved-for-you decisions" or "Runtime environment". |
+| Operator-env edits mixed into feature commits | Land operator-env changes as separate `infra:` commits on base before fan-out (or forward-merge mid-execution). |
+| Cross-cutting fix surfaced mid-execution | Fix operator-side, record as supersession patch, continue. Don't retroactively edit prior subagent prompts. |
 
 ## Success criteria (must all be true at end of Phase 5)
 

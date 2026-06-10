@@ -22,6 +22,35 @@ Iterations executed against a specific SOP version record their compliance in th
 
 ---
 
+## [1.1] — 2026-06-10
+
+### Added
+
+Five execution-time conventions folded back from `prop-langgraph-0513-langgraph-migration` M1-I2 + M2-I1 + M2-I2 execution memory. Each had proven generic enough across multiple iterations to warrant promotion from per-project feedback into the canonical SOP. Sources for each are the per-project memories `feedback-multi-agent-execution` and `feedback-python-env-conventions` (Malcolm fork, rcooley) — the project-specific implementation details (e.g., the exact langchain-* pin set, the Malcolm `conftest` stub-the-project trick, the curlrc credential pattern) remain in those memories; only the cross-cutting principles were promoted.
+
+- **Standard Procedure** §"Subagent contract" — added items #8 (runtime-environment pinning) and #9 (commit hygiene) to the numbered list of what the subagent prompt must include. Items #10 and #11 are the previously-existing commit-message and report-back-format items, renumbered.
+- **Standard Procedure** §"Phase 1" step 7 — added a "Pre-flight: operator-environment prep commits" sub-section instructing operators to land docker-compose / lock-file / generated-config changes as separate `infra:` (or `chore:`) commits on the base branch BEFORE creating the integration worktree, so issue commits stay focused on feature work.
+- **Standard Procedure** §"Phase 1" step 9 — extended the pre-resolve guidance with a sub-step about verifying `:L<start>-L<end>` citations against the named files before pasting them into subagent prompts. Drift between planning and execution is common; stale ranges send subagents to wrong code.
+- **Standard Procedure** §"Failure modes during a round" — added an entry for the "operator-side cross-cutting fix surfaced mid-execution" pattern: fix and verify operator-side, record as a supersession patch in the proposal's audit trail, continue execution. Do NOT retroactively edit prior subagent prompts — the supersession-patch record is the durable audit surface.
+- **Standard Procedure** §"Common pitfalls" — added four rows mirroring the above: stray verification scripts blocking worktree teardown, host-vs-production env drift causing false positives, operator-env edits muddying feature commits, stale line-range citations.
+- **Subagent Prompt Template** — added a new optional `## Runtime environment (when applicable)` section to the template body, after `## Scope discipline` and before `## Verification`. The section names the production dependency pin set the subagent must resolve against and explicitly warns that the host environment is not a reliable proxy for production.
+- **Subagent Prompt Template** — extended `## Commit` with a pre-staging `git status` cleanliness check + instruction to delete stray verification scripts (`_smoke_test.py`, ad-hoc debug files) before staging.
+- **Subagent Prompt Template** §"Common prompt anti-patterns to avoid" — added three rows mirroring the SP additions (stray scripts, host-env verification, stale line-range citations).
+- **Quick Reference** — added the Runtime-environment skeleton line to the subagent prompt skeleton; extended the Commit skeleton line with the cleanliness check; added four rows to the Common-pitfalls table.
+
+### Changed
+
+- All four artifact `version:` frontmatter fields bumped from `"1.0"` to `"1.1"`.
+- Standard Procedure footer `Current version:` line updated to `**1.1** (2026-06-10; promotable conventions from M1-I2 + M2-I1 + M2-I2 execution-time learnings folded back into the SOP — see CHANGELOG entry).`
+
+### Notes
+
+- Promotion criteria applied: a convention promoted to v1.1 had to be (a) observed working across ≥2 independent executions, (b) applicable beyond the originating project, and (c) not already covered by v1.0 verbatim. Conventions that were genuinely project-specific (curlrc password handoff for Malcolm, the langchain-1.x ecosystem pin enumeration, the LangGraph `Command(update=...)` xor `raise` contract, the Malcolm `conftest` eager-import workaround, OTLP HTTP-vs-gRPC detection) were left in the per-project memory deliberately.
+- v1.1 is **additive**: any iteration that began execution under v1.0 can complete under v1.0 without retroactive compliance. New iterations starting after 2026-06-10 default to v1.1.
+- Re-vendor is pending. The malcolm fork's `docs/ai-integration/sops/multi-agent-iteration-execution/` copy remains at v1.0 until the next re-bundle from this hub source.
+
+---
+
 ## [1.0] — 2026-06-05 (promoted to hub 2026-06-09)
 
 ### Added
@@ -39,7 +68,6 @@ Iterations executed against a specific SOP version record their compliance in th
 ### Promoted
 
 - 2026-06-09: promoted upstream from the malcolm-fork `docs/ai-integration/sops/` tree into the hub `ai-brain` SOP collection at `_hub/ai-brain/meta/procedures/multi-agent-iteration-execution/`. Cross-references in this version target hub permalinks (`ai-brain/meta/procedures/...`); minor framing adjustments in the Provenance section and Phase 1 step 4 generalize the project-specific phrasing for cross-project use. No procedural changes.
-- Same-day re-vendored back into this fork at `docs/ai-integration/sops/multi-agent-iteration-execution/`. From 2026-06-09 onward this directory is a **read-only vendored copy** — edit the upstream hub source and re-bundle here. See `docs/ai-integration/sops/README.md` ("Vendored SOPs") for the policy.
 - Registered in [[ai-brain/meta/architecture/planning-and-execution-ecosystem]] as the execution-time companion to `hierarchical-initiative-planning`.
 
 ### Notes

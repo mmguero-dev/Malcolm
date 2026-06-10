@@ -2,7 +2,7 @@
 title: Multi-Agent Iteration Execution — Standard Procedure
 type: note
 permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/standard-procedure
-version: "1.0"
+version: "1.1"
 tags:
 - standard-procedure
 - sop
@@ -87,8 +87,10 @@ Each subagent is given a self-contained prompt that includes:
 5. **What to read first** — binding-context paths with line ranges. Subagents that skip reading bind too loosely to the spec.
 6. **What to do** — step list with explicit file paths.
 7. **Verification** — acceptance check the subagent runs; what to defer when the environment isn't right (e.g., Docker not cached locally).
-8. **Commit message** — a HEREDOC template with the issue ID, conventional message body, and the `Co-Authored-By` trailer.
-9. **Report-back format** — exact field list. The subagent's final reply *is* the report; no preamble.
+8. **Runtime-environment pinning** (when applicable) — for issues running language-runtime checks (tests, type-check, compile), name the production dependency pin set explicitly in the prompt. Subagents that resolve dependencies against the operator's host environment produce false-positive verifications when the host has drifted from production. The operator decides the pin set during Phase 1 step 9 and bakes it into the prompt under "Resolved-for-you decisions" (or a dedicated "Runtime environment" section). See [[ai-brain/meta/procedures/multi-agent-iteration-execution/agents/subagent-prompt-template]] §"Runtime environment" for the in-prompt shape.
+9. **Commit hygiene** — the prompt instructs the subagent to run `git status` before staging and to delete any stray verification scripts (`_smoke_test.py`, ad-hoc debug files) they wrote during verification. A dirty tree blocks `git worktree remove` in the operator's Phase 2 teardown.
+10. **Commit message** — a HEREDOC template with the issue ID, conventional message body, and the `Co-Authored-By` trailer.
+11. **Report-back format** — exact field list. The subagent's final reply *is* the report; no preamble.
 
 The reporting format is critical. Subagents return:
 
@@ -170,9 +172,13 @@ Establish the integration branch and worktree; understand the issue graph; set u
 
    The integration branch starts at the base branch's HEAD. The operator does merges, planning-doc updates, and deferred verification in this worktree. **The operator does not edit issue source files here** — subagents do that in their own worktrees.
 
+   **Pre-flight: operator-environment prep commits.** If executing this iteration requires changes to operator-environment files (docker-compose overlays, lock files, generated configs, dev-script outputs) that are NOT issue-scope but ARE prerequisites for fan-out, commit those to the **base branch as a focused `infra:` (or `chore:`) prep commit BEFORE creating the integration worktree**. The integration branch then branches off a base that already contains the prep, so issue commits stay focused on feature work. If the prep is discovered after the integration worktree exists, commit it on the base branch, then forward-merge base → integration in the integration worktree so subagents in later rounds see it on their base. Mixing operator-env edits into a subagent's feature commit muddies the audit trail; keep them separate.
+
 8. **Set up task tracking** — create one TaskCreate per issue. Encode dependencies via `addBlockedBy`. This gives a visible progress dashboard while the iteration runs.
 
 9. **(Optional) Pre-resolve adjudicable ambiguities** — if the iteration spec contains a known divergence from the proposal (e.g., a naming difference, a pin choice) that doesn't merit raising an OQ, document the decision in your subagent prompts under "Resolved-for-you decisions". Examples from M1-I1: the `langchain_ollama` vs `ollama` value-naming divergence between iteration and proposal was pre-resolved by the operator and flagged in the subagent's prompt.
+
+   **Also verify binding-context line-range citations before quoting them in subagent prompts.** Planning files drift between authoring and execution; a stale `:L<start>-L<end>` range sends the subagent to wrong code. For each cited range, open the named file and confirm the content at that range matches what the spec claims is there. If drift surfaces, EITHER update the citation in the subagent prompt to the current correct range, OR cite by content-match phrase ("the audit-write loop at the top of `audit.py`") instead of by line number. Drift discovered here is also a candidate to surface as a planning-doc correction (a small commit on the planning side) or as a supersession-patch entry, depending on whether the planning file is still mutable or already frozen at a review SHA.
 
 ### Exit criteria
 
@@ -240,6 +246,7 @@ For each round, in order:
 - **Subagent's verification fails** — read what they tried. Often it's an environmental issue (missing package, wrong Python version) rather than a code problem. If the code looks right and only the env failed, add the verification to the deferred list and proceed.
 - **Subagent commits in the wrong place** — check `git worktree list` to see which worktree the commits actually landed in. Recover by cherry-picking or re-branching from the right base.
 - **Two parallel subagents touch the same file** — the round assignment was wrong. Drop one branch, re-assign that issue to a later round, and continue.
+- **Execution surfaces a cross-cutting fix that affects already-merged work** (a dep-pin discovery, a contract-level defect, a library version cascade) — do the operator-side fix + verify as a small focused commit in the integration worktree, record as a supersession patch in the proposal's `supersession-patches.md` (or the project's equivalent audit trail), then continue execution. Do NOT try to retroactively fix the prior subagent's prompt — the subagent has reported and merged; the fix belongs at the operator/audit layer, not in the prompt history. The supersession-patch record is what future readers consult to understand why the proposal text and the landed reality diverge; the prompt is ephemeral.
 
 ### Exit criteria
 
@@ -438,6 +445,10 @@ If the iteration's per-issue subagent cost is high and the issues are independen
 | Subagent skipped reading binding context | Prompt didn't make it mandatory enough. Tighten the "What to read first" section in the next iteration's prompts. |
 | Deferred verification is forgotten | It goes in the user-facing recap as an open item. The user is the backstop. |
 | Naming divergences between proposal and iteration spec re-litigated by subagents | Pre-resolve in the subagent prompt under "Resolved-for-you decisions". |
+| Subagent leaves stray verification scripts in its worktree (blocks `git worktree remove`) | Tighten the prompt's Commit section: explicit `git status` cleanliness check; delete `_smoke_test.py` / ad-hoc debug files before staging. |
+| Subagent's verification passes against host environment but fails in production | The prompt didn't pin the runtime env. Add the production pin set to the prompt under "Resolved-for-you decisions" or a dedicated "Runtime environment" section; subagents must resolve dependencies against that set, not the operator's host. |
+| Operator-environment edits mixed into a subagent's feature commit | Reserve operator-env edits (docker overlays, lock files, generated configs) for separate `infra:` / `chore:` commits on the base branch BEFORE fan-out, or forward-merged into the integration branch mid-execution. See Phase 1 step 7. |
+| Stale line-range citations in subagent prompts send the subagent to wrong code | Verify each `:L<start>-L<end>` reference against the cited file before pasting into the prompt (Phase 1 step 9). If the planning file is mutable, fix the planning file too; if frozen at a review SHA, raise a supersession-patch entry. |
 
 ---
 
@@ -447,7 +458,7 @@ This SOP is versioned at the package level (see `CHANGELOG.md`). All artifacts i
 
 Full machine-readable changelog: [[ai-brain/meta/procedures/multi-agent-iteration-execution/changelog]].
 
-Current version: **1.0** (initial canonical authoring, 2026-06-05; promoted to hub 2026-06-09).
+Current version: **1.1** (2026-06-10; promotable conventions from M1-I2 + M2-I1 + M2-I2 execution-time learnings folded back into the SOP — see CHANGELOG entry).
 
 ---
 
