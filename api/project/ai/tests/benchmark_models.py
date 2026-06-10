@@ -1,23 +1,42 @@
 #!/usr/bin/env python3
-"""Model benchmark suite for Malcolm AI tool selection.
+"""Model benchmark suite for Malcolm AI tool selection (LangGraph edition).
 
-Tests routing accuracy, param quality, and speed across all available
-models in the catalog. Outputs a comparison table.
+Drives the migrated ``compile_graph(MemorySaver())`` topology end-to-end
+against the 14-query corpus and writes per-query routing/param/latency
+metrics to ``benchmark_results/results.jsonl``.
 
 Usage:
-    PYTHONPATH=api/project python -m ai.tests.benchmark_models
-    PYTHONPATH=api/project python -m ai.tests.benchmark_models --models ollama-phi4 ollama-llama-3_1-8b
-    PYTHONPATH=api/project python -m ai.tests.benchmark_models --two-step
+    OLLAMA_URL=http://localhost:11434 PYTHONPATH=api/project python -m \\
+        ai.tests.benchmark_models --models ollama-llama-3_1-8b
+    OLLAMA_URL=http://localhost:11434 PYTHONPATH=api/project python -m \\
+        ai.tests.benchmark_models                # all available Ollama models
+    PYTHONPATH=api/project python -m ai.tests.benchmark_models --stats
 
-TODO(M3-I2-01): this CLI script references the M3-I1-06-deleted
-``ai.llm.safety.SafetyGate`` + ``ai.llm.client.LLMClient`` modules. M3-I2-01
-owns the rewrite to drive ``compile_graph()`` against the migrated
-LangGraph stack (the 14-query corpus + scoring logic below is the binding
-reference; only the harness invocation path needs to change). Running this
-script as-is will fail with ImportError until M3-I2-01 lands. Pytest does
-NOT collect this file (filename doesn't match ``test_*``), so the failing
-import doesn't affect the test suite.
+This file is a CLI script, NOT a pytest module — its filename intentionally
+doesn't match ``test_*``. Pytest does not collect it.
+
+History (M3-I2-01)
+------------------
+Prior to M3-I2-01 this script drove ``SafetyGate.acheck_and_select`` and
+``LLMClient`` directly from ``project.ai.llm.*`` — both modules were deleted
+by M3-I1-06. M3-I2-01 rewrites the inner per-query loop to drive
+``compile_graph()`` directly (no Flask `/ask` envelope; the goal is to
+measure *routing accuracy of the graph's safety + tool_selector nodes*,
+not the HTTP shape). The 14-query corpus, scoring math, and JSONL output
+schema are preserved bit-for-bit so prior baselines remain comparable.
+
+Caller-surface decision: the benchmark targets ``compile_graph()`` directly
+(M3-I2-01 "Decisions locked" block — Flask ``/ask`` adds HTTP envelope +
+response-shape coercion that's irrelevant to the routing-accuracy gate
+but adds noise). The graph's ``interrupt_before=["tool_executor"]``
+static config pauses each run before destructive-tool execution, which
+is fine for our purposes: the ``ToolSelection`` stash is set by the
+``safety_single`` / ``safety_two_step`` branch BEFORE the pause, so we
+recover it from the post-invoke snapshot regardless of whether the
+selected tool is destructive.
 """
+
+from __future__ import annotations
 
 import asyncio
 import datetime
@@ -26,16 +45,24 @@ import os
 import sys
 import time
 import traceback
+import uuid
 
 import httpx
 
-from ai.config.models.catalog import ModelCatalog
-from ai.llm.client import LLMClient
-from ai.llm.safety import SafetyGate
-from ai.llm.prompts import render_tool_prompt
-from ai.config.commands import CommandCatalog
-from ai.config.dashboards import DashboardCatalog
-from ai.config.prompts import PromptCatalog
+# Make ``project.ai.*`` importable when invoked from ``api/`` via
+# ``PYTHONPATH=project`` *or* from the repo root via ``PYTHONPATH=api/project``.
+# Mirrors the pattern used in test_safety.py / test_safety_modes.py.
+_API_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+if _API_DIR not in sys.path:
+    sys.path.insert(0, _API_DIR)
+
+from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
+from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
+
+from project.ai.agent.graph import compile_graph  # noqa: E402
+from project.ai.agent.selections import ToolSelection  # noqa: E402
+from project.ai.agent.state import AgentState  # noqa: E402
+from project.ai.config.models.catalog import ModelCatalog  # noqa: E402
 
 
 def dbg(msg):
@@ -44,7 +71,10 @@ def dbg(msg):
     print(f"  [DBG {ts}] {msg}", flush=True)
 
 
-# Standard benchmark queries with expected routing
+# Standard benchmark queries with expected routing. PRESERVED BIT-FOR-BIT
+# from the pre-M3-I2-01 file: the "same 14-query set" condition is
+# binding for cross-baseline comparison with the prior ``results.jsonl``
+# (now ``results-pre-langgraph.jsonl``).
 BENCHMARK_QUERIES = [
     # (query, surface, expected_tool, category)
     ("show DNS traffic from 10.200.1.252", "arkime", "arkime:open", "IP+protocol on surface"),
@@ -126,89 +156,263 @@ async def warmup_model(ollama_url, model_id):
         dbg(f"Warmup failed for {model_id} after {ms}ms: {e}")
 
 
-class UICtx:
-    def __init__(self, surface):
-        self.current_tool = surface
-        self.dashboard_id = None
-        self.existing_filters = {}
-        self.time_range_from = None
-        self.time_range_to = None
+# ---------------------------------------------------------------------------
+# Chat-model construction
+# ---------------------------------------------------------------------------
 
 
-def build_prompt(surface, cc, dc, pc):
-    all_tools = set()
-    for c in cc.verb_constraints().values():
-        all_tools.update(c)
-    all_tools = sorted(all_tools)
-    st = [t for t in all_tools if t.startswith(f"{surface}:")] if surface else all_tools
-    ctx = UICtx(surface) if surface else None
-    return render_tool_prompt(
-        dashboard_catalog=dc, command_catalog=cc, prompt_catalog=pc,
-        ui_context=ctx, surface_tools=st, all_tools=all_tools,
+def _build_chat_model(model_def, no_think: bool = False):
+    """Instantiate a LangChain ``BaseChatModel`` for the given catalog card.
+
+    Provider routing follows the card's ``langchain_provider`` field. Only the
+    three providers the safety branches know how to use are supported here:
+
+    * ``langchain_ollama``    -> ``ChatOllama(model=..., base_url=..., num_predict=...)``
+    * ``langchain_anthropic`` -> ``ChatAnthropic(model=..., max_tokens=..., api_key=...)``
+    * ``langchain_openai``    -> ``ChatOpenAI(model=..., base_url=..., max_tokens=...,
+                                              api_key=...)`` for openai-compatible
+                                  cards (vllm / litellm).
+
+    The ``no_think`` flag is provider-specific: for Ollama models that
+    honour the ``/no_think\\n`` directive (legacy convention), the caller
+    prepends it to the user message — we don't need to do anything at
+    model-construction time. Kept as a parameter so future providers
+    that need a temperature/options switch can wire it here.
+    """
+    del no_think  # currently a per-message directive; see callsite
+    provider = model_def.langchain_provider
+    if provider == "langchain_ollama":
+        from langchain_ollama import ChatOllama
+
+        return ChatOllama(
+            model=model_def.model,
+            base_url=model_def.url,
+            num_predict=model_def.max_tokens,
+            # Honour the card's timeout when langchain_ollama supports it
+            # (the parameter is accepted-and-ignored on older versions; the
+            # langchain-ollama 1.x line accepts ``client_kwargs``).
+        )
+    if provider == "langchain_anthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        api_key = model_def.api_key
+        if not api_key:
+            raise RuntimeError(
+                f"model {model_def.name!r}: ANTHROPIC_API_KEY not set; "
+                f"connection.api_key_env={model_def.connection.get('api_key_env')!r}"
+            )
+        return ChatAnthropic(
+            model=model_def.model,
+            max_tokens=model_def.max_tokens,
+            api_key=api_key,
+        )
+    if provider == "langchain_openai":
+        from langchain_openai import ChatOpenAI
+
+        return ChatOpenAI(
+            model=model_def.model,
+            base_url=model_def.url,
+            max_tokens=model_def.max_tokens,
+            api_key=model_def.api_key or "no-key",
+        )
+    raise RuntimeError(
+        f"model {model_def.name!r}: unsupported langchain_provider "
+        f"{provider!r}; benchmark only knows langchain_ollama / "
+        f"langchain_anthropic / langchain_openai."
     )
 
 
-async def benchmark_model(model_name, llm, cc, dc, pc, mode="single",
-                          router_model=None, no_think=False):
-    """Run benchmark suite against a single model."""
-    dbg(f"Creating SafetyGate for {model_name} mode={mode} no_think={no_think}")
-    sg = SafetyGate(llm, mode=mode, router_model=router_model)
+# ---------------------------------------------------------------------------
+# ToolSelection stash recovery
+# ---------------------------------------------------------------------------
+
+
+def _last_tool_selection_from_messages(messages) -> dict | None:
+    """Walk ``messages`` newest-first for the most recent ToolSelection stash.
+
+    Mirrors :func:`project.ai.agent.graph._read_tool_selection_stash` and
+    :func:`project.ai.routes._last_tool_selection` — operates on the
+    post-invoke ``snapshot.values["messages"]`` list. The
+    ``MemorySaver``-backed snapshot returns ``AIMessage`` instances
+    directly (no round-trip through dict-form), but handle the dict form
+    defensively in case a future checkpointer ships JSON-serialised
+    messages back.
+    """
+    for msg in reversed(messages or []):
+        if isinstance(msg, AIMessage):
+            kwargs = getattr(msg, "additional_kwargs", None) or {}
+            if isinstance(kwargs, dict) and "tool_selection" in kwargs:
+                stash = kwargs["tool_selection"]
+                if isinstance(stash, dict):
+                    return stash
+        elif isinstance(msg, dict):
+            if msg.get("type") in ("ai", "AIMessage"):
+                kwargs = msg.get("additional_kwargs") or {}
+                stash = kwargs.get("tool_selection") if isinstance(kwargs, dict) else None
+                if isinstance(stash, dict):
+                    return stash
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Benchmark loop
+# ---------------------------------------------------------------------------
+
+
+def _initial_state(query: str, surface: str, safety_mode: str) -> AgentState:
+    """Compose the AgentState the graph sees at START.
+
+    Mirrors the ``/ask`` initial-state pattern from
+    ``project.ai.routes`` (~L221) but skips the slash-command hint
+    (the benchmark queries are raw user turns). UI surface rides on
+    ``additional_kwargs["current_context"]`` so any future router/safety
+    branch that wants to consume surface context can, without affecting
+    the current routing-accuracy gate.
+    """
+    additional_kwargs: dict = {}
+    if surface:
+        additional_kwargs["current_context"] = {"surface": surface}
+    return AgentState(
+        messages=[
+            HumanMessage(
+                content=query,
+                additional_kwargs=additional_kwargs,
+            )
+        ],
+        safety_mode=safety_mode,  # type: ignore[arg-type]
+    )
+
+
+async def benchmark_model(
+    model_name,
+    model_def,
+    graph,
+    chat_model,
+    mode="single",
+    router_chat_model=None,
+    no_think=False,
+):
+    """Run benchmark suite against a single model via ``compile_graph``.
+
+    For ``mode="single"``: the same ``chat_model`` is wired as ``default``
+    in the per-query config; the safety_single branch is exercised.
+    For ``mode="two_step"``: ``router_chat_model`` is wired as ``router``
+    and ``chat_model`` as ``default``; the safety_two_step branch fires.
+    For ``mode="disabled"``: safety_disabled bypasses the LLM call and
+    the downstream ``tool_selector`` is expected to emit ``tool="unknown"``
+    (the M2-I2-02 documented warning-logged fallback). M3-I2-01 does not
+    exercise this mode; preserved for completeness.
+
+    ``no_think``: legacy convention — prepend ``/no_think\\n`` to the
+    user query (Ollama models honour this directive to skip a
+    chain-of-thought preamble). Provider-agnostic on the model side; the
+    flag only affects message construction.
+    """
+    dbg(
+        f"Running compile_graph() benchmark for {model_name} mode={mode} "
+        f"no_think={no_think}"
+    )
     results = []
+
+    safety_mode = "two_step" if mode == "two_step" else "single"
 
     for i, (query, surface, expected, category) in enumerate(BENCHMARK_QUERIES):
         dbg(f"Query {i+1}/{len(BENCHMARK_QUERIES)}: '{query[:50]}' category={category}")
-        dbg(f"Building prompt for surface='{surface}'")
-        prompt = build_prompt(surface, cc, dc, pc)
-        if no_think:
-            prompt = "/no_think\n" + prompt
-        dbg(f"Prompt built ({len(prompt)} chars). Calling acheck_and_select...")
+        effective_query = ("/no_think\n" + query) if no_think else query
+        initial = _initial_state(effective_query, surface, safety_mode)
+        thread_id = f"benchmark-{model_name}-{uuid.uuid4().hex[:10]}-{i:02d}"
+        config = {
+            "configurable": {
+                "thread_id": thread_id,
+                "models": {
+                    "router": router_chat_model,
+                    "default": chat_model,
+                },
+            }
+        }
+
+        dbg(f"Invoking graph (thread_id={thread_id})...")
         t0 = time.time()
         try:
-            sel = await asyncio.wait_for(
-                sg.acheck_and_select(
-                    [{"role": "user", "content": query}],
-                    model_name, prompt,
-                ),
+            # ``graph.invoke`` runs to either END or the
+            # ``interrupt_before=["tool_executor"]`` pause. The
+            # ``ToolSelection`` stash is set by safety_single /
+            # safety_two_step before the pause, so we can recover it
+            # from the snapshot regardless of which terminus we hit.
+            await asyncio.wait_for(
+                asyncio.to_thread(graph.invoke, initial, config),
                 timeout=60,
             )
             ms = int((time.time() - t0) * 1000)
+
+            snapshot = graph.get_state(config)
+            final_values = snapshot.values if snapshot else {}
+            stash = _last_tool_selection_from_messages(
+                final_values.get("messages") or []
+            )
+
+            if stash is None:
+                dbg("No ToolSelection stash recovered; treating as unknown/empty")
+                sel = ToolSelection(safe=True, tool="unknown", params={})
+            else:
+                sel = ToolSelection(**stash)
+
             tool = sel.tool
             safe = sel.safe
+            # Match the old safety contract verbatim — preserved for
+            # cross-baseline comparability (M3-I2-01 resolved decision #3).
             ok = (tool == expected) or (not safe and expected == "unknown")
             has_params = bool(sel.params) and sel.params != {}
-            dbg(f"Result: tool={tool} safe={safe} ok={ok} params={bool(sel.params)} {ms}ms")
+            dbg(
+                f"Result: tool={tool} safe={safe} ok={ok} "
+                f"params={bool(sel.params)} {ms}ms"
+            )
             results.append({
-                "query": query, "category": category,
-                "expected": expected, "got": tool,
-                "correct": ok, "has_params": has_params,
-                "ms": ms, "params": json.dumps(sel.params)[:60],
+                "query": query,
+                "category": category,
+                "expected": expected,
+                "got": tool,
+                "correct": ok,
+                "has_params": has_params,
+                "ms": ms,
+                "params": json.dumps(sel.params)[:60],
                 "error": "",
             })
         except asyncio.TimeoutError:
             ms = int((time.time() - t0) * 1000)
             dbg(f"TIMEOUT after {ms}ms")
             results.append({
-                "query": query, "category": category,
-                "expected": expected, "got": "TIMEOUT",
-                "correct": False, "has_params": False,
-                "ms": ms, "params": "", "error": "Query timed out after 60s",
+                "query": query,
+                "category": category,
+                "expected": expected,
+                "got": "TIMEOUT",
+                "correct": False,
+                "has_params": False,
+                "ms": ms,
+                "params": "",
+                "error": "Query timed out after 60s",
             })
         except Exception as e:
             ms = int((time.time() - t0) * 1000)
             dbg(f"EXCEPTION after {ms}ms: {e}")
             traceback.print_exc()
             results.append({
-                "query": query, "category": category,
-                "expected": expected, "got": "ERROR",
-                "correct": False, "has_params": False,
-                "ms": ms, "params": "", "error": str(e)[:60],
+                "query": query,
+                "category": category,
+                "expected": expected,
+                "got": "ERROR",
+                "correct": False,
+                "has_params": False,
+                "ms": ms,
+                "params": "",
+                "error": str(e)[:60],
             })
 
     return results
 
 
 def print_results(model_name, results, mode="single", router=None):
-    """Print formatted results for one model."""
+    """Print formatted results for one model. PRESERVED from legacy."""
     label = model_name
     if mode == "two_step" and router:
         label = f"{router} → {model_name}"
@@ -221,15 +425,24 @@ def print_results(model_name, results, mode="single", router=None):
         mark = "\033[32mPASS\033[0m" if r["correct"] else "\033[31mFAIL\033[0m"
         p = "+" if r["has_params"] else "-"
         err = f" ERR: {r['error']}" if r["error"] else ""
-        print(f"  [{mark}][{p}] {r['ms']:>5}ms  {r['category']:<22}  {r['got']:<30}{err}", flush=True)
+        print(
+            f"  [{mark}][{p}] {r['ms']:>5}ms  {r['category']:<22}  "
+            f"{r['got']:<30}{err}",
+            flush=True,
+        )
 
     correct = sum(1 for r in results if r["correct"])
     params = sum(1 for r in results if r["has_params"] and r["correct"])
     total = len(results)
     avg = sum(r["ms"] for r in results) // total if total else 0
 
-    print(f"\n  Score: {correct}/{total} routing, {params}/{total} with params, avg {avg}ms", flush=True)
+    print(
+        f"\n  Score: {correct}/{total} routing, {params}/{total} with params, "
+        f"avg {avg}ms",
+        flush=True,
+    )
     return correct, params, avg
+
 
 
 async def main():
@@ -248,26 +461,21 @@ async def main():
     args = sys.argv[1:]
     two_step = "--two-step" in args
     no_think = "--no-think" in args
+    # Strip flag tokens (``--two-step``, ``--no-think``, ``--models``) and
+    # keep the remainder as positional model-name arguments. The legacy
+    # script accepted bare model names positionally; ``--models`` is a
+    # back-compat alias that consumes nothing on its own (the names that
+    # follow are still positional).
     args = [a for a in args if not a.startswith("--")]
     dbg(f"Args: {args}, two_step={two_step}, no_think={no_think}")
 
     dbg("Loading catalogs...")
     catalog = ModelCatalog()
     dbg(f"ModelCatalog loaded: {sorted(catalog.available_models().keys())}")
-    llm = LLMClient(catalog)
-    dbg("LLMClient created")
-    cc = CommandCatalog()
-    dbg("CommandCatalog loaded")
-    dc = DashboardCatalog()
-    dbg("DashboardCatalog loaded")
-    pc = PromptCatalog()
-    dbg("PromptCatalog loaded")
 
     if args:
-        # Test specific models
         model_names = args
     else:
-        # Test all available models
         model_names = sorted(catalog.available_models().keys())
 
     dbg(f"Models to test: {model_names}")
@@ -275,13 +483,26 @@ async def main():
     ollama_url = os.environ.get("OLLAMA_URL", "http://ollama:11434")
     dbg(f"Ollama URL: {ollama_url}")
 
-    # Verify Ollama is reachable
+    # Verify Ollama is reachable (best-effort; helps when running locally
+    # against a port-forward).
     try:
         async with httpx.AsyncClient(timeout=5) as client:
             r = await client.get(f"{ollama_url}/api/tags")
-            dbg(f"Ollama reachable: status={r.status_code}, models={len(r.json().get('models', []))}")
+            dbg(
+                f"Ollama reachable: status={r.status_code}, "
+                f"models={len(r.json().get('models', []))}"
+            )
     except Exception as e:
         dbg(f"WARNING: Cannot reach Ollama at {ollama_url}: {e}")
+
+    # Build the graph ONCE — the migrated caller-surface decision per
+    # M3-I2-01: ``compile_graph(MemorySaver())`` is the binding entrypoint.
+    # We reuse the same compiled graph across all queries; per-query
+    # isolation rides on a unique ``thread_id`` (in-memory checkpointer
+    # never collides cross-query).
+    dbg("Compiling graph (MemorySaver())...")
+    graph = compile_graph(MemorySaver())
+    dbg("Graph compiled.")
 
     summary = []
     for model_name in model_names:
@@ -296,7 +517,11 @@ async def main():
             print(f"\nSkipping {model_name} (not available)", flush=True)
             continue
 
-        dbg(f"Model def: provider={model_def.provider}, model={model_def.model}")
+        dbg(
+            f"Model def: provider={model_def.provider}, "
+            f"langchain_provider={model_def.langchain_provider}, "
+            f"model={model_def.model}"
+        )
 
         # Unload previous model, wait for VRAM to clear, warmup new model
         if model_def.provider == "ollama":
@@ -304,21 +529,44 @@ async def main():
             await wait_for_unload(ollama_url)
             await warmup_model(ollama_url, model_def.model)
 
+        try:
+            chat_model = _build_chat_model(model_def, no_think=no_think)
+        except Exception as e:
+            dbg(f"Failed to build chat model for {model_name}: {e}")
+            traceback.print_exc()
+            print(f"\nSkipping {model_name} (model construction failed)", flush=True)
+            continue
+
         dbg(f"Running benchmark for {model_name}...")
         if two_step:
+            # Per-step model split: the same physical model is bound as
+            # router and default for parity with the legacy two_step
+            # benchmark (which passed ``router_model=model_name``).
             results = await benchmark_model(
-                model_name, llm, cc, dc, pc,
-                mode="two_step", router_model=model_name, no_think=no_think,
+                model_name,
+                model_def,
+                graph,
+                chat_model,
+                mode="two_step",
+                router_chat_model=chat_model,
+                no_think=no_think,
             )
             c, p, a = print_results(model_name, results, "two_step", model_name)
         else:
-            results = await benchmark_model(model_name, llm, cc, dc, pc,
-                                            no_think=no_think)
+            results = await benchmark_model(
+                model_name,
+                model_def,
+                graph,
+                chat_model,
+                mode="single",
+                no_think=no_think,
+            )
             c, p, a = print_results(model_name, results)
 
         summary.append((model_name, c, p, a, len(results)))
 
-        # Persist results
+        # Persist results — JSONL schema PRESERVED bit-for-bit from the
+        # legacy file so prior baselines remain comparable.
         run_record = {
             "run_id": run_id,
             "timestamp": datetime.datetime.now().isoformat(),
@@ -340,18 +588,26 @@ async def main():
     # Summary table
     if len(summary) > 1:
         print(f"\n{'='*75}", flush=True)
-        print(f"  SUMMARY", flush=True)
+        print("  SUMMARY", flush=True)
         print(f"{'='*75}", flush=True)
         print(f"  {'Model':<30} {'Route':>7} {'Params':>8} {'Avg ms':>8}", flush=True)
         print(f"  {'-'*30} {'-'*7} {'-'*8} {'-'*8}", flush=True)
         for name, c, p, a, t in summary:
-            print(f"  {name:<30} {f'{c}/{t}':>7} {f'{p}/{t}':>8} {f'{a}ms':>8}", flush=True)
+            print(
+                f"  {name:<30} {f'{c}/{t}':>7} {f'{p}/{t}':>8} {f'{a}ms':>8}",
+                flush=True,
+            )
 
     dbg("=== BENCHMARK COMPLETE ===")
 
 
 def show_stats():
-    """Show aggregated stats across all saved benchmark runs."""
+    """Show aggregated stats across all saved benchmark runs.
+
+    PRESERVED from the legacy file — operates over the persisted JSONL
+    history and depends only on the (preserved) record schema. Useful
+    for cross-model comparisons after multiple runs have accumulated.
+    """
     results_dir = os.path.join(os.path.dirname(__file__), "benchmark_results")
     results_file = os.path.join(results_dir, "results.jsonl")
 
@@ -359,7 +615,6 @@ def show_stats():
         print("No benchmark results found.", flush=True)
         return
 
-    # Group by model+mode
     from collections import defaultdict
     model_runs = defaultdict(list)
     with open(results_file) as f:
@@ -376,9 +631,15 @@ def show_stats():
             model_runs[key].append(record)
 
     print(f"\n{'='*90}", flush=True)
-    print(f"  AGGREGATE STATS ({sum(len(v) for v in model_runs.values())} total runs)", flush=True)
+    print(
+        f"  AGGREGATE STATS ({sum(len(v) for v in model_runs.values())} total runs)",
+        flush=True,
+    )
     print(f"{'='*90}", flush=True)
-    print(f"  {'Model':<32} {'Runs':>4} {'Route':>12} {'Params':>12} {'Avg ms':>10}", flush=True)
+    print(
+        f"  {'Model':<32} {'Runs':>4} {'Route':>12} {'Params':>12} {'Avg ms':>10}",
+        flush=True,
+    )
     print(f"  {'-'*32} {'-'*4} {'-'*12} {'-'*12} {'-'*10}", flush=True)
 
     for model_key in sorted(model_runs.keys()):
@@ -405,11 +666,14 @@ def show_stats():
             param_str = f"{params[0]}/{total}"
             ms_str = f"{avgs[0]}ms"
 
-        print(f"  {model_key:<32} {n:>4} {route_str:>12} {param_str:>12} {ms_str:>10}", flush=True)
+        print(
+            f"  {model_key:<32} {n:>4} {route_str:>12} {param_str:>12} {ms_str:>10}",
+            flush=True,
+        )
 
     # Per-query breakdown for models with multiple runs
     print(f"\n{'='*90}", flush=True)
-    print(f"  PER-QUERY RELIABILITY (models with 2+ runs)", flush=True)
+    print("  PER-QUERY RELIABILITY (models with 2+ runs)", flush=True)
     print(f"{'='*90}", flush=True)
 
     for model_key in sorted(model_runs.keys()):
@@ -417,7 +681,6 @@ def show_stats():
         if len(runs) < 2:
             continue
         print(f"\n  {model_key} ({len(runs)} runs):", flush=True)
-        # Aggregate by category
         query_stats = defaultdict(lambda: {"pass": 0, "fail": 0})
         for run in runs:
             for q in run["queries"]:
@@ -431,7 +694,10 @@ def show_stats():
             total_q = s["pass"] + s["fail"]
             pct = (s["pass"] / total_q * 100) if total_q else 0
             bar = "#" * int(pct / 5) + "." * (20 - int(pct / 5))
-            print(f"    {cat:<24} {s['pass']:>2}/{total_q:<2} ({pct:>5.1f}%) [{bar}]", flush=True)
+            print(
+                f"    {cat:<24} {s['pass']:>2}/{total_q:<2} ({pct:>5.1f}%) [{bar}]",
+                flush=True,
+            )
 
 
 if __name__ == "__main__":

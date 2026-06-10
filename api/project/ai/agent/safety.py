@@ -454,6 +454,7 @@ def _user_messages(state: AgentState) -> list[BaseMessage]:
     return out
 
 
+# DEPRECATED: superseded by render_tool_prompt() — TODO M3-I2-07 supersession patch
 def _tool_catalog(tools: list[BaseTool]) -> str:
     """Build a compact ``name: description`` listing of the audited tools.
 
@@ -468,6 +469,7 @@ def _tool_catalog(tools: list[BaseTool]) -> str:
     return "\n".join(lines)
 
 
+# DEPRECATED: superseded by render_tool_prompt() — TODO M3-I2-07 supersession patch
 def _tool_system_prompt(tools: list[BaseTool]) -> str:
     """Build the system prompt the safety modes prepend to the user turn.
 
@@ -483,6 +485,132 @@ def _tool_system_prompt(tools: list[BaseTool]) -> str:
         "tool from the catalogue below and fill in its parameters.\n\n"
         + _tool_catalog(tools)
     )
+
+
+# --- Legacy render_tool_prompt routing-catalog wiring (M3-I2-01) -----------
+#
+# The M2-I2 safety-branch refactor regressed routing accuracy from the 10/14
+# baseline to 3/14 by advertising raw MCP registry tool names (e.g.
+# ``arkime:list_sessions``, ``opensearch:list_fields``,
+# ``netbox:lookup_device``) in place of the legacy routing shortcuts
+# (``arkime:open``, ``opensearch_dashboards:open``, ``netbox:search``,
+# ``unknown``). The model picked valid tools from the catalogue it saw; the
+# catalogue just didn't contain the shortcut targets the benchmark + ``/ask``
+# routes expect.
+#
+# M3-I2-01 reverts the system-prompt body to ``render_tool_prompt(...)``
+# from ``project.ai.llm.prompts`` (still importable; the legacy module was
+# preserved by M3-I1-06). The catalogs are instantiated lazily and cached
+# at module scope to avoid per-invocation cost.
+
+
+class _UIContext:
+    """Minimal UI-context shim matching the attributes ``render_tool_prompt``
+    introspects via ``getattr``/``hasattr``.
+
+    Mirrors the legacy ``UICtx`` helper (pre-langgraph benchmark) and the
+    ``_UIContext`` class still in :mod:`project.ai.mcp.malcolm_server`.
+    """
+
+    def __init__(self, surface: str | None):
+        self.current_tool = surface
+        self.dashboard_id = None
+        self.existing_filters: dict[str, Any] = {}
+        self.time_range_from = None
+        self.time_range_to = None
+
+
+# Cached catalog singletons. Instantiated on first call.
+_dashboard_catalog: Any = None
+_command_catalog: Any = None
+_prompt_catalog: Any = None
+_all_tool_names_cache: list[str] | None = None
+
+
+def _get_catalogs() -> tuple[Any, Any, Any, list[str]]:
+    """Lazily build + cache the catalog singletons used by the legacy
+    prompt builder. Returns (dashboard, command, prompt, all_tools_sorted).
+    """
+    global _dashboard_catalog, _command_catalog, _prompt_catalog, _all_tool_names_cache
+    if (
+        _dashboard_catalog is None
+        or _command_catalog is None
+        or _prompt_catalog is None
+        or _all_tool_names_cache is None
+    ):
+        from project.ai.config.commands import CommandCatalog
+        from project.ai.config.dashboards import DashboardCatalog
+        from project.ai.config.prompts import PromptCatalog
+
+        _dashboard_catalog = DashboardCatalog()
+        _command_catalog = CommandCatalog()
+        _prompt_catalog = PromptCatalog()
+
+        all_tools: set[str] = set()
+        for tools_for_verb in _command_catalog.verb_constraints().values():
+            all_tools.update(tools_for_verb)
+        _all_tool_names_cache = sorted(all_tools)
+    return (
+        _dashboard_catalog,
+        _command_catalog,
+        _prompt_catalog,
+        _all_tool_names_cache,
+    )
+
+
+def _surface_from_state(state: AgentState) -> str | None:
+    """Pull the UI surface name (e.g. ``"arkime"``, ``"opensearch_dashboards"``)
+    from the first user-facing message's ``additional_kwargs``.
+
+    The ``/ask`` route (see :mod:`project.ai.routes` ~L221) stashes
+    ``current_context`` (a dict containing ``surface``, ``dashboard_id``,
+    etc.) on the initial ``HumanMessage.additional_kwargs``. The benchmark
+    harness mirrors that convention.
+
+    Returns ``None`` when no surface is set — ``render_tool_prompt`` then
+    falls through to its generic mode (all tools, no current-surface
+    prelude).
+    """
+    msgs = getattr(state, "messages", None) or []
+    for msg in msgs:
+        if isinstance(msg, HumanMessage):
+            kwargs = getattr(msg, "additional_kwargs", None) or {}
+            ctx = kwargs.get("current_context") or {}
+            if isinstance(ctx, dict):
+                surface = ctx.get("surface")
+                if isinstance(surface, str) and surface:
+                    return surface
+            return None
+    return None
+
+
+def _render_safety_system_prompt(state: AgentState) -> str:
+    """Build the safety-branch system prompt via legacy routing catalog.
+
+    Threads the UI surface (when present) through ``render_tool_prompt``
+    so the LLM sees the surface-aware tool list — the same prompt shape
+    the pre-langgraph SafetyGate received. ``_SAFETY_SUFFIX`` is appended
+    for explicit prompt-injection defense in depth.
+    """
+    from project.ai.llm.prompts import render_tool_prompt
+
+    dashboard_catalog, command_catalog, prompt_catalog, all_tools = _get_catalogs()
+    surface = _surface_from_state(state)
+    if surface:
+        surface_tools = [t for t in all_tools if t.startswith(f"{surface}:")]
+        ui_context: _UIContext | None = _UIContext(surface)
+    else:
+        surface_tools = None
+        ui_context = None
+    body = render_tool_prompt(
+        dashboard_catalog=dashboard_catalog,
+        command_catalog=command_catalog,
+        prompt_catalog=prompt_catalog,
+        ui_context=ui_context,
+        surface_tools=surface_tools,
+        all_tools=all_tools,
+    )
+    return body + _SAFETY_SUFFIX
 
 
 def _ts_unparseable(reason: str) -> ToolSelection:
@@ -541,8 +669,11 @@ def _safety_single_impl(state: AgentState, config: RunnableConfig) -> dict[str, 
     models = _models_from_config(config)
     model = models.get("default") or models.get("router")
     model_lookup = _model_lookup_from_config(config)
-    tools = build_all_tools()
-    system_text = _tool_system_prompt(tools) + _SAFETY_SUFFIX
+    # M3-I2-01: use the legacy render_tool_prompt() routing catalog (with
+    # the routing-shortcut targets ``arkime:open``, ``opensearch_dashboards:open``,
+    # ``netbox:search``, ``unknown``) rather than the MCP-registry raw
+    # tool names. ``_SAFETY_SUFFIX`` is appended inside the helper.
+    system_text = _render_safety_system_prompt(state)
 
     prior_attempts = list(state.routing_attempts or [])
     selection: ToolSelection
