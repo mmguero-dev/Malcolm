@@ -62,6 +62,7 @@ from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
 from project.ai.agent.graph import compile_graph  # noqa: E402
 from project.ai.agent.selections import ToolSelection  # noqa: E402
 from project.ai.agent.state import AgentState  # noqa: E402
+from project.ai.agent.tracing import make_tracing_callback  # noqa: E402
 from project.ai.config.models.catalog import ModelCatalog  # noqa: E402
 
 
@@ -316,19 +317,28 @@ async def benchmark_model(
 
     safety_mode = "two_step" if mode == "two_step" else "single"
 
+    # Build the OTel span-callback once per benchmark run. ``make_tracing_callback``
+    # bootstraps ``init_tracer`` (idempotent — OS ``_bulk`` + optional Langfuse
+    # OTLP) and returns a ``LangGraphSpanCallbackHandler`` that emits one span
+    # per node entry/exit. When all tracing env vars are absent the underlying
+    # provider is a NoOp and the callback is cheap. Service name carries the
+    # model so multi-model runs separate cleanly in the traces UI.
+    tracing_cb = make_tracing_callback(service_name=f"malcolm-ai-bench-{model_name}")
+
     for i, (query, surface, expected, category) in enumerate(BENCHMARK_QUERIES):
         dbg(f"Query {i+1}/{len(BENCHMARK_QUERIES)}: '{query[:50]}' category={category}")
         effective_query = ("/no_think\n" + query) if no_think else query
         initial = _initial_state(effective_query, surface, safety_mode)
         thread_id = f"benchmark-{model_name}-{uuid.uuid4().hex[:10]}-{i:02d}"
         config = {
+            "callbacks": [tracing_cb],
             "configurable": {
                 "thread_id": thread_id,
                 "models": {
                     "router": router_chat_model,
                     "default": chat_model,
                 },
-            }
+            },
         }
 
         dbg(f"Invoking graph (thread_id={thread_id})...")
