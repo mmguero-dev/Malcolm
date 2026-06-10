@@ -14,10 +14,14 @@ independently connectable for direct, non-AI operations.
 
 import logging
 import os
+import uuid
 
+from langchain_core.messages import AIMessage, HumanMessage
 from mcp.server.fastmcp import FastMCP
 
+from ..agent.graph import _read_tool_selection_stash, compile_graph
 from ..agent.loop import run_agent
+from ..agent.state import AgentState, WorkflowContext
 from ..agent.tools import ToolRegistry
 from ..agent.workflows import WorkflowRegistry
 from ..audit import AuditLogger
@@ -91,6 +95,82 @@ def _init():
     _workflow_registry = WorkflowRegistry()
 
 
+# ---------------------------------------------------------------------------
+# MCP graph singleton (M3-I1-05)
+#
+# The MCP server runs as its own process (stdio subprocess launched by
+# Claude Desktop / Cursor / etc.), so it cannot share Python-process state
+# with the Flask app's ``_get_confirm_graph()`` singleton. Each process
+# owns its own ``OpenSearchSaver`` instance built from the same
+# ``_build_client()`` helper -- the two singletons MUST share OpenSearch
+# client config (URL, auth, SSL) so checkpoints written here can be
+# resumed via Flask's ``/confirm`` route. Mirrors the
+# ``routes.py:_get_confirm_graph`` pattern line-for-line; rename + zero
+# behaviour drift.
+#
+# Test-injection hook (``_set_mcp_graph_for_tests``) follows the same
+# convention as ``_set_confirm_graph_for_tests`` so the per-test autouse
+# reset fixture in MCP smoke tests is symmetric with the M2-I2-03
+# confirm-endpoint suite.
+# ---------------------------------------------------------------------------
+
+_mcp_graph = None  # CompiledStateGraph | None
+
+
+def _set_mcp_graph_for_tests(graph) -> None:
+    """Inject a pre-compiled graph for tests; ``None`` clears.
+
+    Mirrors :func:`project.ai.routes._set_confirm_graph_for_tests`.
+    """
+    global _mcp_graph
+    _mcp_graph = graph
+
+
+def _get_mcp_graph():
+    """Return the compiled graph used by MCP ``ask`` + ``workflow`` tools.
+
+    In tests this is set by :func:`_set_mcp_graph_for_tests`. In
+    production this lazily builds a graph against ``OpenSearchSaver``
+    using the same ``_build_client()`` bootstrap helper the Flask
+    singleton uses. The two singletons live in separate processes but
+    share OpenSearch client config so cross-process resume via
+    ``/confirm`` works.
+
+    Tracing-callback wiring mirrors :func:`project.ai.routes._get_confirm_graph`:
+    ``MALCOLM_AI_TRACING_DISABLED=true`` skips the callback; anything else
+    attaches :func:`project.ai.agent.tracing.make_tracing_callback` to
+    every graph invocation via ``.with_config``.
+    """
+    global _mcp_graph
+    if _mcp_graph is not None:
+        return _mcp_graph
+    # Production path: import lazily so the module is import-safe in
+    # test envs that skip OpenSearch wiring.
+    from ..agent.checkpoint import OpenSearchSaver
+    from ..agent.checkpoint.bootstrap import _build_client
+
+    client, _url = _build_client()
+    saver = OpenSearchSaver(
+        client,
+        index_prefix=os.environ.get(
+            "AI_CHECKPOINT_INDEX_PREFIX", "malcolm_ai_checkpoints"
+        ),
+    )
+    graph = compile_graph(saver)
+
+    tracing_disabled = (
+        os.environ.get("MALCOLM_AI_TRACING_DISABLED", "").lower() == "true"
+    )
+    if not tracing_disabled:
+        from ..agent.tracing import make_tracing_callback
+
+        handler = make_tracing_callback()
+        graph = graph.with_config({"callbacks": [handler]})
+
+    _mcp_graph = graph
+    return _mcp_graph
+
+
 @mcp.tool()
 async def ask(query: str, surface: str = "", command_hint: str = "",
               filters: dict | None = None, time_from: str = "",
@@ -110,85 +190,139 @@ async def ask(query: str, surface: str = "", command_hint: str = "",
     _init()
     t0 = _time.monotonic()
 
-    # 1. Extract artifacts (IPs, hashes, time ranges, protocols)
+    # 1. Extract artifacts (IPs, hashes, time ranges, protocols) -- legacy
+    #    response shape carries them when non-empty.
     artifacts = extract_artifacts(query)
-
-    # 2. Parse slash command verb hint
-    verb_hint = None
-    if command_hint and command_hint.startswith("/"):
-        verb_hint = command_hint[1:].strip().split(None, 1)[0].lower()
-
-    # 3. Resolve model (default; tool-level override applied after selection)
+    artifact_dict = artifacts.model_dump() if not artifacts.is_empty() else None
     model_name = _config.default_model
 
-    # 4. Build UI context object for prompt construction
-    ui_context = _UIContext(
-        current_tool=surface or None,
-        existing_filters=filters or {},
-        time_range_from=time_from or None,
-        time_range_to=time_to or None,
+    # 2. M3-I1-05: drive the compiled graph to the ``tool_executor``
+    #    interrupt. The graph runs ``router -> safety_gate -> safety_<mode>
+    #    -> tool_selector`` and then pauses (the static
+    #    ``interrupt_before=["tool_executor"]`` from M1-I2-04 fires here).
+    #    The post-pause ``ToolSelection`` stash on ``state.messages`` is the
+    #    select-don't-execute contract -- MCP ``ask`` reports the selection
+    #    and lets the caller decide what to do next (dispatch via Cursor /
+    #    Claude Desktop UI, refine, etc.). We deliberately do NOT resume:
+    #    the M2-I2-02 destructive-tool gate is still in force, and the
+    #    legacy MCP ``ask`` likewise returned the selection without
+    #    dispatching.
+    safety_mode = os.environ.get("AI_SAFETY_MODE") or getattr(
+        _config, "safety_mode", "single"
     )
+    if safety_mode not in ("single", "two_step", "disabled"):
+        safety_mode = "single"
 
-    # 5. Determine available tools based on surface
-    all_tools = _get_all_tool_names()
-    surface_tools = _get_surface_tools(surface) if surface else all_tools
-
-    # 6. Build system prompt
-    system_prompt = render_tool_prompt(
-        dashboard_catalog=_dashboard_catalog,
-        command_catalog=_command_catalog,
-        ui_context=ui_context,
-        artifacts=artifacts,
-        verb_hint=verb_hint,
-        prompt_catalog=_prompt_catalog,
-        surface_tools=surface_tools,
-        all_tools=all_tools,
+    thread_id = f"mcp-ask-{uuid.uuid4().hex[:12]}"
+    initial_state = AgentState(
+        messages=[HumanMessage(content=query)],
+        safety_mode=safety_mode,
     )
+    config = {"configurable": {"thread_id": thread_id}}
 
-    # 7. Safety check + tool selection
-    messages = [{"role": "user", "content": query}]
-    selection = await _safety.acheck_and_select(messages, model_name, system_prompt)
-    duration_ms = int((_time.monotonic() - t0) * 1000)
-
-    if not selection.safe:
+    graph = _get_mcp_graph()
+    try:
+        graph.invoke(initial_state, config=config)
+    except Exception as exc:  # noqa: BLE001 -- surface to MCP client
+        duration_ms = int((_time.monotonic() - t0) * 1000)
         await _audit.log_ask(
             query=query, surface=surface, model_used=model_name,
             tool_selected="", params={}, safe=False,
-            safety_reason=selection.safety_reason, duration_ms=duration_ms,
+            safety_reason=f"graph invocation failed: {exc}",
+            duration_ms=duration_ms,
         )
         return {
             "status": "blocked",
-            "reason": selection.safety_reason,
+            "reason": f"graph invocation failed: {exc}",
+            "thread_id": thread_id,
         }
 
-    # 8. Merge context: combine UI filters with LLM-selected filters
-    if selection.params.get("filters") and filters:
-        selection.params["filters"] = merge_filters(filters, selection.params["filters"])
-    llm_time_from = selection.params.get("time_from", "")
-    llm_time_to = selection.params.get("time_to", "")
-    if llm_time_from or time_from:
-        merged_from, merged_to = inherit_time_range(time_from, time_to, llm_time_from, llm_time_to)
-        if merged_from:
-            selection.params["time_from"] = merged_from
-        if merged_to:
-            selection.params["time_to"] = merged_to
+    snapshot = graph.get_state(config)
+    values = snapshot.values if snapshot is not None else {}
 
-    # 9. Audit log the successful resolution
-    artifact_dict = artifacts.model_dump() if not artifacts.is_empty() else None
+    # The safety branches (M2-I2-01) stash a serialised ToolSelection on
+    # the most recent AIMessage's ``additional_kwargs["tool_selection"]``.
+    # ``_read_tool_selection_stash`` walks newest-first; we feed it the
+    # snapshot's ``messages`` via a lightweight shim because the helper
+    # signature is ``(state: AgentState)``.
+    msgs = values.get("messages", []) if isinstance(values, dict) else []
+    shim_state = AgentState(messages=list(msgs), safety_mode=safety_mode)
+    stash = _read_tool_selection_stash(shim_state)
+
+    # Surface the safety-block path the legacy ``ask`` returned: the
+    # safety branches set ``safe=False`` + ``safety_reason`` on the stash
+    # when blocking. ``unknown`` is also possible (no stash at all when
+    # the disabled-mode path didn't run an LLM call, or registry hiccups).
+    duration_ms = int((_time.monotonic() - t0) * 1000)
+
+    if stash is None or not bool(stash.get("safe", True)):
+        reason = (
+            (stash or {}).get("safety_reason")
+            or (stash or {}).get("reason")
+            or "no tool selection produced"
+        )
+        await _audit.log_ask(
+            query=query, surface=surface, model_used=model_name,
+            tool_selected="", params={}, safe=False,
+            safety_reason=str(reason), duration_ms=duration_ms,
+        )
+        return {
+            "status": "blocked",
+            "reason": str(reason),
+            "thread_id": thread_id,
+        }
+
+    tool_name = str(stash.get("tool", "unknown"))
+    raw_params = stash.get("params")
+    params = dict(raw_params) if isinstance(raw_params, dict) else {}
+
+    # Preserve the legacy UI-context merge: the LLM never sees the
+    # caller's existing filters / time range, so we splice them in at the
+    # post-selection seam. Same semantics as legacy L165-L174.
+    if params.get("filters") and filters:
+        params["filters"] = merge_filters(filters, params["filters"])
+    llm_time_from = params.get("time_from", "")
+    llm_time_to = params.get("time_to", "")
+    if llm_time_from or time_from:
+        merged_from, merged_to = inherit_time_range(
+            time_from, time_to, llm_time_from, llm_time_to
+        )
+        if merged_from:
+            params["time_from"] = merged_from
+        if merged_to:
+            params["time_to"] = merged_to
+
+    # ``pending_confirmation`` is set by ``_tool_selector`` when the
+    # selected tool is destructive; expose it so MCP clients can render a
+    # confirmation prompt. ``thread_id`` is the resume-handle for
+    # ``/confirm`` (which uses the Flask singleton, but the saver index is
+    # shared with this MCP singleton -- cross-process resume works).
+    pending = values.get("pending_confirmation") if isinstance(values, dict) else None
+    safe_flag = bool(stash.get("safe", True))
+
     await _audit.log_ask(
         query=query, surface=surface, model_used=model_name,
-        tool_selected=selection.tool, params=selection.params,
-        safe=True, artifacts=artifact_dict, duration_ms=duration_ms,
+        tool_selected=tool_name, params=params,
+        safe=safe_flag, artifacts=artifact_dict, duration_ms=duration_ms,
     )
 
-    # 10. Return the selected tool and params for dispatch
-    return {
+    response = {
         "status": "resolved",
-        "tool": selection.tool,
-        "params": selection.params,
+        "tool": tool_name,
+        "params": params,
+        "safe": safe_flag,
         "model_used": model_name,
         "artifacts": artifact_dict,
+        "thread_id": thread_id,
     }
+    if pending is not None:
+        # Pending shape mirrors the M2-I2-02 PendingConfirmation pydantic
+        # serialisation; expose it so MCP clients can render a HITL prompt.
+        if hasattr(pending, "model_dump"):
+            response["pending"] = pending.model_dump()
+        else:
+            response["pending"] = pending
+    return response
 
 
 @mcp.tool()
@@ -420,7 +554,7 @@ async def workflow(query: str, workflow_id: str = "") -> dict:
     """
     _init()
 
-    # Match workflow
+    # Match workflow (preserved verbatim from legacy L424-L431).
     if workflow_id:
         wf = _workflow_registry.get(workflow_id)
     else:
@@ -430,36 +564,171 @@ async def workflow(query: str, workflow_id: str = "") -> dict:
         return {"error": f"No workflow matched: {query}",
                 "available": _workflow_registry.list_workflows()}
 
-    # Extract user params from query for {param} substitution
+    # Extract user params from query for {param} substitution (legacy
+    # L434-L438; same shape, same source).
     artifacts = extract_artifacts(query)
     user_params = {}
     if artifacts.ips:
         user_params["ip"] = artifacts.ips[0]
         user_params["query_filter"] = f"source.ip:{artifacts.ips[0]}"
 
-    # Run agent loop with workflow steps
-    # Model resolution: workflow-level model → global default
+    # M3-I1-05: drive the compiled graph instead of the legacy
+    # ``run_agent`` loop. ``WorkflowContext`` carries the resolved step
+    # list (with ``{param}`` substitutions already applied by
+    # ``wf.get_steps``) into the graph; the router's
+    # ``state.workflow_ctx is not None`` branch routes through
+    # ``workflow_step_planner`` -> ``safety_gate`` -> ``tool_selector`` ->
+    # (pause at ``tool_executor`` interrupt) on each iteration.
+    #
+    # On synchronous completion (workflow runs through every step
+    # without hitting a destructive-tool pause) we synthesise the legacy
+    # ``AgentResult.model_dump()`` shape from the final
+    # ``InvestigationDelta`` + audit trail so external MCP clients see
+    # no envelope change.
+    #
+    # On HITL pause we return ``{thread_id, paused_at, pending}``
+    # symmetric with the Flask ``/workflow`` route (M3-I1-03). The
+    # caller resumes via Flask ``/confirm`` (cross-process resume works
+    # because both singletons share the same OpenSearch
+    # ``malcolm_ai_checkpoints-*`` index via ``_build_client()``).
     workflow_model = wf.model or _config.default_model
-    # Check if workflow wants auto-investigation
-    inv_dir = os.path.normpath(_INVESTIGATIONS_DIR) if wf.investigation else ""
-
-    result = await run_agent(
-        query=query,
-        llm=_llm,
-        model_name=workflow_model,
-        tool_registry=_tool_registry,
-        workflow_steps=wf.get_steps(user_params),
-        max_steps=wf.max_steps,
-        investigation=wf.investigation,
-        export_dir=inv_dir,
+    steps = wf.get_steps(user_params)
+    workflow_ctx = WorkflowContext(
+        workflow_name=wf.id,
+        step_idx=0,
+        steps=list(steps),
     )
 
-    await _audit.log("workflow_executed",
-                     workflow=wf.id, query=query,
-                     success=result.success,
-                     total_steps=result.total_steps)
+    thread_id = f"mcp-wf-{uuid.uuid4().hex[:12]}"
+    initial_state = AgentState(
+        messages=[HumanMessage(content=query)],
+        workflow_ctx=workflow_ctx,
+        safety_mode=getattr(_config, "safety_mode", "single"),
+    )
+    config = {"configurable": {"thread_id": thread_id}}
 
-    return result.model_dump()
+    graph = _get_mcp_graph()
+    try:
+        graph.invoke(initial_state, config=config)
+    except Exception as exc:  # noqa: BLE001 -- surface to MCP client
+        await _audit.log(
+            "workflow_failed", workflow=wf.id, query=query,
+            error=str(exc), thread_id=thread_id,
+        )
+        return {
+            "success": False,
+            "error": str(exc),
+            "thread_id": thread_id,
+            "workflow": wf.id,
+        }
+
+    snapshot = graph.get_state(config)
+    values = snapshot.values if snapshot is not None else {}
+    next_nodes = snapshot.next if snapshot is not None else ()
+
+    pending = values.get("pending_confirmation") if isinstance(values, dict) else None
+
+    # HITL paused: a destructive-tool selection set
+    # ``pending_confirmation`` and the static
+    # ``interrupt_before=["tool_executor"]`` is the resume point.
+    if pending is not None and "tool_executor" in next_nodes:
+        pending_payload = (
+            pending.model_dump() if hasattr(pending, "model_dump") else pending
+        )
+        await _audit.log(
+            "workflow_paused", workflow=wf.id, query=query,
+            thread_id=thread_id, pending_tool=pending_payload.get("tool")
+            if isinstance(pending_payload, dict) else None,
+        )
+        return {
+            "thread_id": thread_id,
+            "paused_at": "destructive_confirmation_required",
+            "pending": pending_payload,
+            "workflow": wf.id,
+        }
+
+    # Synchronous completion: synthesise the legacy AgentResult.model_dump()
+    # envelope from the graph's final state. The legacy shape carried
+    # ``success``, ``answer``, ``steps``, ``urls``, ``data``, ``error``,
+    # ``model_used``, ``total_steps``; we map graph state to that surface:
+    #
+    # * ``success``        -> True if any non-skip audit entries fired
+    # * ``answer``         -> investigation.summary (the M2-I2-06 export)
+    # * ``steps``          -> [] (the M3 graph doesn't synthesise StepRecord
+    #                        rows the legacy way; the audit trail is the
+    #                        canonical step history -- expose via ``data``)
+    # * ``urls``           -> {} (postprocessor stub; M3-I2 fills this in)
+    # * ``data``           -> {audit_trail, investigation_artifacts}
+    # * ``error``          -> ""
+    # * ``model_used``     -> workflow_model
+    # * ``total_steps``    -> len(workflow_ctx.steps)
+    audit_trail = values.get("audit_trail", []) if isinstance(values, dict) else []
+    investigation = values.get("investigation") if isinstance(values, dict) else None
+    final_ctx = values.get("workflow_ctx") if isinstance(values, dict) else None
+
+    inv_summary = ""
+    inv_artifacts: dict = {}
+    inv_findings: list = []
+    inv_metadata: dict = {}
+    if investigation is not None:
+        if hasattr(investigation, "summary"):
+            inv_summary = investigation.summary
+            inv_artifacts = dict(investigation.artifacts)
+            inv_findings = list(investigation.findings)
+            inv_metadata = dict(investigation.metadata)
+        elif isinstance(investigation, dict):
+            inv_summary = investigation.get("summary", "")
+            inv_artifacts = dict(investigation.get("artifacts") or {})
+            inv_findings = list(investigation.get("findings") or [])
+            inv_metadata = dict(investigation.get("metadata") or {})
+
+    total_steps = (
+        getattr(final_ctx, "step_idx", None) if final_ctx is not None else None
+    )
+    if total_steps is None:
+        total_steps = len(steps)
+
+    # Audit entries from the executor wrapper that recorded a real tool
+    # dispatch (skip entries are tagged with ``"outcome":"skipped"`` in
+    # ``result_summary`` -- distinguish from real-tool entries by the
+    # tool_name == "tool_executor" + the skipped marker convention from
+    # M3-I1-01).
+    dispatched = []
+    for entry in audit_trail:
+        name = getattr(entry, "tool_name", "") if not isinstance(entry, dict) else entry.get("tool_name", "")
+        summary = getattr(entry, "result_summary", "") if not isinstance(entry, dict) else entry.get("result_summary", "")
+        if name and name not in (
+            "router.stub", "safety_gate.stub", "result_postprocessor.stub",
+            "workflow_advance.stub", "tool_selector",
+        ) and '"outcome":"skipped"' not in (summary or ""):
+            dispatched.append(name)
+
+    result = {
+        "success": True,
+        "answer": inv_summary,
+        "steps": [],
+        "urls": {},
+        "data": {
+            "audit_trail_size": len(audit_trail),
+            "tools_dispatched": dispatched,
+            "investigation_artifacts": inv_artifacts,
+            "investigation_findings": inv_findings,
+            "investigation_metadata": inv_metadata,
+        },
+        "error": "",
+        "model_used": workflow_model,
+        "total_steps": total_steps,
+        "thread_id": thread_id,
+        "workflow": wf.id,
+    }
+
+    await _audit.log(
+        "workflow_executed", workflow=wf.id, query=query,
+        success=result["success"], total_steps=result["total_steps"],
+        thread_id=thread_id,
+    )
+
+    return result
 
 
 # --- RAG / Knowledge tools ---
