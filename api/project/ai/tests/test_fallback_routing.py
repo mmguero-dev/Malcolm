@@ -43,7 +43,7 @@ from project.ai.agent.safety import (  # noqa: E402
 )
 from project.ai.agent.state import AgentState, RoutingAttempt  # noqa: E402
 from project.ai.config.models.catalog import ModelCatalog  # noqa: E402
-from project.ai.llm.safety import ToolSelection  # noqa: E402
+from project.ai.agent.selections import ToolSelection  # noqa: E402
 
 
 # ===========================================================================

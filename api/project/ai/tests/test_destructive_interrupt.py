@@ -61,7 +61,7 @@ from project.ai.agent.state import (  # noqa: E402
     InvestigationDelta,
     PendingConfirmation,
 )
-from project.ai.llm.safety import ToolSelection  # noqa: E402
+from project.ai.agent.selections import ToolSelection  # noqa: E402
 from project.ai.routes import ai_bp, _set_confirm_graph_for_tests  # noqa: E402
 
 

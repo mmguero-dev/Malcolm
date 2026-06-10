@@ -120,7 +120,7 @@ from project.ai.agent.workflow_executor import (  # noqa: E402
     enforce_allowlist,
 )
 from project.ai.agent.workflows import WorkflowRegistry  # noqa: E402
-from project.ai.llm.safety import ToolSelection  # noqa: E402
+from project.ai.agent.selections import ToolSelection  # noqa: E402
 
 
 # ===========================================================================

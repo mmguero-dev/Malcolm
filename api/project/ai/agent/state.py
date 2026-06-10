@@ -283,12 +283,12 @@ class AgentState(BaseModel):
     checkpoint replays, which is what turns LangGraph state into the
     Investigation IR substrate. Their real bodies land in M1-I1-06.
 
-    This class deliberately coexists with ``agent/models.py`` ``AgentState``
-    (the legacy mutable container used by the hand-rolled loop). The legacy
-    class is removed in M3 (P6.3); until then callers must import explicitly:
+    Canonical ``AgentState`` for the LangGraph rewrite. The legacy
+    mutable container that used to live in ``agent/models.py`` was deleted
+    by M3-I1-06 (proposal P6.3); this class is the sole ``AgentState``
+    in the tree:
 
-        from project.ai.agent.state import AgentState        # new (this file)
-        from project.ai.agent.models import AgentState       # legacy
+        from project.ai.agent.state import AgentState
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)

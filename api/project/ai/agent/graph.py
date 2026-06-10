@@ -62,7 +62,7 @@ from project.ai.agent.workflow_executor import (
     execute_step,
     export_investigation,
 )
-from project.ai.llm.safety import ToolSelection
+from project.ai.agent.selections import ToolSelection
 
 
 logger = logging.getLogger(__name__)

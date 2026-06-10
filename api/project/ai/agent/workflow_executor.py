@@ -142,8 +142,8 @@ from project.ai.agent.state import (
     InvestigationDelta,
     WorkflowContext,
 )
+from project.ai.agent.selections import ToolSelection
 from project.ai.agent.workflows import WorkflowRegistry
-from project.ai.llm.safety import ToolSelection
 
 
 __all__ = [
