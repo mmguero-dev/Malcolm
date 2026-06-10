@@ -22,6 +22,37 @@ Iterations executed against a specific SOP version record their compliance in th
 
 ---
 
+## [1.3] — 2026-06-10
+
+### Added
+
+Operator-recovery procedures codified, triggered by the M3-I1 → M3-I2 transition recovery in `prop-langgraph-0513-langgraph-migration`. v1.2 added the **preventive** discipline (operator-worktree-readonly rule, per-round exit check) for the worktree-divergence pitfall. v1.3 adds the **recovery procedures** that go alongside: what to do when the preventive measures didn't fire in time, or when other history-mutating operations are needed.
+
+- **Standard Procedure** new appendix §"Operator recovery patterns" between Common Pitfalls and Versioning. Sections:
+  - **Universal precondition: the safe pre-push window** — every recovery technique here is safe only when divergent commits haven't been pushed to a shared remote that consumers have pulled. The `git branch -vv | grep '<base>'` "ahead N" check tells you whether you're inside the safe window.
+  - **Pattern A — backup tags before any history mutation (always)** — tag affected branch tips with `backup/<branch>-pre-<operation>-<date>` before any rebase / reset / branch-delete. Local-only, zero cost, provides a stable handle for `git reset --hard backup/...` if recovery itself needs recovery.
+  - **Pattern B — Phase 5 `--ff-only` failed because base and integration diverged.** Diagnosis (`git merge-base` + `git log <branch>..<branch>` on both directions), and three sub-patterns: B.1 rebase recovery (the common case), B.2 non-rewriting merge-commit fallback (when safe pre-push window has closed), B.3 mixed-case handling (legitimate base-branch commits interleaved with misplaced ones).
+  - **Pattern C — operator discovers mid-round a commit landed in the wrong worktree.** Cherry-pick to integration + `reset --hard HEAD~N` on base. The cheapest recovery; the Phase 2 per-round exit check is designed to surface this so Pattern C kicks in instead of Pattern B at Phase 5.
+  - **Pattern D — recovering from a botched rebase.** `git rebase --abort` mid-rebase; `git reset --hard backup/<branch>-pre-rebase` if completed.
+  - **Pattern E — recovering an accidentally-deleted branch.** `git reflog` + `git branch <name> <sha>`; backup tags from Pattern A bypass entirely.
+  - **When recovery is not possible (escalation)** — divergent commits pushed and downstream-consumed; surface as SOP-improvement-backlog material so the SOP can learn.
+- **Standard Procedure** Common Pitfalls — the "Operator commits planning bullets on base instead of integration" row gets a cross-reference to § "Operator recovery patterns" Pattern B.
+- **Quick Reference** — new "Recovery patterns" table at the end with the 5 symptom → recovery rows mirroring the Standard Procedure appendix; universal precondition + universal first step (tag-before-mutating) callouts.
+- **Standard Procedure** footer `Current version:` line bumped to 1.3 with a one-sentence note about the M3-I1 trigger.
+
+### Changed
+
+- All four artifact `version:` frontmatter fields bumped from `"1.2"` to `"1.3"`.
+
+### Notes
+
+- v1.3 is **additive**: every iteration that began execution under v1.0/v1.1/v1.2 can complete under that version. The recovery procedures are operator-side patterns that apply identically regardless of the SOP version the iteration was authored under. New iterations starting after 2026-06-10 default to v1.3.
+- Worked example for Pattern B.1 is the M3-I1 → M3-I2 transition: 5 misplaced `planning(M3-I1-NN)` commits on `langchain-poc` were rebased onto `prop-langgraph-0513/M3-I1` (tip `4bed1ed8`); backup tags `backup/langchain-poc-pre-m3i1-rebase` and `backup/m3-i1-integration` preserved the pre-rebase state.
+- Recovery procedures are **operator** discipline, not subagent discipline. The subagent prompt template is unchanged in v1.3 except for the version-frontmatter bump for package consistency.
+- This release closes the loop the M3-I1 → M3-I2 session opened: v1.2 prevents the divergence going forward; v1.3 codifies the recovery if prevention misses. Both releases land same day (2026-06-10).
+
+---
+
 ## [1.2] — 2026-06-10
 
 ### Added

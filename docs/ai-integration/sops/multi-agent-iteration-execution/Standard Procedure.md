@@ -2,7 +2,7 @@
 title: Multi-Agent Iteration Execution — Standard Procedure
 type: note
 permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/standard-procedure
-version: "1.2"
+version: "1.3"
 tags:
 - standard-procedure
 - sop
@@ -452,7 +452,168 @@ If the iteration's per-issue subagent cost is high and the issues are independen
 | Subagent's verification passes against host environment but fails in production | The prompt didn't pin the runtime env. Add the production pin set to the prompt under "Resolved-for-you decisions" or a dedicated "Runtime environment" section; subagents must resolve dependencies against that set, not the operator's host. |
 | Operator-environment edits mixed into a subagent's feature commit | Reserve operator-env edits (docker overlays, lock files, generated configs) for separate `infra:` / `chore:` commits on the base branch BEFORE fan-out, or forward-merged into the integration branch mid-execution. See Phase 1 step 7. |
 | Stale line-range citations in subagent prompts send the subagent to wrong code | Verify each `:L<start>-L<end>` reference against the cited file before pasting into the prompt (Phase 1 step 9). If the planning file is mutable, fix the planning file too; if frozen at a review SHA, raise a supersession-patch entry. |
-| Operator commits planning bullets (or any other commit) on the base branch instead of the integration branch | Phase 5 `--ff-only` will fail because the base branch has diverged from the integration branch. Recovery requires a rebase of base onto integration — only safe pre-push, single-developer state. Lock the rule in Worktree etiquette (operator worktree is read-only between Phase 1 and Phase 5) and Phase 2 step 6 (the `-C <integration-worktree>` path is load-bearing). Run the Phase 2 exit-criteria check (`git log <base>..HEAD --oneline` empty on the operator worktree) after every round to catch it inside the same session. |
+| Operator commits planning bullets (or any other commit) on the base branch instead of the integration branch | Phase 5 `--ff-only` will fail because the base branch has diverged from the integration branch. Recovery requires a rebase of base onto integration — only safe pre-push, single-developer state. Lock the rule in Worktree etiquette (operator worktree is read-only between Phase 1 and Phase 5) and Phase 2 step 6 (the `-C <integration-worktree>` path is load-bearing). Run the Phase 2 exit-criteria check (`git log <base>..HEAD --oneline` empty on the operator worktree) after every round to catch it inside the same session. See § "Operator recovery patterns" below for the rebase recovery procedure. |
+
+---
+
+## Operator recovery patterns
+
+This section codifies recovery techniques the operator may need when something goes wrong mid-execution. These are not happy-path procedures — they're the "you've discovered the problem; here's how to back out cleanly" companion to the Common Pitfalls table above.
+
+### Universal precondition: the safe pre-push window
+
+Every recovery technique here is **safe only when the divergent commits have NOT yet been pushed to a shared remote that other clients have pulled from**. Once a divergent commit has been pulled by another working tree (CI, a teammate's clone, a second worktree on another machine), rewriting history (rebase, reset, force-push) breaks that downstream.
+
+The safe pre-push window check:
+
+```bash
+git -C <operator-worktree> branch -vv | grep '<base-branch>'
+# Look for: "[origin/<base-branch>: ahead N]" — N is the count of unpushed commits.
+# If "ahead 0" or no upstream tracking listed, you're past the safe window;
+# the divergent commits are public. Stop. Use a non-rewriting recovery
+# (merge commit) instead of rebase.
+```
+
+If the unpushed-ahead count covers ALL the divergent commits, rebase is safe. If even one divergent commit has been pushed, treat the divergent state as public and pick a non-rewriting recovery path.
+
+### Pattern A — backup tags before any history mutation (always)
+
+Before any rebase, reset --hard, branch -D, or other history-mutating command, tag the affected branch tips so you can recover the original state if the mutation goes wrong:
+
+```bash
+git tag backup/<base-branch>-pre-<operation>-<date>  <base-branch>
+git tag backup/<integration-branch>                   <integration-branch>
+# Verify the tags landed:
+git tag -l 'backup/*'
+```
+
+Backup tags are local-only by default (unless explicitly pushed); they cost nothing and provide a stable handle for `git reset --hard backup/...` if the mutation produces unexpected state. Keep them through the end of the iteration; remove them in Phase 5 cleanup once the integration is known-good.
+
+The tag namespace `backup/<branch>-pre-<operation>-<date>` is suggested for readability. Mid-recovery `git tag -l 'backup/*'` should clearly show "what state am I trying to preserve?"
+
+### Pattern B — Phase 5 `--ff-only` failed because base and integration diverged
+
+**Symptom:** `git merge --ff-only <initiative>/M<X>-I<Y>` in the operator worktree returns:
+
+```
+fatal: Not possible to fast-forward, aborting.
+```
+
+The base branch has commits that aren't on the integration branch, AND the integration branch has commits that aren't on the base. This is the M3-I1 failure mode codified in SOP v1.2's Common Pitfalls table.
+
+**Diagnosis:**
+
+```bash
+git merge-base <base-branch> <integration-branch>
+# Returns the common ancestor SHA. Then:
+git log --oneline <integration-branch>..<base-branch>  # commits on base not on integration
+git log --oneline <base-branch>..<integration-branch>  # commits on integration not on base
+```
+
+If the base-only commits are **operator commits that should have been on the integration branch** (per the Phase 2 step 6 rule — most often planning-outcome bullets the operator committed in the wrong worktree), proceed with rebase recovery (Pattern B.1). If the base-only commits are LEGITIMATE base-branch work (a hotfix, an out-of-band SOP re-vendor, an `infra:` prep commit landed mid-iteration), recovery may need to combine with cherry-picks or a more careful rebase — see Pattern B.3.
+
+#### Pattern B.1 — rebase base onto integration (the common case)
+
+When the base-only commits are misplaced planning commits (the canonical M3-I1 failure mode):
+
+```bash
+# 1. Safety: verify the safe pre-push window
+git -C <operator-worktree> branch -vv | grep '<base-branch>'   # see "ahead N"
+# 2. Safety: tag both branch tips
+git tag backup/<base-branch>-pre-rebase            <base-branch>
+git tag backup/<integration-branch>                <integration-branch>
+# 3. From the operator worktree (currently on the base branch):
+git rebase <integration-branch>
+# 4. Verify result
+git log --oneline -10                              # base now has integration commits + replayed base commits on top
+git merge-base --is-ancestor <integration-branch> HEAD && echo "OK: integration tip is in base ancestry"
+# 5. The original base commit SHAs are NOW stale; the replayed commits have new SHAs.
+#    Reflog and backup/<base>-pre-rebase preserve the originals if recovery itself needs recovery.
+```
+
+After rebase, the base branch contains the full integration work + the misplaced planning commits replayed on top (with new SHAs). The integration branch itself is unchanged; it can be pruned per Phase 5 normally.
+
+**Worked example** (M3-I1 → M3-I2 transition, 2026-06-10): 5 misplaced `planning(M3-I1-NN)` commits on `langchain-poc` (originals `4577228b 9124e14a a8c635f6 b0906d84 0444af2c 52a55b1a`-ish) were rebased onto `prop-langgraph-0513/M3-I1` (tip `4bed1ed8`). Replayed commits got new SHAs (`9124e14a a8c635f6 b0906d84 0444af2c 52a55b1a`). Backup tags `backup/langchain-poc-pre-m3i1-rebase` and `backup/m3-i1-integration` preserved the pre-rebase state through the rest of the session. The integration branch was then pruned per Phase 5; the base branch's reflog still contains the originals if needed.
+
+#### Pattern B.2 — non-rewriting fallback: merge commit
+
+When the safe pre-push window has closed (divergent commits already pushed to a shared remote that consumers have pulled), or when the operator prefers preserving original SHAs:
+
+```bash
+git merge <integration-branch>                     # produces a real merge commit
+# OR, with an explicit message:
+git merge <integration-branch> -m "Merge <initiative>/M<X>-I<Y> into <base-branch>"
+```
+
+This deviates from the M1/M2 "Fast-forward" reflog pattern but preserves every original SHA. The merge commit is permanent in history; future readers will see the branching topology rather than a clean linear advance. Use this when rewriting history is genuinely unsafe.
+
+#### Pattern B.3 — mixed case: legitimate base-branch commits interleaved with misplaced ones
+
+When the base-only commits include both (a) legitimate base-branch work (e.g., an out-of-band SOP re-vendor, an `infra:` hotfix on the base branch) AND (b) misplaced planning commits, simple rebase still works but the result mixes the two. Two options:
+
+- **B.3.a — accept the mix.** Rebase as in B.1. The resulting base branch has both kinds of commits replayed on top of the integration branch. Audit history shows the mix but the result is correct.
+- **B.3.b — separate via interactive rebase or cherry-pick.** More invasive. Cherry-pick the misplaced planning commits onto the integration branch first; then rebase the base branch onto the new integration tip; the legitimate base-branch commits stay on the base, misplaced ones are absorbed into the integration. Avoid unless the planning record genuinely needs to live on the integration branch's history.
+
+In practice, B.3.a is usually fine — the planning commits' message prefixes (e.g., `planning(M<X>-I<Y>-NN)`) and the legitimate commits' prefixes (e.g., `docs(sops):`, `infra:`) self-document the mix in `git log`.
+
+### Pattern C — operator discovers mid-round that a commit landed in the wrong worktree
+
+**Symptom:** during Phase 2, the operator runs the per-round exit check `git -C <operator-worktree> log <base-branch>..HEAD --oneline` and it returns a commit (or commits) that should have been on the integration branch.
+
+**Recovery (in-session):**
+
+```bash
+# 1. Identify the misplaced commit(s)
+git -C <operator-worktree> log <base-branch>..HEAD --oneline
+# 2. Tag the current state for safety
+git tag backup/<base-branch>-pre-fix-misplaced <base-branch>
+# 3. Cherry-pick the misplaced commit(s) onto the integration branch
+git -C ../<repo>-m<X>-i<Y> cherry-pick <sha-of-misplaced-commit>
+# 4. Reset the base branch to drop the misplaced commit(s) — pre-push only
+git -C <operator-worktree> reset --hard HEAD~N    # N = number of misplaced commits
+# 5. Verify
+git -C <operator-worktree> log <base-branch>..HEAD --oneline  # should now be empty
+git -C ../<repo>-m<X>-i<Y> log --oneline -3                   # integration has the cherry-picked commits
+```
+
+This is the cheapest recovery — catching the misplacement inside the same session, before further commits accumulate downstream. The Phase 2 exit-criteria check (SOP v1.2) is designed to surface this so Pattern C kicks in instead of Pattern B at Phase 5.
+
+### Pattern D — recovering from a botched rebase
+
+If a rebase (Pattern B.1) produces unexpected conflicts or a result that looks wrong:
+
+```bash
+git rebase --abort                                 # if mid-rebase
+# OR if rebase already completed:
+git reset --hard backup/<base-branch>-pre-rebase   # restore from backup tag
+```
+
+The backup tag from Pattern A is the recovery handle. Without it, `git reflog` is the fallback — slower but works.
+
+### Pattern E — recovering an accidentally-deleted branch
+
+If `git branch -D <branch>` or `git branch -d <branch>` was run on a branch that turned out to still be needed:
+
+```bash
+# 1. Look up the deleted branch's tip in reflog:
+git reflog | grep -E '<branch>|Branch:' | head -10
+# 2. Or use git fsck if the reflog is stale:
+git fsck --lost-found
+# 3. Re-create the branch at the recovered SHA:
+git branch <branch> <sha>
+```
+
+Backup tags (Pattern A) on branches you're about to delete bypass this entirely; tag first, then delete.
+
+### When recovery is not possible (escalation)
+
+If the divergent commits have been pushed to a shared remote AND consumers have pulled them, OR if the recovery surface includes commits the operator can't reproduce (e.g., interactive merge resolutions that were lost), the situation may require:
+
+- Coordinating with downstream consumers to drop their local copies of the divergent commits.
+- Accepting the deviation as permanent and documenting it in the iteration's execution-outcome record (the SOP's intent was X, the landed reality is Y, recovery to X was infeasible).
+- In the worst case, fast-forwarding the integration branch to the divergent base branch (treating the divergence as the new canonical history). This breaks the SOP's "integration branch advances base via `--ff-only`" invariant but may be the only option.
+
+Escalations of this kind are SOP-improvement-backlog material — surface them per the [authoring-guide](../sop-improvement-backlog/authoring-guide.md) so the SOP can learn from the failure mode.
 
 ---
 
@@ -462,7 +623,7 @@ This SOP is versioned at the package level (see `CHANGELOG.md`). All artifacts i
 
 Full machine-readable changelog: [[ai-brain/meta/procedures/multi-agent-iteration-execution/changelog]].
 
-Current version: **1.2** (2026-06-10; worktree-discipline tightening surfaced by `prop-langgraph-0513` M3-I1 execution — planning commits during Phase 2 must land in the integration worktree, not the operator worktree, or Phase 5's `--ff-only` invariant breaks. See CHANGELOG entry).
+Current version: **1.3** (2026-06-10; added the "Operator recovery patterns" appendix codifying backup-tags-before-history-mutation, the safe-pre-push window check, the rebase-recovery procedure for divergent base ↔ integration branches, and the in-round cherry-pick recovery. Triggered by the M3-I1 → M3-I2 transition rebase recovery in `prop-langgraph-0513`. See CHANGELOG entry).
 
 ---
 

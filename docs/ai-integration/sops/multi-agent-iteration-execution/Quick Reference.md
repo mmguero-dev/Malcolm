@@ -2,7 +2,7 @@
 title: Multi-Agent Iteration Execution — Quick Reference
 type: note
 permalink: ai-brain/meta/procedures/multi-agent-iteration-execution/quick-reference
-version: "1.2"
+version: "1.3"
 tags:
 - quick-reference
 - sop
@@ -196,5 +196,19 @@ Operator runs these in Phase 3 and updates the completion checklist.
 - No per-issue feature branches remain.
 - Only the operator worktree exists.
 - User has received the recap.
+
+## Recovery patterns (when something goes wrong)
+
+| Symptom | Recovery |
+|---------|----------|
+| Phase 5 `--ff-only` fails (base ↔ integration diverged) | Tag both branch tips (`backup/<branch>-pre-rebase`), rebase base onto integration. Pre-push only. See Standard Procedure § "Operator recovery patterns" Pattern B. |
+| Per-round exit check shows commits on operator worktree | Cherry-pick the misplaced commit(s) onto integration, then `reset --hard HEAD~N` on the base branch. Pattern C. |
+| Botched rebase | `git rebase --abort` (if mid-rebase) or `git reset --hard backup/<branch>-pre-rebase` (if completed). Pattern D. |
+| Accidentally-deleted branch | `git reflog` to find the SHA, `git branch <name> <sha>` to recreate. Patterns A (backup tags) bypass entirely. |
+| Divergent commits already pushed to shared remote | Rebase is unsafe. Use non-rewriting merge commit (Pattern B.2) or accept the deviation and document. |
+
+**Universal precondition:** all rebase / reset / branch-delete recovery is safe only in the pre-push window (`git branch -vv | grep '<base>'` shows "ahead N" — N covers all divergent commits). Past that window, rewriting history breaks downstream consumers.
+
+**Universal first step before any history mutation:** tag the current state (`git tag backup/<branch>-pre-<operation>-<date>`). Costs nothing; provides a stable handle if recovery itself needs recovery.
 
 **Full Details:** [[ai-brain/meta/procedures/multi-agent-iteration-execution/standard-procedure]].
