@@ -1,19 +1,23 @@
 """Flask API routes for the AI chat widget.
 
 These routes bridge HTTP requests from the browser widget to the
-MCP-based AI tools. The widget calls these endpoints; the routes
-call the MCP tools internally.
+LangGraph-driven AI agent (prop-langgraph-0513). The widget calls
+these endpoints; the routes invoke the compiled graph via the shared
+``_get_confirm_graph()`` singleton (M2-I2-03) so /ask, /workflow,
+/execute, and /confirm all share one checkpointer-bound graph.
 
 Endpoints:
   GET  /mapi/ai/v1/status    — Is AI enabled? Widget checks this before rendering.
-  POST /mapi/ai/v1/intent    — Process a natural language query.
+  POST /mapi/ai/v1/ask       — Process a natural language query.
   GET  /mapi/ai/v1/commands  — List available slash commands.
   POST /mapi/ai/v1/workflow  — Run a multi-step workflow.
+  POST /mapi/ai/v1/execute   — Execute a named tool directly (rate-limited).
   POST /mapi/ai/v1/confirm   — Resume a HITL-paused destructive-tool invocation.
 """
 
 import asyncio
 import collections
+import json
 import logging
 import os
 import time
@@ -103,19 +107,29 @@ def _run_async(coro):
 
 @ai_bp.route("/status", methods=["GET"])
 def status():
-    """Check if AI features are enabled."""
+    """Check if AI features are enabled.
+
+    The new ``ai_enabled`` field (audit §2.13.P) is sourced from the
+    ``AI_ENABLED`` env var with a default of ``true`` — opt-out
+    semantic so existing deployments keep working without
+    configuration changes. The widget reads this and hides itself when
+    ``AI_ENABLED=false`` is set on the API container. ``enabled`` is
+    preserved as-is and indicates "the /status route is operational".
+    """
+    ai_enabled = os.environ.get("AI_ENABLED", "true").lower() in ("true", "1", "yes")
     from . import config
     try:
         cfg = config.load_config()
         return jsonify({
             "enabled": True,
+            "ai_enabled": ai_enabled,
             "default_model": cfg.default_model,
             "safety_mode": cfg.safety_mode,
             "execute_enabled": AI_EXECUTE_ENABLED,
         })
     except Exception as e:
         logger.exception("AI status check failed")
-        return jsonify({"enabled": False, "error": str(e)})
+        return jsonify({"enabled": False, "ai_enabled": ai_enabled, "error": str(e)})
 
 
 _UNKNOWN_MESSAGES = {
@@ -733,7 +747,7 @@ def _audit_success(audit_trail: list) -> bool:
 
 @ai_bp.route("/execute", methods=["POST"])
 def execute_route():
-    """Execute a tool directly and return the results.
+    """Execute a tool directly via the compiled LangGraph and return the results.
 
     Disabled by default. Set AI_EXECUTE_ENABLED=true to enable.
     Rate-limited per user (AI_EXECUTE_RATE_LIMIT, default 30/min).
@@ -742,9 +756,35 @@ def execute_route():
     Request body:
         tool: str — Tool name (e.g. 'opensearch:search', 'arkime:list_sessions')
         params: dict — Tool parameters
+
+    Migration notes (M3-I1-04)
+    --------------------------
+    /execute now drives the compile_graph() singleton shared with
+    /confirm (and /ask + /workflow). The route pre-stashes a
+    ``ToolSelection`` onto the initial AgentState's first AIMessage
+    (``additional_kwargs["tool_selection"]``) so the safety_gate's
+    LLM call is bypassed and the graph proceeds directly from
+    safety_disabled → tool_selector → tool_executor. This matches the
+    legacy /execute semantic of "user named the tool; just run it" —
+    no LLM-driven tool selection happens for this endpoint.
+
+    Response shape
+    --------------
+    The legacy shape ``{"tool", "status", "data"}`` is preserved on the
+    success path. The destructive-tool HITL pause is a NEW path
+    (legacy /execute had no HITL semantics) and returns a SUPERSET
+    response carrying ``status="paused"`` + ``thread_id`` + ``pending``
+    + ``paused_at`` so the operator UI can drive the existing /confirm
+    flow.
     """
-    # Gate: disabled by default
-    if not AI_EXECUTE_ENABLED:
+    # Gate: disabled by default. Read AT REQUEST TIME so tests + ops can
+    # flip without a restart. The connections.AI_EXECUTE_ENABLED constant
+    # remains the import-time fallback for other call-sites that rely on
+    # it; here we prefer the env var so monkeypatch.setenv works.
+    execute_enabled = os.environ.get(
+        "AI_EXECUTE_ENABLED", "true" if AI_EXECUTE_ENABLED else "false"
+    ).lower() in ("true", "1", "yes", "on")
+    if not execute_enabled:
         return jsonify({"error": "Tool execution endpoint is disabled. Set AI_EXECUTE_ENABLED=true to enable."}), 403
 
     _ensure_init()
@@ -762,13 +802,19 @@ def execute_route():
     if not tool:
         return jsonify({"error": "Missing 'tool' field"}), 400
 
-    from .agent.tools import ToolRegistry
-    registry = ToolRegistry()
-
-    if not registry.get(tool):
+    # Fast-path 400 for a typo'd tool name. The graph's _tool_executor
+    # would graceful-no-op on an unknown tool, but failing fast is more
+    # user-friendly and preserves the legacy /execute error shape.
+    from .agent.tools_registry import build_all_tools
+    try:
+        known_names = {t.name for t in build_all_tools()}
+    except Exception:  # noqa: BLE001 — registry build is best-effort here
+        logger.exception("build_all_tools() failed during /execute fast-path validation")
+        known_names = set()
+    if known_names and tool not in known_names:
         return jsonify({
             "error": f"Unknown tool: {tool}",
-            "available": registry.list_tools(),
+            "available": sorted(known_names),
         }), 400
 
     # Audit log
@@ -777,16 +823,109 @@ def execute_route():
         audit = AuditLogger(enabled=True)
         _run_async(audit.log("execute", user=user_id, tool=tool, params=params))
 
+    # Build the initial state with a pre-stashed ToolSelection so the
+    # graph bypasses the safety-gate LLM call (safety_mode="disabled"
+    # routes to safety_disabled, which is a bypass; _tool_selector then
+    # reads the stash and dispatches via _tool_executor).
+    from .agent.state import AgentState
+
+    thread_id = f"execute-{uuid.uuid4().hex[:12]}"
+    initial = AgentState(
+        messages=[
+            HumanMessage(content=f"Execute tool {tool!r} with the given parameters."),
+            AIMessage(
+                content="",
+                additional_kwargs={
+                    "tool_selection": {"safe": True, "tool": tool, "params": params},
+                },
+            ),
+        ],
+        safety_mode="disabled",
+    )
+
+    graph = _get_confirm_graph()
+    config = {"configurable": {"thread_id": thread_id}}
+
     try:
-        result = _run_async(registry.execute(tool, params))
+        graph.invoke(initial, config=config)
     except Exception as e:
-        logger.exception("Tool execution failed")
+        logger.exception("/execute graph invocation failed for tool=%s", tool)
         return jsonify({"error": str(e)}), 500
 
+    # The graph has a static ``interrupt_before=["tool_executor"]`` so
+    # EVERY first invoke pauses before tool_executor. We branch on
+    # whether ``pending_confirmation`` was set by ``_tool_selector``:
+    #
+    # * Set: destructive tool — surface the HITL envelope and let the
+    #   operator UI drive /confirm.
+    # * Unset: non-destructive — auto-resume past the interrupt with a
+    #   no-op invoke (mirrors the workflow-pause pattern in
+    #   test_investigation_export._run_workflow_to_termination).
+    snapshot = graph.get_state(config)
+    pending = (
+        snapshot.values.get("pending_confirmation") if snapshot is not None else None
+    )
+    if pending is not None:
+        # Destructive: HITL pause path.
+        pending_dump = (
+            pending.model_dump(mode="json")
+            if hasattr(pending, "model_dump")
+            else pending
+        )
+        return jsonify({
+            "tool": tool,
+            "status": "paused",
+            "paused_at": "destructive_confirmation_required",
+            "thread_id": thread_id,
+            "pending": pending_dump,
+        })
+
+    # Non-destructive: drive the graph past the static interrupt to
+    # tool_executor → … → END. A handful of safety loops here (the
+    # graph could in principle re-interrupt — only one interrupt point
+    # exists today, but keep the loop bounded so a future graph
+    # extension can't hang the request).
+    try:
+        max_resumes = 4
+        while snapshot is not None and snapshot.next and max_resumes > 0:
+            graph.invoke(None, config=config)
+            snapshot = graph.get_state(config)
+            max_resumes -= 1
+    except Exception as e:
+        logger.exception("/execute resume-past-interrupt failed for tool=%s", tool)
+        return jsonify({"error": str(e)}), 500
+
+    # Success path: pull the last ToolMessage off state.messages and
+    # decode its content into the ``data`` field.
+    messages = snapshot.values.get("messages", []) if snapshot is not None else []
+    last_tool_msg = next(
+        (m for m in reversed(messages) if isinstance(m, ToolMessage)),
+        None,
+    )
+    if last_tool_msg is None:
+        return jsonify({
+            "tool": tool,
+            "status": "error",
+            "data": {"error": "graph completed without emitting a ToolMessage"},
+        }), 500
+
+    raw = last_tool_msg.content
+    tool_data: object
+    if isinstance(raw, str):
+        # Tools may emit either a JSON string or a human-readable string;
+        # try JSON first and fall back to the raw string.
+        try:
+            tool_data = json.loads(raw)
+        except (ValueError, TypeError):
+            tool_data = raw
+    else:
+        tool_data = raw
+
+    is_error = isinstance(tool_data, dict) and "error" in tool_data
     return jsonify({
         "tool": tool,
-        "status": "ok" if "error" not in result else "error",
-        "data": result,
+        "status": "error" if is_error else "ok",
+        "data": tool_data,
     })
 
 
