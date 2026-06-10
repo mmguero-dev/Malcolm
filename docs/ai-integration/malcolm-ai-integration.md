@@ -507,6 +507,8 @@ External agents can also BUILD workflows: connect via MCP, use the raw tools to 
 
 ### Key architectural decisions
 
+> **Status (2026-05-13)**: this rejection is being **reversed** by `prop-langgraph-0513` (`docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`) and ADR-007 (`docs/adr/007-langgraph-orchestrator.md`). The reasoning here is preserved for historical context and as the seed of the R-override risk; see the new proposal's Risks section for how that risk is mitigated.
+
 - **LangChain/LangGraph rejected.** Tested live — phi4 doesn't support Ollama's native tool-calling API, and llama3.1:8b can't chain multi-step reliably. The hand-rolled agent loop uses `any-llm` + `response_format=Pydantic` for structured output, which works with all models.
 - **Service MCPs are API bridges, not AI.** No LLM involvement. They translate MCP tool calls to REST API calls against Arkime, OpenSearch, etc.
 - **Malcolm MCP is the AI orchestrator.** It's the only MCP server that calls the LLM. External agents connect here for AI-assisted operations.

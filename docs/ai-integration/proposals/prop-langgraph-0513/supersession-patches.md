@@ -2,7 +2,9 @@
 
 **Companion to**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`
 **SOP**: research-and-proposal-authoring v1.2 — Phase 7 deliverable
-**Date**: 2026-05-13
+**Date**: 2026-05-13 (last applied: 2026-06-10, M3-I2-07)
+
+> **Applied (2026-06-10, M3-I2-07)**: Patches 1–6 + 8–14 landed in a single commit (`0ae7fd48`). Patch 7 was superseded by Patch 11 and not applied. See the Exit-criteria block at the bottom for per-patch landing status; the per-section bodies below are preserved verbatim as the historical authoring record.
 
 This file lists every upstream document that the LangGraph migration proposal supersedes, modifies, or deletes. Each entry specifies the exact change and a chosen land path. All six entries land via **Same MR as the new proposal** unless otherwise noted — there are no sibling proposals in flight to coordinate with.
 
@@ -332,7 +334,7 @@ Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execut
 - [x] Audit findings F3, F4 applied as optional polish (2 informational)
 - [x] Supersession patches enumerated with land paths (6 entries, all "Same MR" — patches 1–6)
 - [x] No substantive content changes since audit → no re-audit required
-- [ ] Patches actually applied at MR commit time (deferred to Phase 8 stabilization + MR creation)
-- [ ] Patches 7–10 (M1-execution-discovered) folded into proposal text at next revision
-- [ ] Patch 11 (M2-I1-03 execution-discovered, supersedes Patch 7) folded into proposal text at next revision
-- [ ] Patches 12–14 (M2 Phase 3 deferred-verification discoveries) folded into proposal text at next revision
+- [x] Patches actually applied at MR commit time — applied 2026-06-10 in M3-I2-07 (commit `559d1510`)
+- [x] Patches 8–10 (M1-execution-discovered) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`) — Patch 7 superseded by Patch 11 (not applied); Patch 9 `workflow_step_planner → safety_gate` ratified per M2-I2-01 landing
+- [x] Patch 11 (M2-I1-03 execution-discovered, supersedes Patch 7) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`)
+- [x] Patches 12–14 (M2 Phase 3 deferred-verification discoveries) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`)

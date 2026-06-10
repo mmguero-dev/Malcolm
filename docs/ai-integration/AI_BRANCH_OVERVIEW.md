@@ -293,7 +293,7 @@ All service URLs, auth, and SSL config in one place. Used by audit, RAG, agent t
 
 ## What's NOT Here
 
-- **No LangChain/LangGraph** — Hand-rolled agent loop, simpler and controllable
+- ~~**No LangChain/LangGraph** — Hand-rolled agent loop, simpler and controllable~~ *(historical — superseded by `prop-langgraph-0513` on 2026-05-13; the hand-rolled loop is being replaced with an idiomatic LangGraph `StateGraph` per `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md` and `docs/adr/007-langgraph-orchestrator.md`.)*
 - **No session memory** — Stateless API, widget scrapes context from URL
 - **No custom service MCPs** — Use official external MCPs for Arkime/OpenSearch/NetBox
 - **No Shadow DOM** (yet) — Widget injects CSS directly for Playwright testing. Shadow DOM planned for production CSS isolation.

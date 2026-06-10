@@ -454,7 +454,13 @@ def _user_messages(state: AgentState) -> list[BaseMessage]:
     return out
 
 
-# DEPRECATED: superseded by render_tool_prompt() — TODO M3-I2-07 supersession patch
+# NOTE: ``_tool_catalog`` is retained for the legacy ``_safety_two_step_impl``
+# routing path (see line ~847). Its previous companion ``_tool_system_prompt``
+# was removed in M3-I2-07 — it had no remaining callers after ``_safety_single_impl``
+# was rewired to ``render_tool_prompt(...)`` in M3-I2-01. Removing
+# ``_tool_catalog`` is blocked on the still-pending rewire of
+# ``_safety_two_step_impl`` to ``render_tool_prompt(...)`` (Patch-15/16
+# candidate surfaced from M3-I2-07).
 def _tool_catalog(tools: list[BaseTool]) -> str:
     """Build a compact ``name: description`` listing of the audited tools.
 
@@ -467,24 +473,6 @@ def _tool_catalog(tools: list[BaseTool]) -> str:
         desc = (t.description or "").splitlines()[0].strip() if t.description else ""
         lines.append(f"- {t.name}: {desc}")
     return "\n".join(lines)
-
-
-# DEPRECATED: superseded by render_tool_prompt() — TODO M3-I2-07 supersession patch
-def _tool_system_prompt(tools: list[BaseTool]) -> str:
-    """Build the system prompt the safety modes prepend to the user turn.
-
-    Kept deliberately minimal: a directive sentence + the audited tool
-    catalogue. The legacy SafetyGate accepts a caller-supplied
-    ``tool_system_prompt`` and just prepends ``_SAFETY_SUFFIX`` to it;
-    in the LangGraph world the prompt is assembled at the node so the
-    caller (graph) doesn't have to thread it through.
-    """
-    return (
-        "You are a Malcolm AI assistant that selects exactly one tool to "
-        "execute next, given the user query. Pick the most appropriate "
-        "tool from the catalogue below and fill in its parameters.\n\n"
-        + _tool_catalog(tools)
-    )
 
 
 # --- Legacy render_tool_prompt routing-catalog wiring (M3-I2-01) -----------

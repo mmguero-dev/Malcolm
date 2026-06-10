@@ -1,14 +1,14 @@
 # Proposal index
 
-Each subdirectory holds **all artifacts for one investigation** — the research that led to the proposal, the proposal itself, the implementation guide, and any throwaway spike code.
+Each proposal here is the canonical artifact for one investigation. Each large proposal also has a companion folder `prop-<slug>/` containing the prior-art summary, research notes, audit report, and supersession patches.
 
-Produced by the [`new-idea-investigation` SOP](../SOP/new-idea-investigation/README.md). Phase 3 produces the proposal, Phase 4 produces the implementation guide, Phase 2 produces the research and any spikes.
+Produced by the [`research-and-proposal-authoring` SOP](../sops/research-and-proposal-authoring/Standard%20Procedure.md) (v1.2 vendored from the AIGENTIC hub). The SOP's 9 phases turn an idea into a stable, audit-passed proposal that can be handed off to the `hierarchical-initiative-planning` SOP for milestone decomposition. See [`SLUGS.md`](SLUGS.md) for the slug registry.
 
 ## Metadata
 
 ```yaml
 type: proposal-index
-last_updated: 2026-05-08
+last_updated: 2026-06-10
 maintainer: fork maintainers
 ```
 
@@ -17,33 +17,34 @@ maintainer: fork maintainers
 ```
 proposals/
 ├── README.md                          # this file
-└── prop-<slug>/                       # one dir per investigation
-    ├── proposal.md                    # Phase 3 output
-    ├── implementation.md              # Phase 4 output
-    ├── research/                      # Phase 2 output
-    │   ├── index.md
+├── SLUGS.md                           # slug registry
+├── <proposal-slug>-<date>.md          # the canonical proposal artifact
+└── prop-<slug>/                       # companion folder for large proposals
+    ├── research-notes/                # Phase 2/4 outputs
+    │   ├── 00-scope-statement.md
+    │   ├── 01-prior-art-summary.md
     │   └── NN-<topic>.md ...
-    └── spikes/                        # optional (Phase 2/3 throwaway code)
+    ├── audit-report.md                # Phase 6 overlap audit
+    ├── supersession-patches.md        # Phase 7 deliverable
+    └── spikes/                        # optional throwaway code
         └── <spike-name>/
-            ├── README.md
-            └── ...
 ```
 
 ## Active proposals
 
-| Slug | Status | Date | Proposal | Implementation |
+| Slug | Status | Date | Proposal | Companion |
 |---|---|---|---|---|
-| _none yet_ | | | | |
+| `prop-langgraph-0513` | implementing | 2026-05-13 | [`langgraph-migration-05-13-2026.md`](langgraph-migration-05-13-2026.md) | [`prop-langgraph-0513/`](prop-langgraph-0513/) |
 
 ## Approved (awaiting / in implementation)
 
-| Slug | Approved | Status | Proposal | Implementation |
+| Slug | Approved | Status | Proposal | Companion |
 |---|---|---|---|---|
 | _none yet_ | | | | |
 
 ## Done
 
-| Slug | Completed | Proposal | Implementation |
+| Slug | Completed | Proposal | Companion |
 |---|---|---|---|
 | _none yet_ | | | |
 
@@ -55,14 +56,14 @@ proposals/
 
 ## Status values
 
-- `draft` — Phase 3 in progress, not yet presented at the gate
-- `approved` — Phase 3 gate passed; Phase 4 may or may not be done
-- `implementing` — Phase 4 done, tasks being executed
-- `done` — All implementation tasks complete and validated
+- `draft` — Phase 5 in progress, not yet stabilized
+- `stable` — Phase 8 stability declared; ready for downstream planning SOP
+- `implementing` — handed off to `hierarchical-initiative-planning`; milestones executing
+- `done` — All milestones complete and validated
 - `superseded` — Replaced by a later proposal (link the replacement)
 - `rejected` — Reviewed and not adopted; kept for institutional memory
 - `parked` — Approved in principle, deferred indefinitely
 
 ## Adding a new entry
 
-After Phase 3 produces `prop-<slug>/proposal.md`, add the row to **Active proposals** with status `draft`. After approval, move to **Approved** and update status as the work progresses.
+After Phase 5 of `research-and-proposal-authoring` produces `<slug>-<date>.md` and (for large proposals) the `prop-<slug>/` companion, add the row to **Active proposals** with status `draft`. After Phase 8 stabilization, flip status to `stable`. When handed off to `hierarchical-initiative-planning`, move to **Approved** with status `implementing`, then **Done** when the planning tree reports milestone completion.
