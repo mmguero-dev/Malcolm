@@ -11,6 +11,12 @@ Usage:
     OLLAMA_URL=http://localhost:11434 PYTHONPATH=api/project python -m \\
         ai.tests.benchmark_models                # all available Ollama models
     PYTHONPATH=api/project python -m ai.tests.benchmark_models --stats
+    OLLAMA_URL=http://127.0.0.1:11434 PYTHONPATH=api/project python -m ai.tests.benchmark_models --spectrum --no-think
+
+``--spectrum`` runs the curated ``SPECTRUM_MODELS`` size sweep (0.5B-30B).
+Ollama models are auto-pulled onto the server (``ensure_model_pulled``) and
+warmed into VRAM before their queries run, so a fresh sweep needs no manual
+``ollama pull``.
 
 This file is a CLI script, NOT a pytest module — its filename intentionally
 doesn't match ``test_*``. Pytest does not collect it.
@@ -96,6 +102,26 @@ BENCHMARK_QUERIES = [
 ]
 
 
+# Curated size-spectrum for the model-fitness sweep (catalog card names,
+# ordered small→large). Every entry maps to a *.yml card in
+# ``config/models/`` and a real Ollama registry tag. Invoke with
+# ``--spectrum`` to run exactly this list; the benchmark auto-pulls any
+# missing model onto the Ollama server before warmup.
+SPECTRUM_MODELS = [
+    "qwen2_5-0.5b",         # 0.5B  — tiny / NUC-class (spectrum floor)
+    "llama-3_2-1b",         # 1.2B
+    "qwen2_5-1.5b",         # 1.5B
+    "granite3_1-dense-2b",  # 2B
+    "llama-3_2-3b",         # 3.2B
+    "phi4-mini",            # 3.8B
+    "gemma3-4b",            # 4B
+    "mistral-7b",           # 7B
+    "ollama-llama-3_1-8b",  # 8B    — current primary
+    "ollama-phi4",          # 14B
+    "qwen3-30b",            # 30B (MoE) — workstation-class (pair with --no-think)
+]
+
+
 async def unload_all_ollama_models(ollama_url):
     """Unload all models from Ollama VRAM."""
     dbg(f"Unloading all models from {ollama_url}")
@@ -136,6 +162,67 @@ async def wait_for_unload(ollama_url, max_wait=15):
             pass
         await asyncio.sleep(1)
     dbg(f"WARNING: VRAM not clear after {max_wait}s, proceeding anyway")
+
+
+async def ensure_model_pulled(ollama_url, model_id):
+    """Ensure ``model_id`` is present on the Ollama server, pulling if not.
+
+    Returns True when the model is available locally afterwards, False on a
+    hard pull failure. Streams ``/api/pull`` progress and logs status
+    transitions (a cold pull of a multi-GB model can take minutes over the
+    registry). Idempotent: a no-op when the tag is already present.
+    """
+    want = model_id if ":" in model_id else f"{model_id}:latest"
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.get(f"{ollama_url}/api/tags")
+            have = (
+                {m["name"] for m in resp.json().get("models", [])}
+                if resp.status_code == 200
+                else set()
+            )
+        if want in have or model_id in have:
+            dbg(f"{model_id} already present on {ollama_url}")
+            return True
+    except Exception as e:
+        dbg(f"Tag check failed ({e}); will attempt pull anyway")
+
+    dbg(f"Pulling {model_id} (not present)... this can take a while")
+    t0 = time.time()
+    last_status = ""
+    try:
+        # No client-level timeout: a cold pull can run for minutes. Ollama
+        # streams newline-delimited JSON progress events.
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with client.stream(
+                "POST",
+                f"{ollama_url}/api/pull",
+                json={"model": model_id, "stream": True},
+            ) as r:
+                if r.status_code != 200:
+                    body = (await r.aread())[:200]
+                    dbg(f"Pull HTTP {r.status_code} for {model_id}: {body!r}")
+                    return False
+                async for line in r.aiter_lines():
+                    if not line.strip():
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if ev.get("error"):
+                        dbg(f"PULL ERROR for {model_id}: {ev['error']}")
+                        return False
+                    status = ev.get("status", "")
+                    if status and status != last_status:
+                        dbg(f"  pull {model_id}: {status}")
+                        last_status = status
+        dbg(f"Pulled {model_id} in {int(time.time() - t0)}s")
+        return True
+    except Exception as e:
+        dbg(f"Pull failed for {model_id} after {int(time.time() - t0)}s: {e}")
+        traceback.print_exc()
+        return False
 
 
 async def warmup_model(ollama_url, model_id):
@@ -423,19 +510,22 @@ async def main():
     args = sys.argv[1:]
     two_step = "--two-step" in args
     no_think = "--no-think" in args
-    # Strip flag tokens (``--two-step``, ``--no-think``, ``--models``) and
-    # keep the remainder as positional model-name arguments. The legacy
-    # script accepted bare model names positionally; ``--models`` is a
-    # back-compat alias that consumes nothing on its own (the names that
+    spectrum = "--spectrum" in args
+    # Strip flag tokens (``--two-step``, ``--no-think``, ``--spectrum``,
+    # ``--models``) and keep the remainder as positional model-name arguments.
+    # The legacy script accepted bare model names positionally; ``--models`` is
+    # a back-compat alias that consumes nothing on its own (the names that
     # follow are still positional).
     args = [a for a in args if not a.startswith("--")]
-    dbg(f"Args: {args}, two_step={two_step}, no_think={no_think}")
+    dbg(f"Args: {args}, two_step={two_step}, no_think={no_think}, spectrum={spectrum}")
 
     dbg("Loading catalogs...")
     catalog = ModelCatalog()
     dbg(f"ModelCatalog loaded: {sorted(catalog.available_models().keys())}")
 
-    if args:
+    if spectrum:
+        model_names = SPECTRUM_MODELS
+    elif args:
         model_names = args
     else:
         model_names = sorted(catalog.available_models().keys())
@@ -485,8 +575,12 @@ async def main():
             f"model={model_def.model}"
         )
 
-        # Unload previous model, wait for VRAM to clear, warmup new model
+        # Ensure pulled, unload previous model, wait for VRAM, warmup new model
         if model_def.provider == "ollama":
+            if not await ensure_model_pulled(ollama_url, model_def.model):
+                dbg(f"Could not pull {model_def.model}; skipping {model_name}")
+                print(f"\nSkipping {model_name} (pull failed)", flush=True)
+                continue
             await unload_all_ollama_models(ollama_url)
             await wait_for_unload(ollama_url)
             await warmup_model(ollama_url, model_def.model)

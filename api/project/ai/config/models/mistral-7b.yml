@@ -1,0 +1,10 @@
+name: mistral-7b
+description: Mistral-7B v0.3 — 7B mid-size baseline
+provider: ollama
+langchain_provider: langchain_ollama
+connection:
+  url: ${OLLAMA_URL:-http://ollama:11434}
+  timeout: 30
+model: mistral:7b
+max_tokens: 512
+structured_output: json
