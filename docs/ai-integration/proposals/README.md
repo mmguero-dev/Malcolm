@@ -35,6 +35,7 @@ proposals/
 | Slug | Status | Date | Proposal | Companion |
 |---|---|---|---|---|
 | `prop-langgraph-0513` | implementing | 2026-05-13 | [`langgraph-migration-05-13-2026.md`](langgraph-migration-05-13-2026.md) | [`prop-langgraph-0513/`](prop-langgraph-0513/) |
+| `prop-dspy-route-0709` | stable | 2026-07-09 | [`dspy-optimized-routing-07-09-2026.md`](dspy-optimized-routing-07-09-2026.md) | [`prop-dspy-route-0709/`](prop-dspy-route-0709/) |
 
 ## Approved (awaiting / in implementation)
 

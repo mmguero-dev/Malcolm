@@ -14,6 +14,24 @@ All notable changes to the SOP package are documented here. The SOP package vers
 
 The version is recorded in each new proposal's frontmatter (`sop-version: <X.Y>`) so future readers know which rules the proposal was authored against, even if the SOP has evolved.
 
+## Unreleased — evidence queued for a future revision
+
+No version bump. New case study filed as evidence:
+
+- **`case-studies/dspy-optimized-routing-2026-07-09.md`** (`prop-dspy-route-0709`
+  authoring). `relates_to` this changelog. Surfaced two candidate refinements:
+  - **DR-F1 — Phase 2 sibling supersession-ledger scan.** The prior-art scan read
+    ADR-007's body but not `prop-langgraph-0513/supersession-patches.md`, so a stale
+    patch index (≤14) propagated into a proposal phase that targeted already-shipped
+    work (Patches 15–19). Caught by the Phase-6 audit (category 4), not Phase 2.
+    Candidate: add an explicit Phase-2 step to read every adjacent sibling's
+    `supersession-patches.md` / patch-index — the body is not authoritative for
+    post-stabilization patch state.
+  - **DR-F2 — template plants a slug-prefix blocker.** `proposal-template.md` ships
+    `## Phase 0:` (not slug-prefixed), which the SOP's own quality bar + audit
+    category 6 flag. Two proposals in a row hand-fixed it. Candidate: change the
+    template to `## {{slug}}/P0:`.
+
 ## v1.2 — 2026-05-05
 
 **Second post-seed revision.** Four refinements driven by the dogfood case study (`case-studies/guardrails-stack-dogfood-2026-05-05`) and prior cross-case analysis (`case-studies/_cross-case-analysis-2026-05-05`). Items 6, 7, 8 from the cross-case analysis were on the v1.2 candidate list; the dogfood pass added the pending-action-note and retroactive-application items.

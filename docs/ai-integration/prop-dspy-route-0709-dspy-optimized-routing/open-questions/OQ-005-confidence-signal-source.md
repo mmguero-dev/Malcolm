@@ -1,0 +1,57 @@
+---
+id: OQ-005
+title: What is the confidence signal source — N-sample self-consistency or logprobs?
+status: open
+raised-by: proposal/open-questions
+raised-date: 2026-07-09
+raised-during: hierarchical-initiative-planning Phase 3 (milestone derivation); inherited from proposal Open Questions
+inherited-from: proposal-open-questions
+owner: null
+decider: rcooley
+blocks-issues: []
+blocks-milestones: [M2]
+tags: [routing, llm, research, open-question]
+resolved-date: null
+resolution-decided-by: null
+superseded-by: null
+supersedes: null
+---
+
+# OQ-005: What is the confidence signal source — N-sample self-consistency or logprobs?
+
+## Context
+
+M2 (P3.2 / R2) adds confidence/abstention: below a held-out-calibrated threshold, low-confidence tool picks route to `unknown` or escalate to the fallback model — **the decision made in routing code, not by prompting**. What signal drives that threshold is open. The proposal's leaning is **N-sample self-consistency agreement**, because verbalized confidence saturates on small models and Ollama logprobs are unreliable over the OpenAI-compat endpoint — but logprobs remain a candidate **only if a given Ollama build surfaces them reliably**.
+
+This OQ blocks **M2** because R2's confidence/abstention path (and its precision/recall calibration on the vague + adversarial strata) cannot be built until the signal source is chosen.
+
+## Options Considered
+
+- **Option A: N-sample self-consistency agreement** (proposal leaning). Sample the router N times; use inter-sample agreement as the confidence proxy; abstain/escalate below a calibrated agreement threshold.
+  - Pros: model-agnostic; robust on small models where verbalized confidence saturates; no dependence on endpoint logprob support; directly calibratable on held-out data.
+  - Cons: N× inference cost per routing decision; N and threshold both need tuning; latency impact must be measured against the near-temp-0 reproducibility goal.
+- **Option B: Token logprobs.** Use the model's emitted logprobs for the tool token as the confidence signal.
+  - Pros: single-shot (no N× cost); a direct probability signal when available.
+  - Cons: **Ollama logprobs are unreliable over the OpenAI-compat endpoint** (proposal's stated concern); availability is per-build; not portable across the provider spectrum.
+- **Option C: Hybrid — logprobs where reliably surfaced, self-consistency fallback.** Detect logprob availability per model/build; fall back to N-sample agreement otherwise.
+  - Pros: cheapest signal where trustworthy, robust everywhere else.
+  - Cons: two code paths + a reliability-detection heuristic to maintain; calibration must cover both.
+
+## Investigation Log
+
+- 2026-07-09 (proposal author): raised in Open Questions as "confidence signal source: N-sample self-consistency vs logprobs (only if a given Ollama build surfaces them)". Leaning N-sample self-consistency; logprobs noted unreliable over the OpenAI-compat endpoint.
+- 2026-07-09 (hierarchical-initiative-planning Phase 3, rcooley): seeded as OQ-005; `open`, blocking **M2**. The signal choice gates R2's abstention path and its held-out precision/recall calibration.
+
+## Resolution
+
+_Not yet resolved._
+
+## Deferral
+
+Not applicable (status `open`).
+
+## Notes / Anchored references
+
+- Proposal Open Questions: `github.inl.gov:SMART/malcolm@0f50ef8d:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L518-L524`
+- Proposal P3.2 confidence / abstention (R2): `github.inl.gov:SMART/malcolm@0f50ef8d:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L278-L284`
+- Proposal Goal 4 (confidence/abstention decided in routing code, calibrated on held-out data): `github.inl.gov:SMART/malcolm@0f50ef8d:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L86-L87`

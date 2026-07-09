@@ -55,6 +55,15 @@ The corpus-fitness signal is the closed loop that tells us when A1's corpus need
 
 ### A3 — Eval harness and model-fitness matrix
 
+> **Scope note (2026-07-09)**: the **eval-harness mechanics** implied here — the
+> versioned labeled corpus, the assertion-bearing CI-gated routing-accuracy gate,
+> param-content scoring, and (new) a **DSPy prompt-optimizer** including the GEPA
+> evolutionary track — are now owned by `prop-dspy-route-0709`
+> (`docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md`). A3 here
+> **retains the customer-facing model-fitness recommendation matrix** (the
+> N-models × quant × hardware deliverable) and the corpus-fitness-into-A2 telemetry
+> framing. `prop-dspy-route-0709/P1` produces the harness the matrix runs on.
+
 Two evaluations, both running through Malcolm's existing dev LiteLLM endpoint (and, where relevant, the `any-llm` path the Malcolm production prototype uses — we are committing to **provider-portability across both** for the foreseeable future):
 
 1. **Corpus-fitness eval** — N corpus formats × M models. *Which corpus shape works best for which model?* Seeds the design decisions for A1; runs continuously as A1's corpus evolves. (This formalizes the test-bench rcooley already committed to building during the `llm-doc` chat thread.)
