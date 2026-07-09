@@ -1,0 +1,212 @@
+# Malcolm AI / LangGraph demo — canonical spec.
+#
+# This file is the SOURCE OF TRUTH. The orchestrator (orchestrator/render.py)
+# reads it, dispatches each clip to Playwright or VHS, then assembles the
+# final mp4 via ffmpeg (xfade chain for transitions, or concat demuxer
+# for hard cuts).
+#
+# Schema:
+#   project:        identifier for logging
+#   final_output:   filename of the stitched mp4 inside output_dir
+#   output_dir:     where per-clip mp4s + final mp4 land
+#   defaults:       width/height/fps/transition (transition consumed by ffmpeg)
+#   acts:           ordered list of acts; each act is an ordered list of clips
+#
+# Per-clip fields:
+#   id:        unique slug; orchestrator uses it for filenames + log prefixes
+#   type:      "playwright" | "vhs"
+#   spec:      .spec.ts file (playwright only)
+#   tape:      .tape file (vhs only)
+#   output:    target mp4 filename inside output_dir (must match VHS Output)
+#   duration:  optional duration hint (seconds) — currently unused by
+#              the ffmpeg stitcher (durations come from ffprobe); retained
+#              for future use cases
+#   transition: optional per-clip override of the transition AFTER this
+#              clip (into the next one). Same shape as defaults.transition:
+#                transition: { name: dissolve, duration: 0.6 }
+#                transition: { name: none }          # hard cut here
+#                transition: { duration: 0 }         # also a hard cut
+#              The LAST clip's transition: is ignored (no next clip).
+#   narration: free text describing what the viewer should hear. The
+#              orchestrator does NOT consume it today — kept so the doc
+#              source of truth stays in the YAML for future voiceover work.
+
+project: malcolm-ai-demo
+final_output: demo.mp4
+output_dir: output
+
+defaults:
+  width: 1920
+  height: 1080
+  fps: 30
+  transition:
+    name: fade
+    duration: 0.4
+
+acts:
+  - id: act0
+    title: Malcolm AI
+    subtitle: LangGraph migration — capability tour
+    target_seconds: 30
+    clips:
+      - id: act0-landing
+        type: playwright
+        spec: scripts/act0-cold-open.spec.ts
+        output: act0-landing.mp4
+        narration: |
+          This is Malcolm — an open-source network-defense and PCAP-analysis
+          platform. Over the last month I migrated the experimental AI assistant
+          from a hand-rolled agent loop onto LangGraph, with first-party
+          LangChain providers, MCP for external clients, defensive-routing
+          fallbacks, human-in-the-loop confirmation for destructive tools, and
+          full OpenTelemetry tracing.
+
+  - id: act1
+    title: Architecture & motivation
+    subtitle: ADR-007 — overriding the March rejection
+    target_seconds: 120
+    clips:
+      - id: act1-arch-overview
+        type: vhs
+        tape: tapes/act1-architecture.tape
+        output: act1-arch-overview.mp4
+        narration: |
+          The original Malcolm AI ran a hand-rolled ReAct loop in agent/loop.py
+          calling any-llm. That was rejected from LangGraph in March because
+          small Ollama models couldn't drive it reliably. ADR-007 documents the
+          deliberate override of that earlier rejection. The runtime is now a
+          compiled LangGraph StateGraph with HITL pause/resume, audit-as-graph-
+          property, and OpenSearchSaver checkpointing.
+
+  - id: act2
+    title: Analyst widget
+    subtitle: /ask, slash commands, and HITL /confirm
+    target_seconds: 240
+    clips:
+      - id: act2-1-widget-tour
+        type: playwright
+        spec: scripts/act2-widget-tour.spec.ts
+        output: act2-1-widget-tour.mp4
+        narration: |
+          906 lines of vanilla JS, injected by an nginx sub_filter into every
+          Malcolm page. The widget scrapes the host page's URL for dashboard
+          UUID, time range, Arkime expression, and active filters, so every
+          request to the backend ships current UI context.
+
+      - id: act2-2-ask-autonav
+        type: playwright
+        spec: scripts/act2-ask-autonav.spec.ts
+        output: act2-2-ask-autonav.mp4
+        narration: |
+          A SOC analyst types "lateral movement detections". The LLM picks a
+          routing-shortcut from the seven UI-level tools (opensearch_dashboards:open
+          here) and the dashboard catalog resolves the topic to its UUID.
+          Python builds the final URL. LLM picks the action, Python builds
+          the artifact.
+
+      - id: act2-3-slash-commands
+        type: playwright
+        spec: scripts/act2-slash-commands.spec.ts
+        output: act2-3-slash-commands.mp4
+        narration: |
+          Five slash commands defined as YAML in config/commands/. They are
+          verb hints to the LLM, not deterministic code paths.
+
+      - id: act2-5-confirm-hitl
+        type: vhs
+        tape: tapes/act2-confirm-hitl.tape
+        output: act2-confirm-hitl.mp4
+        narration: |
+          LangGraph's interrupt_before=['tool_executor'] paused the graph. The
+          state is checkpointed in OpenSearch. Any operator on any process can
+          resume it because all four routes share the same _get_confirm_graph()
+          singleton. The denied path still records the audit entry. A second
+          /confirm returns 409 already_resolved.
+
+  - id: act3
+    title: Multi-step workflows
+    subtitle: alert_triage, investigate_alert, investigate_weird
+    target_seconds: 120
+    clips:
+      - id: act3-workflow
+        type: vhs
+        tape: tapes/act3-workflow.tape
+        output: act3-workflow.mp4
+        narration: |
+          Five investigation workflows ship today. Each step constrains the
+          LLM's tool choice, threads {prev.field} data between steps, and uses
+          extract: declarations to surface fields the next step needs.
+
+  - id: act4
+    title: MCP for external agents
+    subtitle: stdio + streamable-HTTP transports
+    target_seconds: 120
+    clips:
+      - id: act4-mcp-stdio
+        type: vhs
+        tape: tapes/act4-mcp-stdio.tape
+        output: act4-mcp-stdio.mp4
+        narration: |
+          Two MCP servers, two transports — stdio for external clients like
+          Claude Desktop or Cursor, streamable-HTTP for the in-compose graph.
+          One tool definition, three consumers.
+
+  - id: act5
+    title: Defensive routing
+    subtitle: per-model fallback chain — Llama → Haiku
+    target_seconds: 90
+    clips:
+      - id: act5-fallback
+        type: vhs
+        tape: tapes/act5-defensive-routing.tape
+        output: act5-fallback.mp4
+        narration: |
+          Every model card declares its langchain provider and optional
+          fallback chain. When the primary fails — empty tool_calls, malformed
+          JSON, the LangChain issue 36349 empty structured_response — the
+          safety branch walks the chain, capping at 5 attempts, appending each
+          failure to state.routing_attempts.
+
+  - id: act6
+    title: Observability
+    subtitle: Langfuse traces over OpenTelemetry
+    target_seconds: 120
+    clips:
+      - id: act6-1-langfuse
+        type: playwright
+        spec: scripts/act6-langfuse.spec.ts
+        output: act6-1-langfuse.mp4
+        narration: |
+          Wired by agent/tracing/. Self-signed asgard cert pinned via
+          OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE. Patch 19 added an extra_hosts
+          entry so the api container resolves langfuse.dev.asgard.lan.
+
+  - id: act7
+    title: YAML plug-and-play
+    subtitle: models, dashboards, workflows, prompts — drop a file
+    target_seconds: 60
+    clips:
+      - id: act7-yaml-tour
+        type: vhs
+        tape: tapes/act7-yaml-plug-and-play.tape
+        output: act7-yaml-tour.mp4
+        narration: |
+          Twenty-plus model cards, sixty-one dashboard definitions, five
+          commands, five workflows — all auto-discovered by glob. Drop a YAML
+          file, no code change.
+
+  - id: act8
+    title: Tests & benchmarks
+    subtitle: 310 tests + 14-query acceptance gate
+    target_seconds: 90
+    clips:
+      - id: act8-tests-benchmark
+        type: vhs
+        tape: tapes/act8-tests-benchmark.tape
+        output: act8-tests-benchmark.mp4
+        narration: |
+          310 passed, 7 skipped. Includes test_hitl_resume, test_checkpoint_
+          resume, test_e2e_workflow, test_fallback_routing, test_destructive_
+          interrupt. P7.1 acceptance gate: ollama-llama-3_1-8b 10/14 route,
+          anthropic-claude-haiku 14/14 route — primary meets baseline, fallback
+          well above the 95% floor.
