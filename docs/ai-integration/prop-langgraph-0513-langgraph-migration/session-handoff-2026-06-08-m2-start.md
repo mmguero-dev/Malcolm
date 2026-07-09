@@ -21,12 +21,12 @@ This file is a self-contained brief for the next session. Read top-to-bottom; no
 
 ### What's done
 - **M1 milestone executed**. 14 issues across 2 iterations, all merged to `langchain-poc`. M1 status in `milestone-index.md` is now `executed (all iterations done; M1-I1 + M1-I2 acceptance gates GREEN)`.
-- **Independent post-execution audit clean** (`planning/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/audit-post-execution.md`, verdict `green-with-followups`). 118/118 host-runnable tests pass; `OpenSearchSaver` integrates cleanly with `compile_graph()`; all 22 model cards carry `langchain_provider`; zero active OQs.
+- **Independent post-execution audit clean** (`docs/ai-integration/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/audit-post-execution.md`, verdict `green-with-followups`). 118/118 host-runnable tests pass; `OpenSearchSaver` integrates cleanly with `compile_graph()`; all 22 model cards carry `langchain_provider`; zero active OQs.
 - **Supersession patches catalogued**. Four execution-discovered proposal deviations (Patches 7–10) added to `docs/ai-integration/proposals/prop-langgraph-0513/supersession-patches.md`. Land path: next proposal-text revision (none are M2/M3 blockers).
 - **Operator-environment state committed**. Commit `d1c59eeb` captured `./scripts/auth_setup` + `./scripts/configure` output plus a `127.0.0.1:9200:9200` host port forward on the opensearch service (needed for host-side pytest fixtures).
 
 ### What's next
-- **M2 (tools-safety-workflow)** is the next milestone. It's at status `ready` per its 2026-05-26 planning-phase milestone review at `planning/prop-langgraph-0513-langgraph-migration/M2-tools-safety-workflow/review-milestone.md`. Two iterations:
+- **M2 (tools-safety-workflow)** is the next milestone. It's at status `ready` per its 2026-05-26 planning-phase milestone review at `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M2-tools-safety-workflow/review-milestone.md`. Two iterations:
   - **M2-I1: tools-and-audit** — `M2-tools-safety-workflow/iteration-1-tools-and-audit.md` — 6 issues, P3 of the proposal (~2.5d).
   - **M2-I2: safety-and-workflow** — `M2-tools-safety-workflow/iteration-2-safety-and-workflow.md` — 8 issues, P4+P5 of the proposal (~3d).
 - The natural first step for the fresh session: invoke the `multi-agent-iteration-execution` SOP on **M2-I1**.
@@ -151,13 +151,13 @@ These are ratified — do not re-litigate. (Full context in the iteration files'
 When you start fresh on M2-I1, read these (in order) before anything else:
 
 1. **This file** — for the situational brief.
-2. `planning/prop-langgraph-0513-langgraph-migration/milestone-index.md` — master status; decision history through 2026-06-08.
+2. `docs/ai-integration/prop-langgraph-0513-langgraph-migration/milestone-index.md` — master status; decision history through 2026-06-08.
 3. `docs/ai-integration/sops/multi-agent-iteration-execution/Standard Procedure.md` — the binding execution SOP.
-4. `planning/prop-langgraph-0513-langgraph-migration/M2-tools-safety-workflow/iteration-1-tools-and-audit.md` — what M2-I1 actually delivers (6 issues, dependency graph, OQ links).
-5. `planning/prop-langgraph-0513-langgraph-migration/M2-tools-safety-workflow/review-milestone.md` — the 2026-05-26 milestone review that put M2 at `ready`. Pay attention to the recommendations section.
+4. `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M2-tools-safety-workflow/iteration-1-tools-and-audit.md` — what M2-I1 actually delivers (6 issues, dependency graph, OQ links).
+5. `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M2-tools-safety-workflow/review-milestone.md` — the 2026-05-26 milestone review that put M2 at `ready`. Pay attention to the recommendations section.
 6. **One M1-I2 execution outcome** (any of them — pick M1-I2-03 or M1-I2-05) — as a worked example of the kind of bullet you'll be writing for M2 issues.
 7. `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md:L298-L420` — proposal P3 + P4 + P5 sections (M2's binding source). Don't skip; the iteration file references this text heavily.
-8. `planning/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/audit-post-execution.md` — confirms no carryover blockers from M1.
+8. `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/audit-post-execution.md` — confirms no carryover blockers from M1.
 
 Approximately 30-45 minutes of reading before any tool call. Worth it.
 

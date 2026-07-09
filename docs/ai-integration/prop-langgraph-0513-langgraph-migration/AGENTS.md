@@ -4,6 +4,8 @@ This directory follows the AIGENTIC **hierarchical-initiative-planning** SOP ver
 
 See `docs/ai-integration/sops/hierarchical-initiative-planning/Standard Procedure.md` (in-repo copy) for the full SOP and the upstream basic-memory path `basic-memory://meta/procedures/hierarchical-initiative-planning/standard-procedure` for the authoritative source.
 
+> **Location convention (this fork):** the vendored planning SOPs place initiative trees under `planning/<slug>/`. This fork keeps them under `docs/ai-integration/<slug>/` instead — this tree lives at `docs/ai-integration/prop-langgraph-0513-langgraph-migration/`. See `docs/ai-integration/sops/README.md` § *Local conventions* for the fork-wide statement.
+
 **Execution-time SOP**: when an iteration is ready to implement, follow `docs/ai-integration/sops/multi-agent-iteration-execution/Standard Procedure.md` (project-originated, v1.0+). It defines the worktree etiquette, round-based fan-out, subagent-prompt template, planning-doc update pattern, and recap-to-user handoff used by this initiative. The M1-I1 execution at 2026-06-05 was the SOP's first invocation; its patterns are direct codifications of what worked there.
 
 **Upstream proposal**: `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md` (Stable, stabilized 2026-05-13). The proposal is frozen for this planning effort; any changes to it after this point are tracked via supersession patches at `docs/ai-integration/proposals/prop-langgraph-0513/supersession-patches.md`.
@@ -19,7 +21,7 @@ Milestones > Iteration Cycles > Issues
 ## Directory Structure
 
 ```
-planning/prop-langgraph-0513-langgraph-migration/
+docs/ai-integration/prop-langgraph-0513-langgraph-migration/
   AGENTS.md                     # This file
   milestone-index.md            # Master status dashboard
   tracker-config.md             # Tracker choice + project label scan

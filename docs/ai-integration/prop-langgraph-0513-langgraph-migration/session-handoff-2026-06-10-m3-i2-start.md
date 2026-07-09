@@ -41,7 +41,7 @@ This file is a self-contained brief for the next session. Read top-to-bottom; no
 
 - **Phase 3 deferred verification** of M3-I1 (API container rebuild + live HITL smoke against the post-M3-I1 code surface). M2's Phase 3 surfaced 3 real defects the MemorySaver-based test suite couldn't catch (Patches 12-14). **Recommended:** run Phase 3 sweep AFTER M3-I2 lands but BEFORE the eventual M3 milestone close, so any defects surface alongside the milestone acceptance gate's eyes.
 
-- **M3-I2 (acceptance-and-docs)** is the next executable iteration. It's at status `ready` per the 2026-06-10T00:30 milestone review at `planning/prop-langgraph-0513-langgraph-migration/M3-cutover-and-acceptance/review-milestone.md`. Three rounds:
+- **M3-I2 (acceptance-and-docs)** is the next executable iteration. It's at status `ready` per the 2026-06-10T00:30 milestone review at `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M3-cutover-and-acceptance/review-milestone.md`. Three rounds:
   - **R1 solo: M3-I2-01** (14-query benchmark for `ollama-llama-3_1-8b` primary). Needs `benchmark_models.py` rewrite to drive `compile_graph()` instead of the deleted `SafetyGate`. The 14-query corpus + scoring logic in the restored file are the binding reference.
   - **R2 six-way fan-out**: M3-I2-02 (Haiku ≥95% floor) + M3-I2-03 (`test_e2e_workflow.py`) + M3-I2-04 (`test_hitl_resume.py` live OS) + M3-I2-05 (`test_checkpoint_resume.py` process-restart) + M3-I2-06 (`test_integration.py` skip-decorator) + M3-I2-07 (apply Patches 1-14 + delete fork-local SOP case-study tree).
   - **R3 solo: M3-I2-08** (`AI_BRANCH_OVERVIEW.md` + ADR-007 finalization — milestone acceptance gate).
@@ -192,11 +192,11 @@ These are ratified — do not re-litigate. (Full context in the iteration-1 file
 When you start fresh on M3-I2, read these (in order) before anything else:
 
 1. **This file** — for the situational brief.
-2. `planning/prop-langgraph-0513-langgraph-migration/milestone-index.md` — master status; decision history through 2026-06-10T11:30. Read at least the M3 status cell + the 2026-06-10T11:30 decision-history entry.
+2. `docs/ai-integration/prop-langgraph-0513-langgraph-migration/milestone-index.md` — master status; decision history through 2026-06-10T11:30. Read at least the M3 status cell + the 2026-06-10T11:30 decision-history entry.
 3. `docs/ai-integration/sops/multi-agent-iteration-execution/Standard Procedure.md` — the binding execution SOP. (Plus `PENDING-REVENDOR.md` if you want to re-vendor v1.1 before M3-I2 starts.)
-4. `planning/prop-langgraph-0513-langgraph-migration/M3-cutover-and-acceptance/iteration-2-acceptance-and-docs.md` — what M3-I2 actually delivers (8 issues, dependency graph, OQ links).
-5. `planning/prop-langgraph-0513-langgraph-migration/M3-cutover-and-acceptance/review-milestone.md` — the 2026-06-10T00:30 milestone review that put M3 at `ready`. Pay attention to the **Recommendations** section (8 non-blocking items, several explicit for M3-I2).
-6. `planning/prop-langgraph-0513-langgraph-migration/M3-cutover-and-acceptance/iteration-1-caller-migration.md` — Execution-outcome bullets for all 7 M3-I1 issues (especially M3-I1-03 + M3-I1-05 which establish patterns M3-I2 will follow).
+4. `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M3-cutover-and-acceptance/iteration-2-acceptance-and-docs.md` — what M3-I2 actually delivers (8 issues, dependency graph, OQ links).
+5. `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M3-cutover-and-acceptance/review-milestone.md` — the 2026-06-10T00:30 milestone review that put M3 at `ready`. Pay attention to the **Recommendations** section (8 non-blocking items, several explicit for M3-I2).
+6. `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M3-cutover-and-acceptance/iteration-1-caller-migration.md` — Execution-outcome bullets for all 7 M3-I1 issues (especially M3-I1-03 + M3-I1-05 which establish patterns M3-I2 will follow).
 7. **One M3-I1 execution outcome** (any of them — pick M3-I1-03 or M3-I1-06) — as a worked example of the kind of bullet you'll be writing for M3-I2 issues.
 8. `docs/ai-integration/proposals/langgraph-migration-05-13-2026.md:L462-L521` — proposal P7 + P8 sections (M3-I2's binding source).
 9. `docs/ai-integration/proposals/prop-langgraph-0513/supersession-patches.md` — the 14 patches M3-I2-07 applies. Particularly the **Patch 2 section-header drift** (F2 from milestone review — claims `§"Design principles"` but actual L296 is in `## What's NOT Here`); fix inline.

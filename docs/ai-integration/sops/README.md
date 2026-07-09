@@ -3,6 +3,18 @@
 This directory contains Standard Operating Procedures used by this fork.
 Two categories live side-by-side and follow different update rules.
 
+## Local conventions (this fork)
+
+These layer on top of the vendored SOPs **without modifying their
+(read-only) bodies** — a re-vendor from the hub won't clobber them.
+
+- **Planning-tree location.** The `hierarchical-initiative-planning` and
+  `research-and-proposal-authoring` SOPs describe initiative planning trees
+  as living under a `planning/` directory. **In this fork they live under
+  `docs/ai-integration/<slug>/` instead.** Wherever a vendored SOP says
+  `planning/<slug>/`, read it as `docs/ai-integration/<slug>/` here.
+  Current example: `docs/ai-integration/prop-langgraph-0513-langgraph-migration/`.
+
 ## Vendored SOPs (read-only — edit upstream)
 
 The following SOPs are vendored from the AIGENTIC hub's ai-brain knowledge

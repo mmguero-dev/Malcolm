@@ -18,7 +18,7 @@ This plan tree was authored against **hierarchical-initiative-planning v1.3** (t
 
 **Tracker: `plan-tree-only`** (Phase 8 deferred).
 
-Issues, milestones, and open questions live exclusively in this `planning/` tree as markdown files. No external tracker (GitHub / GitLab / basic-memory) is wired up at this time.
+Issues, milestones, and open questions live exclusively in this plan tree (`docs/ai-integration/prop-langgraph-0513-langgraph-migration/`) as markdown files. No external tracker (GitHub / GitLab / basic-memory) is wired up at this time.
 
 ### Rationale
 

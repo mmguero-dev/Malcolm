@@ -18,7 +18,7 @@
 | 8 | Phases inside the proposal are sized in milestone-derivable units | ✅ | Implementation Summary table sizes each of P1–P8 with effort (XS|S|M|L|XL → 0.5d / 1d / 2d / 3d), tier, blocks, blocked-by. Aggregated 12.5d. M1/M2 split option called out for the planning SOP. |
 | 9 | Risks and Open Questions populated | ✅ | 8 risks (lines 550–562); 4 residual Open Questions (OQ-R1 through OQ-R4); the 8 original Phase-4 OQs all resolved by user before draft |
 | 10 | SLUGS.md entry is committed | ✅ | `docs/ai-integration/proposals/SLUGS.md` contains the `prop-langgraph-0513` entry with Stable status |
-| 11 | Planning-tree path specified | ✅ | `planning/prop-langgraph-0513-langgraph-migration/` (see Downstream section below) |
+| 11 | Planning-tree path specified | ✅ | `docs/ai-integration/prop-langgraph-0513-langgraph-migration/` (see Downstream section below) |
 | 12 | For large proposals (>3d): no `prop-<slug>/<phase-slug>` branches pushed to remote before checklist completes | ✅ | `git branch -a` shows only `langchain-poc`, `main`, `demoable`, `initial`, and their `origin/` mirrors. No `prop-langgraph-0513/*` branches exist locally or on remote. The shipping-threshold gate (CC-F5 protection) is clean. |
 
 **12/12 pass.** Proposal is formally stable.
@@ -30,7 +30,7 @@
 ### Planning-tree path
 
 ```
-<project-root>/planning/prop-langgraph-0513-langgraph-migration/
+<project-root>/docs/ai-integration/prop-langgraph-0513-langgraph-migration/
 ```
 
 The planning tree does **not yet exist**. The downstream SOP's Phase 1 will create it. This handoff record is the formal pointer; the planning SOP should read this file (and the proposal) as Phase 1 inputs.

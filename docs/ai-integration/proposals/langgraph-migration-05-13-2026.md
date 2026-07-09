@@ -6,7 +6,7 @@
 **Branch**: `langchain-poc` (proposal authored on this branch; implementation branches `prop-langgraph-0513/<phase-slug>` will derive from it after the downstream planning SOP runs)
 **Slug**: `prop-langgraph-0513`
 **SOP version**: research-and-proposal-authoring v1.2
-**Downstream**: `hierarchical-initiative-planning` SOP (planning tree at `planning/prop-langgraph-0513-langgraph-migration/`)
+**Downstream**: `hierarchical-initiative-planning` SOP (planning tree at `docs/ai-integration/prop-langgraph-0513-langgraph-migration/`)
 
 ## Background
 

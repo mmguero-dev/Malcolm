@@ -277,7 +277,7 @@ to the supporting research notes and proposal sections.
    packages are still moving versions actively past the seams the
    proposal was written against), **not a regression** in the
    May-2026 evidence above. Source:
-   `planning/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md`
+   `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md`
    M1-I1-01 execution outcome.
 
 The three primary data points are the evidence base for "partially but
@@ -693,7 +693,7 @@ observable from a second-operator UI surface.
   — the comment "Service MCPs (Arkime, OpenSearch, NetBox) are external —
   see docs/adr/007" referenced this ADR before it existed.
 - **Iteration spec**:
-  [`planning/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md`](../../planning/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md)
+  [`docs/ai-integration/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md`](../../docs/ai-integration/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md)
   M1-I1-02; M1-I1-01 execution outcome (the
   `langchain-mcp-adapters` pin calibration data point).
 - **MADR format spec**: <https://adr.github.io/madr/>.

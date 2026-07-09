@@ -39,7 +39,7 @@ Anchors:
 * Proposal P4.2 (``docs/ai-integration/proposals/langgraph-migration-05-13-2026.md``
   L368-L375).
 * Motivating example: same proposal L25-L35.
-* OQ-004 resolution: ``planning/prop-langgraph-0513-langgraph-migration/
+* OQ-004 resolution: ``docs/ai-integration/prop-langgraph-0513-langgraph-migration/
   open-questions/resolved/OQ-004-arkime-hunt-create-tool-shape.md``.
 """
 from __future__ import annotations

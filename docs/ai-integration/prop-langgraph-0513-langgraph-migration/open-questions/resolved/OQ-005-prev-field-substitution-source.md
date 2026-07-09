@@ -55,7 +55,7 @@ This blocked M2-I2-05 description finalization.
 
   Legacy accumulator shape (verified at `api/project/ai/agent/loop.py:L316-L345`): `state.extracted[field] = sorted(values)` — values stored as sorted lists of strings, keyed by dotted ECS field name.
 
-  M1 schema design (`planning/.../M1-graph-substrate/iteration-1-foundation-and-state.md` M1-I1-04 / M1-I1-05): `state.investigation` is a `list[InvestigationDelta]` with deep-merge reducer. **No `state.extracted` shim planned.** Legacy `agent/loop.py` (with its `state.extracted` accumulator) is targeted for deletion at cutover (proposal §Success-criteria L573).
+  M1 schema design (`docs/ai-integration/prop-langgraph-0513-langgraph-migration/M1-graph-substrate/iteration-1-foundation-and-state.md` M1-I1-04 / M1-I1-05): `state.investigation` is a `list[InvestigationDelta]` with deep-merge reducer. **No `state.extracted` shim planned.** Legacy `agent/loop.py` (with its `state.extracted` accumulator) is targeted for deletion at cutover (proposal §Success-criteria L573).
 
   Proposal P5.1 (L402-L407): commits to "YAML format unchanged" and "same substitution semantics" — does **not** commit to the same state source.
 
