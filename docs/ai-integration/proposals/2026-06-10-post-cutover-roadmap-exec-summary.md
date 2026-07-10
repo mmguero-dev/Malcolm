@@ -31,6 +31,11 @@ Three workstreams. Workstream A1 produces the substrate B's demo depends on; A2 
 
 ### A1 — Tiered grounding RAG layer
 
+> **Status (2026-07-09)**: formalized by `prop-grounding-0709/P1–P2`
+> (`grounding-telemetry-fitness-07-09-2026.md`). Phase-3 research found A1 is
+> **extension of the existing `rag.py` k-NN/hybrid retrieval + the UUID-keyed
+> `config/dashboards/*.yml` catalog**, not a greenfield build.
+
 Ingest the LLM-readable Malcolm reference documentation that Seth is authoring on the [`llm-doc` branch](https://github.com/mmguero-dev/Malcolm/tree/llm-doc) (tracked at [cisagov/Malcolm#964](https://github.com/cisagov/Malcolm/issues/964)) as a **tier-aware retrieval policy**:
 
 | Tier | Source content | Retrieval mode | Used by |
@@ -45,6 +50,13 @@ Ingest the LLM-readable Malcolm reference documentation that Seth is authoring o
 Exposed as a LangGraph retrieval tool the agent already knows how to call. Note: what we earlier described as a separate "agent skill" layer is **subsumed into Tier 0** in this design.
 
 ### A2 — Agent telemetry into Malcolm-native OpenSearch
+
+> **Status (2026-07-09)**: formalized by `prop-grounding-0709/P5` (milestone M-A2;
+> initially deferred, re-added on user direction). **Index-naming resolved (OQ-003):**
+> use `malcolm_ai_telemetry-*` (**underscore**), matching the repo-wide
+> `snake_case-suffix` convention (`arkime_sessions3-*`, shipped
+> `malcolm_ai_audit/traces/checkpoints`); the hyphenated spelling below is superseded.
+> The coupling half of OQ-003 (same-cluster vs isolated) remains open in the proposal.
 
 Every audit-trail entry, tool call, HITL decision, latency measurement, model identifier, and **corpus-fitness signal** (which tier was hit, was it the right tier?) is projected to a `malcolm-ai-telemetry-*` index pattern. Dashboards visualizations built on it serve two audiences:
 
@@ -63,6 +75,11 @@ The corpus-fitness signal is the closed loop that tells us when A1's corpus need
 > **retains the customer-facing model-fitness recommendation matrix** (the
 > N-models × quant × hardware deliverable) and the corpus-fitness-into-A2 telemetry
 > framing. `prop-dspy-route-0709/P1` produces the harness the matrix runs on.
+>
+> **Update (2026-07-09)**: the deliverables A3 *retains* — the customer-facing
+> **model-fitness matrix** and the **corpus-fitness eval** — are now formalized by
+> `prop-grounding-0709/P4` and `/P3` respectively, both **consuming** (not rebuilding)
+> the `prop-dspy-route-0709/P1` harness.
 
 Two evaluations, both running through Malcolm's existing dev LiteLLM endpoint (and, where relevant, the `any-llm` path the Malcolm production prototype uses — we are committing to **provider-portability across both** for the foreseeable future):
 
@@ -170,9 +187,9 @@ These were flagged during brainstorming and are intentionally left open here so 
 
 - **Specialist taxonomy validation** with Malcolm analysts (the PCAP-deep-dive / log-correlation / hypothesis-narrowing-orchestrator cut is a starting point, not a finding).
 - **Test-corpus authorship model** for A3 (own internally? farm to analysts? mixed?). The defensibility of the recommendation matrix scales with corpus size and quality.
-- **Telemetry index coupling** — A2's `malcolm-ai-telemetry-*` indices on the same OpenSearch as the agent queries, or isolated cluster? Closeness aids agent introspection; isolation aids failure-mode separation.
+- **Telemetry index coupling** — A2's `malcolm-ai-telemetry-*` indices on the same OpenSearch as the agent queries, or isolated cluster? Closeness aids agent introspection; isolation aids failure-mode separation. **(2026-07-09: naming resolved to `malcolm_ai_telemetry-*` underscore by `prop-grounding-0709/P5`; the same-cluster-vs-isolated half remains open in that proposal.)**
 - **Demo cadence beyond the headline deliverables** — what intermediate milestones are demo-able to management quarterly to maintain confidence?
-- **Telemetry retention and PII** — agent telemetry on customer-deployed Malcolm instances may incidentally capture sensitive data; design for retention/redaction must be in scope from day one.
+- **Telemetry retention and PII** — agent telemetry on customer-deployed Malcolm instances may incidentally capture sensitive data; design for retention/redaction must be in scope from day one. **(2026-07-09: owned by `prop-grounding-0709/P5.3` — ISM retention + write-time `_redact_params` + query hashing.)**
 
 ---
 
