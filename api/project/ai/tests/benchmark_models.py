@@ -13,10 +13,13 @@ Usage:
     PYTHONPATH=api/project python -m ai.tests.benchmark_models --stats
     OLLAMA_URL=http://127.0.0.1:11434 PYTHONPATH=api/project python -m ai.tests.benchmark_models --spectrum --no-think
 
-``--spectrum`` runs the curated ``SPECTRUM_MODELS`` size sweep (0.5B-30B).
-Ollama models are auto-pulled onto the server (``ensure_model_pulled``) and
-warmed into VRAM before their queries run, so a fresh sweep needs no manual
-``ollama pull``.
+``--spectrum`` runs the curated ``SPECTRUM_MODELS`` size sweep (0.5B-30B);
+``--quant`` runs ``QUANT_MODELS`` (the size-sweep top-4 routers across their
+quant ladders). ``--runs N`` repeats each model N times (the model stays
+loaded across repeats) and writes one record per repeat so ``--stats``
+averages out sampling variance. Ollama models are auto-pulled onto the server
+(``ensure_model_pulled``) and warmed into VRAM before their queries run, so a
+fresh sweep needs no manual ``ollama pull``.
 
 This file is a CLI script, NOT a pytest module — its filename intentionally
 doesn't match ``test_*``. Pytest does not collect it.
@@ -119,6 +122,23 @@ SPECTRUM_MODELS = [
     "ollama-llama-3_1-8b",  # 8B    — current primary
     "ollama-phi4",          # 14B
     "qwen3-30b",            # 30B (MoE) — workstation-class (pair with --no-think)
+]
+
+
+# Quant-fitness sweep — the size-spectrum top-4 routers, each swept across its
+# available Ollama quant ladder (accuracy/latency/VRAM vs quantization). Every
+# entry maps to a *.yml card in ``config/models/`` and a verified quant tag.
+# Invoke with ``--quant``. q4_K_M is the Ollama default (== the size-sweep base
+# result for that model); phi4 only publishes q4_K_M/q8_0/fp16.
+QUANT_MODELS = [
+    # phi4 (14B) — size-sweep winner (12/14)
+    "phi4-q4_K_M", "phi4-q8_0", "phi4-fp16",
+    # mistral-7b (7B, 10/14)
+    "mistral-7b-q3_K_M", "mistral-7b-q4_K_M", "mistral-7b-q6_K", "mistral-7b-q8_0",
+    # llama-3_2-3b (3B, 9/14)
+    "llama-3_2-3b-q3_K_M", "llama-3_2-3b-q4_K_M", "llama-3_2-3b-q6_K", "llama-3_2-3b-q8_0",
+    # llama-3_1-8b (8B, current primary, 9/14)
+    "llama-3_1-8b-q3_K_M", "llama-3_1-8b-q4_K_M", "llama-3_1-8b-q6_K", "llama-3_1-8b-q8_0",
 ]
 
 
@@ -507,17 +527,40 @@ async def main():
     results_file = os.path.join(results_dir, "results.jsonl")
     dbg(f"Results will be appended to {results_file}")
 
-    args = sys.argv[1:]
-    two_step = "--two-step" in args
-    no_think = "--no-think" in args
-    spectrum = "--spectrum" in args
-    # Strip flag tokens (``--two-step``, ``--no-think``, ``--spectrum``,
-    # ``--models``) and keep the remainder as positional model-name arguments.
-    # The legacy script accepted bare model names positionally; ``--models`` is
-    # a back-compat alias that consumes nothing on its own (the names that
-    # follow are still positional).
-    args = [a for a in args if not a.startswith("--")]
-    dbg(f"Args: {args}, two_step={two_step}, no_think={no_think}, spectrum={spectrum}")
+    argv = sys.argv[1:]
+    two_step = "--two-step" in argv
+    no_think = "--no-think" in argv
+    spectrum = "--spectrum" in argv
+    quant = "--quant" in argv
+    # ``--runs N`` repeats each model's 14-query benchmark N times. The model
+    # stays loaded across repeats (pull + warmup happen once), and one JSONL
+    # record is written per repeat so ``--stats`` averages out run-to-run
+    # sampling variance. Default 1.
+    runs = 1
+    if "--runs" in argv:
+        i = argv.index("--runs")
+        if i + 1 < len(argv):
+            try:
+                runs = max(1, int(argv[i + 1]))
+            except ValueError:
+                dbg(f"--runs value {argv[i + 1]!r} not an int; defaulting to 1")
+    # Positional model names: drop flag tokens (``--two-step``, ``--no-think``,
+    # ``--spectrum``, ``--quant``, ``--models``) AND the ``--runs`` value token.
+    # ``--models`` is a back-compat alias that consumes nothing on its own.
+    args = []
+    skip_next = False
+    for tok in argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if tok == "--runs":
+            skip_next = True
+            continue
+        if tok.startswith("--"):
+            continue
+        args.append(tok)
+    dbg(f"Args: {args}, two_step={two_step}, no_think={no_think}, "
+        f"spectrum={spectrum}, quant={quant}, runs={runs}")
 
     dbg("Loading catalogs...")
     catalog = ModelCatalog()
@@ -525,6 +568,8 @@ async def main():
 
     if spectrum:
         model_names = SPECTRUM_MODELS
+    elif quant:
+        model_names = QUANT_MODELS
     elif args:
         model_names = args
     else:
@@ -593,53 +638,59 @@ async def main():
             print(f"\nSkipping {model_name} (model construction failed)", flush=True)
             continue
 
-        dbg(f"Running benchmark for {model_name}...")
-        if two_step:
-            # Per-step model split: the same physical model is bound as
-            # router and default for parity with the legacy two_step
-            # benchmark (which passed ``router_model=model_name``).
-            results = await benchmark_model(
-                model_name,
-                model_def,
-                graph,
-                chat_model,
-                mode="two_step",
-                router_chat_model=chat_model,
-                no_think=no_think,
-            )
-            c, p, a = print_results(model_name, results, "two_step", model_name)
-        else:
-            results = await benchmark_model(
-                model_name,
-                model_def,
-                graph,
-                chat_model,
-                mode="single",
-                no_think=no_think,
-            )
-            c, p, a = print_results(model_name, results)
+        for run_idx in range(runs):
+            run_tag = f" (run {run_idx + 1}/{runs})" if runs > 1 else ""
+            dbg(f"Running benchmark for {model_name}{run_tag}...")
+            if two_step:
+                # Per-step model split: the same physical model is bound as
+                # router and default for parity with the legacy two_step
+                # benchmark (which passed ``router_model=model_name``).
+                results = await benchmark_model(
+                    model_name,
+                    model_def,
+                    graph,
+                    chat_model,
+                    mode="two_step",
+                    router_chat_model=chat_model,
+                    no_think=no_think,
+                )
+                c, p, a = print_results(model_name, results, "two_step", model_name)
+            else:
+                results = await benchmark_model(
+                    model_name,
+                    model_def,
+                    graph,
+                    chat_model,
+                    mode="single",
+                    no_think=no_think,
+                )
+                c, p, a = print_results(model_name, results)
 
-        summary.append((model_name, c, p, a, len(results)))
+            summary.append((model_name, c, p, a, len(results)))
 
-        # Persist results — JSONL schema PRESERVED bit-for-bit from the
-        # legacy file so prior baselines remain comparable.
-        run_record = {
-            "run_id": run_id,
-            "timestamp": datetime.datetime.now().isoformat(),
-            "model": model_name,
-            "mode": "two_step" if two_step else "single",
-            "no_think": no_think,
-            "route_score": c,
-            "param_score": p,
-            "total": len(results),
-            "avg_ms": a,
-            "queries": results,
-        }
-        with open(results_file, "a") as f:
-            f.write(json.dumps(run_record) + "\n")
-        dbg(f"Results saved to {results_file}")
+            # Persist results — JSONL schema PRESERVED bit-for-bit from the
+            # legacy file so prior baselines remain comparable. ``run_index``
+            # is additive (absent in legacy records) and only distinguishes
+            # repeats within a ``--runs`` sweep.
+            run_record = {
+                "run_id": run_id,
+                "timestamp": datetime.datetime.now().isoformat(),
+                "model": model_name,
+                "mode": "two_step" if two_step else "single",
+                "no_think": no_think,
+                "run_index": run_idx,
+                "route_score": c,
+                "param_score": p,
+                "total": len(results),
+                "avg_ms": a,
+                "queries": results,
+            }
+            with open(results_file, "a") as f:
+                f.write(json.dumps(run_record) + "\n")
+            dbg(f"Results saved to {results_file}")
 
-        dbg(f"--- Finished model: {model_name} ({c}/{len(results)} routing) ---")
+            dbg(f"--- Finished model: {model_name}{run_tag} "
+                f"({c}/{len(results)} routing) ---")
 
     # Summary table
     if len(summary) > 1:
