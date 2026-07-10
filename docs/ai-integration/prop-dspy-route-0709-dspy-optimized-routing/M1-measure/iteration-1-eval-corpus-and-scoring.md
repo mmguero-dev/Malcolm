@@ -26,8 +26,8 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.1` (T1, versioned labe
 **Cross-cutting doc references (form-at-time-of-reference):**
 - Proposal P1.1 / P1.3: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L184-L206`
 - Corpus-comparability constraint (keep the original 14-query set comparable for the ADR-007 P7.1 baseline): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L151`
-- Seed corpus `BENCHMARK_QUERIES` being promoted: `api/project/ai/tests/benchmark_models.py:86`
-- Boolean `has_params` being replaced: `api/project/ai/tests/benchmark_models.py:432`
+- Seed corpus `BENCHMARK_QUERIES` being promoted: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/tests/benchmark_models.py:L86`
+- Boolean `has_params` being replaced: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/tests/benchmark_models.py:L432`
 
 ## Prerequisites
 
@@ -44,7 +44,7 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.1` (T1, versioned labe
 - **Blocks:** M1-I1-02, M1-I1-03, M1-I1-04, M1-I1-05, M1-I1-06
 - **Blocked by:** none
 - **Open Questions:** none
-- **Notes:** Promotes `BENCHMARK_QUERIES` (`api/project/ai/tests/benchmark_models.py:86`) into a file-backed dataset. Schema must carry `expected_params` so T3's `param_score` (M1-I1-05) has a target. Proposal anchor: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L184-L192`.
+- **Notes:** Promotes `BENCHMARK_QUERIES` (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/tests/benchmark_models.py:L86`) into a file-backed dataset. Schema must carry `expected_params` so T3's `param_score` (M1-I1-05) has a target. Proposal anchor: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L184-L192`.
 
 ### M1-I1-02: Stratification taxonomy and labeling guideline
 
@@ -74,11 +74,11 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.1` (T1, versioned labe
 - **Blocks:** (cross-iteration) M1-I2-04
 - **Blocked by:** M1-I1-01, M1-I1-02
 - **Open Questions:** none
-- **Notes:** These map onto the `_SAFETY_SUFFIX` behavior (`api/project/ai/agent/safety.py:125`) the T5 suite exercises. Motivating example (injection → `unknown`): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L70`.
+- **Notes:** These map onto the `_SAFETY_SUFFIX` behavior (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L125`) the T5 suite exercises. Motivating example (injection → `unknown`): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L70`.
 
 ### M1-I1-05: Param-content scorer (`param_score`)
 
-- **Description:** Replace the benchmark's boolean `has_params` (`api/project/ai/tests/benchmark_models.py:432`) with a field/value-aware `param_score` that awards partial credit against `expected_params`. Expose it as a **shared** scorer importable by both the `benchmark_models.py` CLI and the pytest harness (and later reused as the M2/M3 `route_metric` base). Implements `prop-dspy-route-0709/P1.3` (T3).
+- **Description:** Replace the benchmark's boolean `has_params` (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/tests/benchmark_models.py:L432`) with a field/value-aware `param_score` that awards partial credit against `expected_params`. Expose it as a **shared** scorer importable by both the `benchmark_models.py` CLI and the pytest harness (and later reused as the M2/M3 `route_metric` base). Implements `prop-dspy-route-0709/P1.3` (T3).
 - **Labels:** eval-harness, python, testing
 - **Effort:** M (4–6h)
 - **Blocks:** (cross-iteration) M1-I2-01

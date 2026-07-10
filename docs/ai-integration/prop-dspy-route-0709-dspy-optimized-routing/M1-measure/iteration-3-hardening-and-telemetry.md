@@ -27,8 +27,8 @@ This iteration realizes proposal `prop-dspy-route-0709/P2.1` (T4, known-defect r
 - Proposal P2.1 (T4), a/b/c breakdown: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L220-L241`
 - Proposal P2.3 (T6): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L251-L256`
 - Telemetry-index alignment constraint ("align with roadmap A2 before landing to avoid a rename later"): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L152`
-- `safety_disabled` dead-TODO: `api/project/ai/agent/graph.py:186-200`
-- Patch-15 two-step shortcut-aligned markers: `api/project/ai/agent/safety.py:811,949`
+- `safety_disabled` dead-TODO: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/graph.py:L186-L200`
+- Patch-15 two-step shortcut-aligned markers: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L811,L949`
 - Existing OTel→OpenSearch `_bulk` exporter path: `api/project/ai/agent/tracing.py`
 
 ## Prerequisites
@@ -40,7 +40,7 @@ This iteration realizes proposal `prop-dspy-route-0709/P2.1` (T4, known-defect r
 
 ### M1-I3-01: `safety_disabled` routing-defect fix + regression test
 
-- **Description:** Fix the genuinely-open dead-TODO at `api/project/ai/agent/graph.py:186-200`: the `safety_disabled → tool_selector` path currently forces `tool_name = "unknown"` when no `ToolSelection` stash is present, instead of performing the tool-selection LLM call (legacy reference: `llm/safety.py` `SafetyGate._acomb_disabled`). Wire the selection call for the disabled path and add a regression test pinning the corrected behavior. This is the one real defect fix in T4. Implements `prop-dspy-route-0709/P2.1`(b).
+- **Description:** Fix the genuinely-open dead-TODO at `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/graph.py:L186-L200`: the `safety_disabled → tool_selector` path currently forces `tool_name = "unknown"` when no `ToolSelection` stash is present, instead of performing the tool-selection LLM call (legacy reference: `llm/safety.py` `SafetyGate._acomb_disabled`). Wire the selection call for the disabled path and add a regression test pinning the corrected behavior. This is the one real defect fix in T4. Implements `prop-dspy-route-0709/P2.1`(b).
 - **Labels:** python, routing, testing
 - **Effort:** M (4–8h)
 - **Blocks:** none
@@ -50,7 +50,7 @@ This iteration realizes proposal `prop-dspy-route-0709/P2.1` (T4, known-defect r
 
 ### M1-I3-02: Patch-15 two-step alignment regression test
 
-- **Description:** Add a regression test pinning the routing-shortcut-aligned behavior of `_safety_two_step_impl` (already shipped by Patch 15 / `5aaa360b`; markers at `api/project/ai/agent/safety.py:811,949`) so a future refactor cannot silently re-break the step-2 shortcut-name alignment. No production fix — coverage only. Implements `prop-dspy-route-0709/P2.1`(a).
+- **Description:** Add a regression test pinning the routing-shortcut-aligned behavior of `_safety_two_step_impl` (already shipped by Patch 15 / `5aaa360b`; markers at `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L811,L949`) so a future refactor cannot silently re-break the step-2 shortcut-name alignment. No production fix — coverage only. Implements `prop-dspy-route-0709/P2.1`(a).
 - **Labels:** testing, routing
 - **Effort:** S (2–3h)
 - **Blocks:** none

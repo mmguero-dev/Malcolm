@@ -19,7 +19,7 @@ sizing-rationale: >
 # Iteration 2: Confidence and Abstention
 
 **Milestone:** M2 — tune
-**Goal:** Low-confidence routing decisions abstain to `unknown` or escalate to the fallback model, driven by an N-sample self-consistency agreement signal calibrated on held-out data, with precision/recall reported on the vague + adversarial strata — the decision made in routing code, not by prompting.
+**Goal:** Low-confidence routing decisions abstain to `unknown` or escalate to the fallback model, driven by the **OQ-005 Hybrid signal** — token logprobs where a model/build reliably surfaces them, N-sample self-consistency agreement as the fallback, a per-model/build reliability-detection step selecting the path — calibrated on held-out data across both paths, with precision/recall reported per signal path on the vague + adversarial strata. The decision is made in routing code, not by prompting.
 **Estimated Effort:** ~27–29h (≈3–4 days) — 2×S + 4×M
 
 **OQ resolution (2026-07-09):** This iteration was augmented for the **OQ-005 Hybrid (Option C)** resolution — use token logprobs where reliably surfaced, with N-sample self-consistency agreement as the fallback, and a per-model/build reliability-detection step selecting the path (adds **M2-I2-06**). The abstain/escalate decision stays in routing code. The original iteration was shaped for the self-consistency-only path (Option A); this augmentation adds the logprob leg without disturbing the existing vertical slice.
@@ -41,7 +41,7 @@ sizing-rationale: >
 - **Blocks:** M2-I2-02, M2-I2-03, M2-I2-04, M2-I2-05, M2-I2-06
 - **Blocked by:** M2-I1-02
 - **Open Questions:** **OQ-005 (resolved 2026-07-09 → Hybrid)** — the driver for this issue: the signal source was decided as Hybrid (Option C), and this issue implements the self-consistency leg (the fallback path; the logprob leg is M2-I2-06).
-- **Notes:** Proposal P3.2 (R2): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L278-L284`; Goal 4: `…:L86-L87`. Sampling depends on iteration-1 temperature control (`api/project/ai/config/models/factory.py:L30`). Signal is consumed at the `with_structured_output(ToolSelection)` decision point in `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L613`.
+- **Notes:** Proposal P3.2 (R2): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L278-L284`; Goal 4: `…:L86-L87`. Sampling depends on iteration-1 temperature control (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/config/models/factory.py:L30`). Signal is consumed at the `with_structured_output(ToolSelection)` decision point in `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L613`.
 
 ### M2-I2-02: N-sample budget + latency trade-off selection
 
@@ -74,7 +74,7 @@ sizing-rationale: >
 - **Blocks:** M2-I2-05
 - **Blocked by:** M2-I2-03, M2-I2-06
 - **Open Questions:** —
-- **Notes:** Proposal P3.2 (R2): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L278-L284`; "decided in routing code (not by prompting)" — Goal 4 `…:L86-L87`. Decision point + fallback contract: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L613`; `_invoke_with_fallback_chain` (`api/project/ai/agent/safety.py:L227`, per proposal P7 note) must be preserved, not restructured (proposal "What this is not" — substrate owned by sibling: `…:L44-L52`).
+- **Notes:** Proposal P3.2 (R2): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L278-L284`; "decided in routing code (not by prompting)" — Goal 4 `…:L86-L87`. Decision point + fallback contract: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L613`; `_invoke_with_fallback_chain` (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L227`, per proposal P7 note) must be preserved, not restructured (proposal "What this is not" — substrate owned by sibling: `…:L44-L52`).
 
 ### M2-I2-05: Precision/recall evaluation on the vague + adversarial strata
 
@@ -96,4 +96,4 @@ sizing-rationale: >
 - **Blocks:** M2-I2-03, M2-I2-04
 - **Blocked by:** M2-I2-01
 - **Open Questions:** — (OQ-005 is now **resolved** — Hybrid / Option C; it drives this issue, see Notes.)
-- **Notes:** Driver is the **OQ-005 Hybrid (Option C)** resolution (2026-07-09): logprobs where reliably surfaced, N-sample self-consistency agreement as the fallback, reliability detection per model/build selecting the path; the abstain/escalate decision stays in routing code. Proposal `prop-dspy-route-0709/P3.2` (R2): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L278-L284`. OQ-005 resolution: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/prop-dspy-route-0709-dspy-optimized-routing/open-questions/OQ-005-confidence-signal-source.md`. Falls back to the M2-I2-01 self-consistency signal (`api/project/ai/agent/safety.py:L613`); consumed by M2-I2-03 (calibration of both paths) and M2-I2-04 (abstain/escalate on the active signal).
+- **Notes:** Driver is the **OQ-005 Hybrid (Option C)** resolution (2026-07-09): logprobs where reliably surfaced, N-sample self-consistency agreement as the fallback, reliability detection per model/build selecting the path; the abstain/escalate decision stays in routing code. Proposal `prop-dspy-route-0709/P3.2` (R2): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L278-L284`. OQ-005 resolution: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/prop-dspy-route-0709-dspy-optimized-routing/open-questions/OQ-005-confidence-signal-source.md`. Falls back to the M2-I2-01 self-consistency signal (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L613`); consumed by M2-I2-03 (calibration of both paths) and M2-I2-04 (abstain/escalate on the active signal).

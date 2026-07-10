@@ -66,7 +66,7 @@ sizing-rationale: >
 
 ### M3-I3-02: Baked optimized prompt + few-shot
 
-- **Description:** Bake the extracted instructions into `llm/prompts.py` constants and the extracted demos into the `config/prompts/*/*.yml` few-shot files, **preserving the `render_tool_prompt` contract** (`api/project/ai/llm/prompts.py:69`) and the `_SAFETY_SUFFIX` append (`api/project/ai/agent/safety.py:125`). No node topology or schema change — the production transport stays LangChain `with_structured_output(ToolSelection)`. **Acceptance:** the baked constants + yml render through `render_tool_prompt` with an unchanged signature/shape, `_SAFETY_SUFFIX` is still appended, and the existing hermetic prompt/rendering tests pass.
+- **Description:** Bake the extracted instructions into `llm/prompts.py` constants and the extracted demos into the `config/prompts/*/*.yml` few-shot files, **preserving the `render_tool_prompt` contract** (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/llm/prompts.py:L69`) and the `_SAFETY_SUFFIX` append (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L125`). No node topology or schema change — the production transport stays LangChain `with_structured_output(ToolSelection)`. **Acceptance:** the baked constants + yml render through `render_tool_prompt` with an unchanged signature/shape, `_SAFETY_SUFFIX` is still appended, and the existing hermetic prompt/rendering tests pass.
 - **Labels:** `routing`, `python`
 - **Effort:** M (4-8 hr)
 - **Blocks:** M3-I3-03

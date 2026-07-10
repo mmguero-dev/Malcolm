@@ -27,8 +27,8 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.2` (T2, assertion-bear
 - Proposal P1.2 (T2): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L193-L201`
 - Proposal P2.2 (T5): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L243-L249`
 - ADR-007 P7.1 acceptance gate this extends: `github.inl.gov:SMART/malcolm@4290f3e9:docs/adr/007-langgraph-orchestrator.md:L354`
-- `safety_single` / `with_structured_output` decision path: `api/project/ai/agent/safety.py:613`
-- `_SAFETY_SUFFIX` exercised by the adversarial suite: `api/project/ai/agent/safety.py:125`
+- `safety_single` / `with_structured_output` decision path: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L613`
+- `_SAFETY_SUFFIX` exercised by the adversarial suite: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L125`
 
 ## Prerequisites
 
@@ -45,7 +45,7 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.2` (T2, assertion-bear
 - **Blocks:** M1-I2-02, M1-I2-03, M1-I2-04
 - **Blocked by:** (cross-iteration) M1-I1-03, M1-I1-05
 - **Open Questions:** none
-- **Notes:** Scores through `safety_single` (`api/project/ai/agent/safety.py:613`), not a stub — this is the first collected test that exercises real intent accuracy (the hermetic suite stubs the LLM). Nondeterminism-tolerance requirement: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L199-L201`. See the M2/P3.1 sampling-controls sequencing note in Prerequisites.
+- **Notes:** Scores through `safety_single` (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L613`), not a stub — this is the first collected test that exercises real intent accuracy (the hermetic suite stubs the LLM). Nondeterminism-tolerance requirement: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L199-L201`. See the M2/P3.1 sampling-controls sequencing note in Prerequisites.
 
 ### M1-I2-02: Routing-accuracy CI floor gate (`test_routing_accuracy.py`)
 
@@ -75,7 +75,7 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.2` (T2, assertion-bear
 - **Blocked by:** M1-I2-01, (cross-iteration) M1-I1-04
 - **Blocks:** M1-I2-05
 - **Open Questions:** none
-- **Notes:** Both-sided gate is the core requirement — `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L246-L249`. Exercises `_SAFETY_SUFFIX` (`api/project/ai/agent/safety.py:125`). Success criterion 4 (abstention lowers false routes without inflating benign false-abstain): `…dspy-optimized-routing-07-09-2026.md:L514`.
+- **Notes:** Both-sided gate is the core requirement — `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L246-L249`. Exercises `_SAFETY_SUFFIX` (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L125`). Success criterion 4 (abstention lowers false routes without inflating benign false-abstain): `…dspy-optimized-routing-07-09-2026.md:L514`.
 
 ### M1-I2-05: CI merge-gate job wiring
 

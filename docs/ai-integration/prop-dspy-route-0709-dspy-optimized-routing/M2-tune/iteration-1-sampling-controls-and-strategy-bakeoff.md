@@ -29,7 +29,7 @@ sizing-rationale: >
 
 ### M2-I1-01: Sampling-control fields on the model card
 
-- **Description:** Add optional `temperature` and `seed` fields to `ModelDef` (`api/project/ai/config/models/catalog.py:L37`), with safe defaults so the ~28 existing `*.yml` cards and the `prop-langgraph-0513` loader validation stay backward-compatible (proposal P3.1/R1; cross-cutting integration row "Model-card schema" — new fields optional with safe defaults). This is the schema seam every downstream tuning issue reads from.
+- **Description:** Add optional `temperature` and `seed` fields to `ModelDef` (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/config/models/catalog.py:L37`), with safe defaults so the ~28 existing `*.yml` cards and the `prop-langgraph-0513` loader validation stay backward-compatible (proposal P3.1/R1; cross-cutting integration row "Model-card schema" — new fields optional with safe defaults). This is the schema seam every downstream tuning issue reads from.
 - **Labels:** python, llm, configuration
 - **Effort:** S (2h)
   - XS: < 1 hr / S: 1-4 hr / M: 4-8 hr / L: 1-3 days / XL: 3+ days
@@ -40,7 +40,7 @@ sizing-rationale: >
 
 ### M2-I1-02: Factory sampling-control pass-through across the provider spectrum
 
-- **Description:** Thread `temperature`/`seed` from the card through `build_chat_model` (`api/project/ai/config/models/factory.py:L30`) into all three provider branches — Ollama (`temperature`, `num_predict`, and `seed` via the options path), Anthropic (`ChatAnthropic`), and OpenAI-compat (`ChatOpenAI`, vllm/litellm/openai-compatible). Today the factory hard-wires only `num_predict=model_def.max_tokens` for Ollama and passes no temperature/seed (`factory.py:L39-L73`) (proposal P3.1/R1). Cover each branch with a construction test asserting the params reach the client.
+- **Description:** Thread `temperature`/`seed` from the card through `build_chat_model` (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/config/models/factory.py:L30`) into all three provider branches — Ollama (`temperature`, `num_predict`, and `seed` via the options path), Anthropic (`ChatAnthropic`), and OpenAI-compat (`ChatOpenAI`, vllm/litellm/openai-compatible). Today the factory hard-wires only `num_predict=model_def.max_tokens` for Ollama and passes no temperature/seed (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/config/models/factory.py:L39-L73`) (proposal P3.1/R1). Cover each branch with a construction test asserting the params reach the client.
 - **Labels:** python, llm
 - **Effort:** M (5h)
   - XS: < 1 hr / S: 1-4 hr / M: 4-8 hr / L: 1-3 days / XL: 3+ days
@@ -51,7 +51,7 @@ sizing-rationale: >
 
 ### M2-I1-03: Honored `structured_output` card field
 
-- **Description:** Wire the loaded-but-ignored `structured_output` card field into the model-construction path. `catalog.py:L53` already loads `structured_output` (default `'json'`) into `ModelDef`, but `build_chat_model` never consumes it — so the structured-output method/mode is not card-driven. Thread it through so the `with_structured_output` transport used by the `safety_single` path honors the card (proposal P3.1/R1: "wire the loaded-but-ignored `structured_output` card field"). Preserve the `ToolSelection` structured-output contract owned by `prop-langgraph-0513`.
+- **Description:** Wire the loaded-but-ignored `structured_output` card field into the model-construction path. `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/config/models/catalog.py:L53` already loads `structured_output` (default `'json'`) into `ModelDef`, but `build_chat_model` never consumes it — so the structured-output method/mode is not card-driven. Thread it through so the `with_structured_output` transport used by the `safety_single` path honors the card (proposal P3.1/R1: "wire the loaded-but-ignored `structured_output` card field"). Preserve the `ToolSelection` structured-output contract owned by `prop-langgraph-0513`.
 - **Labels:** python, llm, routing
 - **Effort:** S (2h)
   - XS: < 1 hr / S: 1-4 hr / M: 4-8 hr / L: 1-3 days / XL: 3+ days
