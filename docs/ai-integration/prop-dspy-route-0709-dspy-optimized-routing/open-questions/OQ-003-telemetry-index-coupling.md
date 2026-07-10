@@ -8,7 +8,7 @@ raised-during: hierarchical-initiative-planning Phase 3 (milestone derivation); 
 inherited-from: proposal-open-questions
 owner: null
 decider: rcooley
-blocks-issues: []
+blocks-issues: [M1-I3-04, M1-I3-05]
 blocks-milestones: [M1]
 tags: [routing, infrastructure, integration, configuration, open-question]
 resolved-date: null
@@ -41,6 +41,7 @@ This OQ blocks **M1** because T6 (telemetry) is an M1 deliverable and the index 
 
 - 2026-07-09 (proposal author): raised in Open Questions as "telemetry index coupling (shared with agent-queried OpenSearch vs isolated)"; ties roadmap A2's open question.
 - 2026-07-09 (hierarchical-initiative-planning Phase 3, rcooley): seeded as OQ-003; `open`, blocking **M1**. Flagged the concrete rename hazard (sibling's `malcolm_ai_threads-*`→`malcolm_ai_checkpoints-*` precedent) as the reason to resolve before the first T6 document lands.
+- 2026-07-09 (hierarchical-initiative-planning Phase 4, rcooley): bidirectional link established — `blocks-issues` set to `M1-I3-04` (routing-telemetry schema + index alignment) and `M1-I3-05` (routing-telemetry emission to OpenSearch) in `M1-measure/iteration-3-hardening-and-telemetry.md`; both issues list OQ-003 in their Open Questions field.
 
 ## Resolution
 

@@ -8,7 +8,7 @@ raised-during: hierarchical-initiative-planning Phase 3 (milestone derivation); 
 inherited-from: proposal-open-questions
 owner: null
 decider: rcooley
-blocks-issues: []
+blocks-issues: [M2-I2-01, M2-I2-02]
 blocks-milestones: [M2]
 tags: [routing, llm, research, open-question]
 resolved-date: null
@@ -41,6 +41,7 @@ This OQ blocks **M2** because R2's confidence/abstention path (and its precision
 
 - 2026-07-09 (proposal author): raised in Open Questions as "confidence signal source: N-sample self-consistency vs logprobs (only if a given Ollama build surfaces them)". Leaning N-sample self-consistency; logprobs noted unreliable over the OpenAI-compat endpoint.
 - 2026-07-09 (hierarchical-initiative-planning Phase 3, rcooley): seeded as OQ-005; `open`, blocking **M2**. The signal choice gates R2's abstention path and its held-out precision/recall calibration.
+- 2026-07-09 (hierarchical-initiative-planning Phase 4, rcooley): linked to the M2-tune iteration plan. Iteration-2 (confidence-and-abstention) issues **M2-I2-01** (N-sample self-consistency agreement signal) and **M2-I2-02** (N-sample budget + latency trade-off selection) are blocked-by this OQ — neither can be built until the signal source (self-consistency vs logprobs vs hybrid) is chosen, and M2-I2-02 exists only under a self-consistency/hybrid resolution. `blocks-issues` set to `[M2-I2-01, M2-I2-02]` (bidirectional link to `M2-tune/iteration-2-confidence-and-abstention.md`). Both issues reference OQ-005 in their Open Questions field.
 
 ## Resolution
 

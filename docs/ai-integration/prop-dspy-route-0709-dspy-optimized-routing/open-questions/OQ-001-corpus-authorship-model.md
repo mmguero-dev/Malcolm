@@ -8,7 +8,7 @@ raised-during: hierarchical-initiative-planning Phase 3 (milestone derivation); 
 inherited-from: proposal-open-questions
 owner: null
 decider: rcooley
-blocks-issues: []
+blocks-issues: [M1-I1-02, M1-I1-03]
 blocks-milestones: [M1]
 tags: [eval-harness, research, corpus, open-question]
 resolved-date: null
@@ -41,6 +41,7 @@ This question ties the roadmap A3 open question on corpus authorship, and the co
 
 - 2026-07-09 (proposal author): raised in the proposal's Open Questions; leaning **internal seed + analyst review** (Option C). Tied to roadmap A3's corpus-authorship open question.
 - 2026-07-09 (hierarchical-initiative-planning Phase 3, rcooley): seeded as OQ-001; marked `open`, blocking **M1** because the corpus (P1.1/T1) is M1's first and load-bearing deliverable — every downstream score (CI floor, MIPROv2/GEPA fitness) is measured against it.
+- 2026-07-09 (hierarchical-initiative-planning Phase 4, rcooley): bidirectional link established — `blocks-issues` set to `M1-I1-02` (stratification taxonomy + labeling guideline) and `M1-I1-03` (core stratified corpus) in `M1-measure/iteration-1-eval-corpus-and-scoring.md`; both issues list OQ-001 in their Open Questions field.
 
 ## Resolution
 

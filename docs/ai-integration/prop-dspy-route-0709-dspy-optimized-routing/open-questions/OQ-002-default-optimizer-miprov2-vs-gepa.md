@@ -8,7 +8,7 @@ raised-during: hierarchical-initiative-planning Phase 3 (milestone derivation); 
 inherited-from: proposal-open-questions
 owner: null
 decider: rcooley
-blocks-issues: []
+blocks-issues: [M3-I2-05]
 blocks-milestones: [M3]
 tags: [dspy, routing, research, open-question]
 resolved-date: null
@@ -41,6 +41,7 @@ This OQ blocks **M3** because M3's P6 bake step cannot proceed until a winner is
 
 - 2026-07-09 (proposal author): raised in Open Questions; leaning GEPA if the feedback-rich metric pays off, MIPROv2 otherwise. Explicitly deferred to the P5 held-out bakeoff.
 - 2026-07-09 (hierarchical-initiative-planning Phase 3, rcooley): seeded as OQ-002; `open`, blocking **M3**. Noted as **decided by the P5.3 held-out bakeoff** (contingent/data-driven): resolution is an output of M3 execution, not a pre-M3 gate. The bakeoff report in the eval-results store is the evidence for the choice.
+- 2026-07-09 (hierarchical-initiative-planning Phase 4, M3-optimize-ship iteration planning, rcooley): M3-I2 (`iteration-2-gepa-evolutionary-and-bakeoff`) authored. **M3-I2-05 (Optimizer bakeoff selection + comparison record)** is the bakeoff-selection issue that resolves this OQ — it selects the winner from the M3-I2-04 held-out-test matrix by test-set `route_score` (tie-break `param_score`, then latency), records the full comparison, and may record per-model-size winners (Option C) if no single global winner emerges. Bidirectional link set: `blocks-issues: [M3-I2-05]`. Remains `open` (contingent/data-driven) until that selection lands during M3 execution.
 
 ## Resolution
 

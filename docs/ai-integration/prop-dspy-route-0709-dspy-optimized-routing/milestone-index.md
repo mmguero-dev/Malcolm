@@ -5,7 +5,7 @@ permalink: prop-dspy-route-0709/planning/milestone-index
 sop-version: 1.3
 initiative: prop-dspy-route-0709-dspy-optimized-routing
 proposal: docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md
-last-updated: 2026-07-09
+last-updated: 2026-07-09T20:00
 ---
 
 # Milestone Index — DSPy-Optimized Routing (prop-dspy-route-0709)
@@ -20,14 +20,43 @@ Master status dashboard for the DSPy-optimized-routing + CI-gated-eval-harness i
 
 | ID | Name | Goal | Dependencies | Status | Folder |
 |----|------|------|--------------|--------|--------|
-| M1 | measure | CI-gated routing eval harness + hardening & telemetry operational: versioned ≥200-example stratified corpus (40/40/20), assertion-bearing CI floor gate extending the ADR-007 P7.1 gate, param-content scoring, the `safety_disabled` dead-TODO fixed with regression/guard coverage, adversarial ASR/false-abstain suite, and routing telemetry into OpenSearch. (P1+P2, ~4–6d) | — | not-started | [M1-measure/](M1-measure/) |
-| M2 | tune | Sampling controls + confidence/abstention + strategy bakeoff, and the DSPy offline foundation landed: `temperature`/`seed`/`structured_output` honored by `build_chat_model`, N-sample self-consistency abstention calibrated on held-out data, single-vs-two-step-vs-router bakeoff, the offline spike reproducing `route_score`, a typed `dspy.Signature` + shared `route_metric`, and a dev-only hash-pinned `dspy`/`litellm` group (`litellm<=1.82.6`). (P3+P4, ~3–4d) | M1 | not-started | [M2-tune/](M2-tune/) |
-| M3 | optimize-ship | MIPROv2 + GEPA evolutionary bakeoff run on the held-out test across ≥3 spectrum models; winner baked into the existing `with_structured_output` prompt path (Mode A) preserving the `render_tool_prompt` contract; version-stamped artifact store + provenance telemetry; runtime-purity invariant (no `dspy`/`litellm` reachable from the runtime image) green. (P5+P6, ~5–6d) | M2 | not-started | [M3-optimize-ship/](M3-optimize-ship/) |
-| M4 | stretch | (Optional) runtime DSPy `safety_dspy` feature-flagged branch behind `_invoke_with_fallback_chain` preserving the `AgentState` contract + `dspy.Refine`/`dspy.BestOfN` graded-reward constraint enforcement, OR a documented decision not to pursue Mode B. (P7, stretch) | M3 | not-started | [M4-stretch/](M4-stretch/) |
+| M1 | measure | CI-gated routing eval harness + hardening & telemetry operational: versioned ≥200-example stratified corpus (40/40/20), assertion-bearing CI floor gate extending the ADR-007 P7.1 gate, param-content scoring, the `safety_disabled` dead-TODO fixed with regression/guard coverage, adversarial ASR/false-abstain suite, and routing telemetry into OpenSearch. (P1+P2, ~4–6d) | — | cycles-defined | [M1-measure/](M1-measure/) |
+| M2 | tune | Sampling controls + confidence/abstention + strategy bakeoff, and the DSPy offline foundation landed: `temperature`/`seed`/`structured_output` honored by `build_chat_model`, N-sample self-consistency abstention calibrated on held-out data, single-vs-two-step-vs-router bakeoff, the offline spike reproducing `route_score`, a typed `dspy.Signature` + shared `route_metric`, and a dev-only hash-pinned `dspy`/`litellm` group (`litellm<=1.82.6`). (P3+P4, ~3–4d) | M1 | cycles-defined | [M2-tune/](M2-tune/) |
+| M3 | optimize-ship | MIPROv2 + GEPA evolutionary bakeoff run on the held-out test across ≥3 spectrum models; winner baked into the existing `with_structured_output` prompt path (Mode A) preserving the `render_tool_prompt` contract; version-stamped artifact store + provenance telemetry; runtime-purity invariant (no `dspy`/`litellm` reachable from the runtime image) green. (P5+P6, ~5–6d) | M2 | cycles-defined | [M3-optimize-ship/](M3-optimize-ship/) |
+| M4 | stretch | (Optional) runtime DSPy `safety_dspy` feature-flagged branch behind `_invoke_with_fallback_chain` preserving the `AgentState` contract + `dspy.Refine`/`dspy.BestOfN` graded-reward constraint enforcement, OR a documented decision not to pursue Mode B. (P7, stretch) | M3 | cycles-defined | [M4-stretch/](M4-stretch/) |
 
 **Total**: ~12–16d core aggregate effort across M1–M3 (P1–P6). M4 (P7) is an optional stretch milestone, unestimated in the proposal's core effort table and droppable in full.
 
 **sizing-rationale (M4):** M4 wraps a single proposal phase (P7) and is an explicitly-optional stretch that may resolve to "documented decision not to pursue Mode B" rather than code. It is kept as a distinct milestone (not folded into M3) because it is gated behind full P1–P6 completion, carries the Mode-B runtime-DSPy supply-chain risk that Mode A was chosen to avoid, and may be dropped entirely — bundling it into M3 would blur M3's clean "ship the baked artifact, keep runtime pure" acceptance boundary. Milestone count (4) sits inside the §1 target of 3–8 milestones per initiative.
+
+## Iteration breakdown (Phase 4 — 2026-07-09)
+
+All four milestones are `cycles-defined`: **10 iterations, 51 issues** (IDs
+verified globally unique). Reviews (Phase 5/6) not yet run.
+
+| Milestone | Iterations | Issues | Iteration files |
+|---|---|---|---|
+| M1 measure | 3 | 16 | eval-corpus-and-scoring · ci-floor-gate-and-adversarial · hardening-and-telemetry |
+| M2 tune | 3 | 14 | sampling-controls-and-strategy-bakeoff · confidence-and-abstention · dspy-offline-foundation |
+| M3 optimize-ship | 3 | 17 | miprov2-baseline-optimizer · gepa-evolutionary-and-bakeoff · artifact-bake-and-productionization |
+| M4 stretch | 1 | 4 | runtime-dspy-and-constraints (single-iteration; see M4 sizing-rationale) |
+
+## Effort reconciliation (Phase 4 finding)
+
+The per-issue decomposition sums **higher** than the proposal's compressed
+phase estimates — flagged by the M1 and M2 planners for Phase-6 review:
+
+| Milestone | Proposal (compressed) | Phase-4 granular sum | Delta driver |
+|---|---|---|---|
+| M1 | ~4–6d (P1+P2) | ~72h (~9d) | corpus authoring (M1-I1-03) + live-LLM CI work |
+| M2 | ~3–4d (P3+P4) | ~61h (~7.5d) | sweep + calibration + precision/recall rigor made explicit |
+| M3 | ~5–6d (P5+P6) | ~5–6d (8S·7M·2L) | in-line with proposal |
+| M4 | stretch | GO ~20–48h / NO-GO ~4–8h | decision-gated |
+
+**Disposition**: the granular estimates are the more honest post-decomposition
+figure; the proposal's coarse per-phase numbers compressed the eval/optimizer
+rigor. Recalibrate after M1-I1 executes (first real datapoint). This is a
+`pass-with-concerns`-class note for the Phase-6 milestone review, not a blocker.
 
 ## Concurrency
 
@@ -59,3 +88,4 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
 ## Decision history
 
 - **2026-07-09** — Milestones derived (Phase 3). Four-milestone split decided with the user: M1 `measure` (P1+P2), M2 `tune` (P3+P4), M3 `optimize-ship` (P5+P6), M4 `stretch` (P7, optional). Mapping mirrors the proposal's Tier structure (Tier 1 = M1, Tier 2 = M2, Tier 3 = M3) and pulls the explicitly-marked stretch phase out into its own optional milestone M4. Five proposal open questions seeded as OQ-001..OQ-005 (OQ-004 deferred). Ready for Phase 4 (iteration planning) — NOT yet started.
+- **2026-07-09 (Phase 4)** — Iteration cycles planned for all four milestones via 4 parallel planners. **10 iterations, 51 issues** (IDs globally unique, verified). Bidirectional OQ links written: OQ-001→[M1-I1-02, M1-I1-03], OQ-003→[M1-I3-04, M1-I3-05], OQ-005→[M2-I2-01, M2-I2-02], OQ-002→[M3-I2-05] (M3-I2-05 is the bakeoff-selection issue that resolves it); OQ-004 stays deferred/non-blocking. All milestones → `cycles-defined`. Effort reconciliation finding recorded (granular > proposal-compressed for M1/M2). **NOT yet reviewed** — Phase 5 (iteration reviews) + Phase 6 (milestone reviews) are the next step.
