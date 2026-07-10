@@ -4,6 +4,15 @@ type: note
 permalink: prop-dspy-route-0709/planning/m2-tune/iteration-3-dspy-offline-foundation
 sop-version: 1.3
 tags: [planning, milestone-2, iteration]
+sizing-rationale: >
+  All issues are sized below the PMBOK 8/80 lower bound (S/M, ~2-8h). This is a
+  deliberate initiative-wide scale convention (documented in the M3-I1 iteration
+  and the sibling prop-langgraph-0513 tree), NOT under-decomposition: the
+  iteration totals ~18h (about one 8/80 work package), each issue is a distinct
+  independently-reviewable outcome across the dev-deps / offline-spike / Signature / route-metric boundaries (merging would blur those seams),
+  and no issue exceeds the one-third-iteration-capacity cap. Hours reflect
+  solo-dev + Claude-assisted execution. Justified exception to the section-1 8h
+  floor per sizing-heuristics section-3.
 ---
 
 # Iteration 3: DSPy Offline Foundation
@@ -59,6 +68,6 @@ tags: [planning, milestone-2, iteration]
 - **Effort:** M (5h)
   - XS: < 1 hr / S: 1-4 hr / M: 4-8 hr / L: 1-3 days / XL: 3+ days
 - **Blocks:** — (consumed by M3 P5 optimizers + the P1 CI floor)
-- **Blocked by:** M2-I3-03
+- **Blocked by:** M2-I3-01, M2-I3-02, M2-I3-03
 - **Open Questions:** —
 - **Notes:** Proposal P4.2 (D1): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L314-L320`; "SAME scorer as P1.3" (P1.3 param-content scoring replacing boolean `has_params`): `…:L203-L207`. Reuses the M1 param/route scorer built over `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/tests/benchmark_models.py:L432`. In M3, GEPA extends this same metric to the feedback signature (proposal P5.2: `…:L353-L354`).

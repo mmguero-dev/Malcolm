@@ -4,6 +4,15 @@ type: note
 permalink: prop-dspy-route-0709/planning/m1-measure/iteration-3-hardening-and-telemetry
 sop-version: 1.3
 tags: [planning, milestone-1, iteration]
+sizing-rationale: >
+  All issues are sized below the PMBOK 8/80 lower bound (S/M, ~2-8h). This is a
+  deliberate initiative-wide scale convention (documented in the M3-I1 iteration
+  and the sibling prop-langgraph-0513 tree), NOT under-decomposition: the
+  iteration totals ~21h (about one 8/80 work package), each issue is a distinct
+  independently-reviewable outcome across the safety_disabled-fix / two-step-regression / async-guard / telemetry-schema / telemetry-emission boundaries (merging would blur those seams),
+  and no issue exceeds the one-third-iteration-capacity cap. Hours reflect
+  solo-dev + Claude-assisted execution. Justified exception to the section-1 8h
+  floor per sizing-heuristics section-3.
 ---
 
 # Iteration 3: Hardening and Telemetry

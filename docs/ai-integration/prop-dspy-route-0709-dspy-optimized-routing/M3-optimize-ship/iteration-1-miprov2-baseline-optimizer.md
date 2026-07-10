@@ -98,7 +98,7 @@ sizing-rationale: >
 - **Description:** Compile the cheap `BootstrapFewShotWithRandomSearch` floor rung against the same Signature + `route_metric` through the M3-I1-02 harness, as the low-cost comparison baseline for the P5.3 bakeoff (the "floor" that both MIPROv2 and GEPA must beat). Version-stamped. **Acceptance:** a compiled RandomSearch program persisted with a dev-split score, runnable through the same harness as MIPROv2.
 - **Labels:** `dspy`, `eval-harness`
 - **Effort:** S (1-4 hr)
-- **Blocks:** M3-I2-04
+- **Blocks:** M3-I2-04, M3-I1-06
 - **Blocked by:** M3-I1-02
 - **Open Questions:** —
 - **Notes:** The "cheap floor rung" named in P5.1 `...:L338`. Feeds the three-way held-out bakeoff (MIPROv2 vs GEPA vs RandomSearch) in M3-I2-04.
@@ -109,7 +109,7 @@ sizing-rationale: >
 - **Labels:** `eval-harness`, `testing`
 - **Effort:** S (1-4 hr)
 - **Blocks:** —
-- **Blocked by:** M3-I1-04
+- **Blocked by:** M3-I1-04, M3-I1-05
 - **Open Questions:** —
 - **Notes:** Uses the **dev** split only — the 40/40/20 held-out **test** stays untouched until Iteration 2 / P5.3. Cite proposal P1.1 40/40/20 split `...:L184-L191` and the eval-results store `...:L295-L297`.
 
