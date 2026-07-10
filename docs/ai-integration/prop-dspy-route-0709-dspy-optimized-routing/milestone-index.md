@@ -5,7 +5,7 @@ permalink: prop-dspy-route-0709/planning/milestone-index
 sop-version: 1.3
 initiative: prop-dspy-route-0709-dspy-optimized-routing
 proposal: docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md
-last-updated: 2026-07-09T21:30
+last-updated: 2026-07-09T22:15
 ---
 
 # Milestone Index — DSPy-Optimized Routing (prop-dspy-route-0709)
@@ -20,9 +20,9 @@ Master status dashboard for the DSPy-optimized-routing + CI-gated-eval-harness i
 
 | ID | Name | Goal | Dependencies | Status | Folder |
 |----|------|------|--------------|--------|--------|
-| M1 | measure | CI-gated routing eval harness + hardening & telemetry operational: versioned ≥200-example stratified corpus (40/40/20), assertion-bearing CI floor gate extending the ADR-007 P7.1 gate, param-content scoring, the `safety_disabled` dead-TODO fixed with regression/guard coverage, adversarial ASR/false-abstain suite, and routing telemetry into OpenSearch. (P1+P2, ~4–6d) | — | reviews-complete | [M1-measure/](M1-measure/) |
-| M2 | tune | Sampling controls + confidence/abstention + strategy bakeoff, and the DSPy offline foundation landed: `temperature`/`seed`/`structured_output` honored by `build_chat_model`, N-sample self-consistency abstention calibrated on held-out data, single-vs-two-step-vs-router bakeoff, the offline spike reproducing `route_score`, a typed `dspy.Signature` + shared `route_metric`, and a dev-only hash-pinned `dspy`/`litellm` group (`litellm<=1.82.6`). (P3+P4, ~3–4d) | M1 | reviews-complete | [M2-tune/](M2-tune/) |
-| M3 | optimize-ship | MIPROv2 + GEPA evolutionary bakeoff run on the held-out test across ≥3 spectrum models; winner baked into the existing `with_structured_output` prompt path (Mode A) preserving the `render_tool_prompt` contract; version-stamped artifact store + provenance telemetry; runtime-purity invariant (no `dspy`/`litellm` reachable from the runtime image) green. (P5+P6, ~5–6d) | M2 | reviews-complete | [M3-optimize-ship/](M3-optimize-ship/) |
+| M1 | measure | CI-gated routing eval harness + hardening & telemetry operational: versioned ≥200-example stratified corpus (40/40/20), assertion-bearing CI floor gate extending the ADR-007 P7.1 gate, param-content scoring, the `safety_disabled` dead-TODO fixed with regression/guard coverage, adversarial ASR/false-abstain suite, and routing telemetry into OpenSearch. (P1+P2, ~4–6d) | — | ready | [M1-measure/](M1-measure/) |
+| M2 | tune | Sampling controls + confidence/abstention + strategy bakeoff, and the DSPy offline foundation landed: `temperature`/`seed`/`structured_output` honored by `build_chat_model`, N-sample self-consistency abstention calibrated on held-out data, single-vs-two-step-vs-router bakeoff, the offline spike reproducing `route_score`, a typed `dspy.Signature` + shared `route_metric`, and a dev-only hash-pinned `dspy`/`litellm` group (`litellm<=1.82.6`). (P3+P4, ~3–4d) | M1 | ready | [M2-tune/](M2-tune/) |
+| M3 | optimize-ship | MIPROv2 + GEPA evolutionary bakeoff run on the held-out test across ≥3 spectrum models; winner baked into the existing `with_structured_output` prompt path (Mode A) preserving the `render_tool_prompt` contract; version-stamped artifact store + provenance telemetry; runtime-purity invariant (no `dspy`/`litellm` reachable from the runtime image) green. (P5+P6, ~5–6d) | M2 | ready | [M3-optimize-ship/](M3-optimize-ship/) |
 | M4 | stretch | (Optional) runtime DSPy `safety_dspy` feature-flagged branch behind `_invoke_with_fallback_chain` preserving the `AgentState` contract + `dspy.Refine`/`dspy.BestOfN` graded-reward constraint enforcement, OR a documented decision not to pursue Mode B. (P7, stretch) | M3 | ready | [M4-stretch/](M4-stretch/) |
 
 **Total**: ~12–16d core aggregate effort across M1–M3 (P1–P6). M4 (P7) is an optional stretch milestone, unestimated in the proposal's core effort table and droppable in full.
@@ -94,3 +94,18 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
   - **M1** — resolve or override **OQ-001** (corpus authorship; leaning internal-seed+analyst-review) and **OQ-003** (telemetry index coupling; ties roadmap A2). Both are genuine pre-start decisions.
   - **M2** — resolve or override **OQ-005** (confidence signal source). NOTE the M2-I2 iteration is pre-shaped for Option A (N-sample self-consistency); if OQ-005 resolves to Option B (pure logprobs), M2-I2 needs real revision → resolve OQ-005 **before** starting M2-I2-01.
   - **M3** — **OQ-002** is a resolve-during-execution OQ (resolved BY issue M3-I2-05, the bakeoff selection); the milestone reviewer judged `blocks-milestones:[M3]` a deadlock mis-classification. Recommended fix (either): (a) rcooley records a risk-acceptance override → `ready-with-override`, or (b) reclassify OQ-002 to `blocks-issues:[M3-I2-05]` only (drop the milestone gate) → plain `ready`. Left for rcooley — not applied unilaterally.
+- **2026-07-09 (Phase 7 — OQ resolution, rcooley)** — All four active OQs decided.
+  **OQ-001** → Mixed (internal seed + analyst review); **OQ-003** → Isolated-now-alias-later
+  (dedicated `malcolm_ai_routing-*`, alias into A2's `malcolm_ai_telemetry-*`; naming
+  aligned with sibling `prop-grounding-0709`); **OQ-005** → Hybrid (logprobs where
+  reliable, N-sample self-consistency fallback) — triggers an M2-I2 augmentation
+  (new issue M2-I2-06 logprob path + calibration widened) and an M2-I2 re-review;
+  **OQ-002** → reclassified `blocks-milestones:[M3]`→`[]` (kept `blocks-issues:[M3-I2-05]`),
+  stays open/data-driven. OQ-001/003/005 moved to `resolved/`; OQ-002 stays active
+  (intra-milestone); OQ-004 stays deferred. **Status advances:** M1 → `ready`
+  (OQ-001+003 resolved), M3 → `ready` (OQ-002 gate removed), M4 `ready`. **M2 → `ready`**
+  after the M2-I2 Hybrid augmentation (new issue **M2-I2-06** logprob path + widened
+  calibration; iteration now 6 issues / ~28h) and a **round-3 re-review** (`pass-with-concerns`).
+  **All four milestones are now `ready` — the plan is execution-ready.** No overrides
+  fabricated. **Next: Phase 8 (tracker export — currently `plan-tree-only`, deferred) OR
+  begin execution at M1-I1.**

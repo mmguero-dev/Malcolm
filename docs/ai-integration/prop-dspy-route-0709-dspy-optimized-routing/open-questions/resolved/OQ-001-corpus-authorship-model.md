@@ -1,7 +1,7 @@
 ---
 id: OQ-001
 title: What is the corpus authorship model — internal, analyst-sourced, or mixed?
-status: open
+status: resolved
 raised-by: proposal/open-questions
 raised-date: 2026-07-09
 raised-during: hierarchical-initiative-planning Phase 3 (milestone derivation); inherited from proposal Open Questions
@@ -11,8 +11,8 @@ decider: rcooley
 blocks-issues: [M1-I1-02, M1-I1-03]
 blocks-milestones: [M1]
 tags: [eval-harness, research, corpus, open-question]
-resolved-date: null
-resolution-decided-by: null
+resolved-date: 2026-07-09
+resolution-decided-by: rcooley
 superseded-by: null
 supersedes: null
 ---
@@ -45,7 +45,18 @@ This question ties the roadmap A3 open question on corpus authorship, and the co
 
 ## Resolution
 
-_Not yet resolved._
+**Decision:** Option C — **Mixed: internal seed + analyst review.**
+**Rationale:** Balances speed with external validity and degrades gracefully if
+analyst time is scarce (ship the seed, backfill review); the inter-rater-agreement
+measurement on ambiguous cases gives a corpus-quality signal, and internal seeding
+keeps full control of the category×surface stratification.
+**Decided by:** rcooley (2026-07-09, hierarchical-initiative-planning Phase 7).
+**Impact on issues:** unblocks **M1-I1-02** (stratification taxonomy + labeling
+guideline) and **M1-I1-03** (core stratified corpus). M1-I1-02 must produce a
+**labeling-guideline doc** to keep internal + analyst raters consistent, and
+M1-I1-03 (or a follow-on) must schedule the analyst-review pass + record
+inter-rater agreement on ambiguous labels. Ties roadmap A3's parallel
+corpus-authorship OQ (keep the resolutions consistent).
 
 ## Deferral
 

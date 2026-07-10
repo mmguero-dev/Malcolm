@@ -9,7 +9,7 @@ inherited-from: proposal-open-questions
 owner: null
 decider: rcooley
 blocks-issues: [M3-I2-05]
-blocks-milestones: [M3]
+blocks-milestones: []
 tags: [dspy, routing, research, open-question]
 resolved-date: null
 resolution-decided-by: null
@@ -43,9 +43,21 @@ This OQ blocks **M3** because M3's P6 bake step cannot proceed until a winner is
 - 2026-07-09 (hierarchical-initiative-planning Phase 3, rcooley): seeded as OQ-002; `open`, blocking **M3**. Noted as **decided by the P5.3 held-out bakeoff** (contingent/data-driven): resolution is an output of M3 execution, not a pre-M3 gate. The bakeoff report in the eval-results store is the evidence for the choice.
 - 2026-07-09 (hierarchical-initiative-planning Phase 4, M3-optimize-ship iteration planning, rcooley): M3-I2 (`iteration-2-gepa-evolutionary-and-bakeoff`) authored. **M3-I2-05 (Optimizer bakeoff selection + comparison record)** is the bakeoff-selection issue that resolves this OQ — it selects the winner from the M3-I2-04 held-out-test matrix by test-set `route_score` (tie-break `param_score`, then latency), records the full comparison, and may record per-model-size winners (Option C) if no single global winner emerges. Bidirectional link set: `blocks-issues: [M3-I2-05]`. Remains `open` (contingent/data-driven) until that selection lands during M3 execution.
 
+## Investigation Log (Phase 7 reclassification)
+
+- 2026-07-09 (Phase 7, rcooley): **Reclassified — `blocks-milestones` cleared
+  ([M3] → []); `blocks-issues: [M3-I2-05]` retained.** Per the M3 milestone review,
+  `blocks-milestones:[M3]` was a self-deadlock (OQ-002 is resolved *by* the
+  M3-internal bakeoff-selection issue M3-I2-05, so it could never clear before M3
+  began). It is now correctly modeled as an **intra-milestone, resolve-during-
+  execution** dependency: M3 may start; OQ-002 resolves when M3-I2-05 records the
+  held-out bakeoff winner. This clears M3's milestone OQ-gate → M3 `ready`. The OQ
+  stays `open` (data-driven) until M3-I2-05 lands.
+
 ## Resolution
 
-_Not yet resolved — resolves on completion of the P5.3 held-out bakeoff (M3)._
+_Not yet resolved — resolves on completion of the P5.3 held-out bakeoff
+(issue M3-I2-05). No longer gates M3 start (reclassified 2026-07-09, Phase 7)._
 
 ## Deferral
 

@@ -9,302 +9,329 @@ tags: [planning-review, iteration-review, milestone-2]
 
 **Milestone:** M2 — tune
 **Reviewed:** 2026-07-09
-**Round:** 2
+**Round:** 3
 **Verdict:** pass-with-concerns
-**Supersedes:** review-iteration-2-confidence-and-abstention-r1.md (round 1, needs-revision)
 
 ## Summary
 
-Round 1's **sole blocking finding** — every issue estimated `< 8h` with no
-`sizing-rationale:` — has been remediated exactly as recommended: an
-iteration-frontmatter `sizing-rationale:` now legitimizes the compressed
-solo-dev + Claude effort scale. I re-ran all 15 dimensions against the current
-file (git confirms the only change since the last commit is the 9-line rationale
-block; no issue bodies moved) and independently re-verified the rationale's
-arithmetic and its cross-reference. The rationale is **plausible**, so the 8/80
-violation drops from an automatic `needs-revision` to a soft-warn outlier riding
-the § 3 escape hatch. Two non-blocking items carry over from Round 1 unchanged
-(two unanchored code references, one backing a MUST-preserve contract); per
-dimension #15 these hold the verdict at `pass-with-concerns` rather than clean
-`pass`. Nothing blocks execution — this iteration is cleared to proceed.
+The OQ-005 → **Hybrid (Option C)** augmentation is well-executed: the 6-issue plan
+now covers both signal legs (self-consistency M2-I2-01 + logprob path/selector
+M2-I2-06), widened calibration (M2-I2-03), the routing-code abstain/escalate
+decision (M2-I2-04), and per-path evaluation (M2-I2-05). The core rewired chain
+M2-I2-01 → 06 → {03, 04} is acyclic and bidirectionally consistent, IDs are unique
+(including the new 06), labels are all known, and every spot-checked doc reference
+resolves at the cited SHA. No blocking defects were found. Verdict is
+**pass-with-concerns** (not clean `pass`) for three non-blocking reasons: (1) all
+issues sit below the 8/80 floor — a Section-1 hard signal that caps the verdict at
+`pass-with-concerns` even with the plausible `sizing-rationale:` present (per
+sizing-heuristics § 3); (2) three code references are unanchored (bare paths, no
+SHA) while the same files are SHA-anchored elsewhere in the file; (3) the top-line
+**Goal** sentence still reads as the pre-augmentation self-consistency-only goal and
+was not updated to name the Hybrid signal.
 
 ## Goal Coverage
 
-Unchanged from Round 1 and re-confirmed: the goal decomposes cleanly and every
-clause maps to an issue.
+The augmented iteration_goal — "abstain-to-`unknown` or escalate, using the OQ-005
+Hybrid signal (logprobs where reliable + N-sample self-consistency fallback)
+calibrated on held-out data" — is now **fully decomposed**:
 
-- **N-sample self-consistency agreement signal** → M2-I2-01
-- **N-budget / latency trade-off** → M2-I2-02
-- **calibrated on held-out data** → M2-I2-03 (M1 40/40/20 split)
-- **abstain-to-`unknown` / escalate-to-fallback in routing code (not prompting)**
-  → M2-I2-04
-- **precision/recall on the vague + adversarial strata** → M2-I2-05
+| Goal component | Covered by | Status |
+|---|---|---|
+| Self-consistency fallback signal | M2-I2-01 | ✓ |
+| N budget / latency trade-off (self-consistency leg) | M2-I2-02 | ✓ |
+| Logprob confidence path | M2-I2-06 | ✓ |
+| Path selection (reliability detection per model/build) | M2-I2-06 | ✓ |
+| Calibration on held-out data — **both** paths | M2-I2-03 | ✓ |
+| Abstain-to-`unknown` / escalate decision **in routing code** | M2-I2-04 | ✓ |
+| Precision/recall on vague + adversarial strata — **per path + selector** | M2-I2-05 | ✓ |
 
-Coverage is complete. The two soft gaps noted in Round 1 persist and remain
-non-blocking: (1) the goal, the ~22h estimate, and four of five issue titles are
-pre-committed to Option A (self-consistency) while OQ-005 is still `open` — a
-pure-logprobs (Option B) resolution would collapse M2-I2-02 and rewrite
-M2-I2-01 (see Risks); (2) the "not by prompting" constraint is asserted inside
-M2-I2-04 but has no dedicated verification deliverable. Neither is a coverage gap.
+All five signal-path facets the task flagged (both paths + selection + calibration +
+per-path eval) are represented. The 100% Rule holds at the issue boundary: the
+signal → selection → calibration → decision → eval seam is covered with no visible
+gap and no obvious overlap.
+
+**One coverage nit (non-blocking).** The iteration file's top-line **Goal** sentence
+(line 22) still reads "*driven by an N-sample self-consistency agreement signal
+calibrated on held-out data*" — the Option-A framing. The Hybrid augmentation is
+correctly described in the "OQ resolution (2026-07-09)" note (lines 24–25) and fully
+carried by the issues, but the Goal line itself was not reconciled to name the
+logprob leg. The stated iteration_goal (Hybrid) and the file's Goal sentence
+(self-consistency only) are therefore out of sync at the headline. Recommend
+updating the Goal line to name both legs (see Recommendation 1).
 
 ## Issue Quality
 
-Re-confirmed above the bar for solo-dev + Claude execution. Each issue names a
-concrete decision point, cites the governing proposal section, and states its
-deliverable (score emission, selected N, calibration curve, routing behavior,
-precision/recall report). M2-I2-01 correctly defers the N value to M2-I2-02. No
-issue is ambiguous enough to block implementation. The two Round-1 clarity notes
-still apply as polish, not blockers: name a starting N range/default in M2-I2-01,
-and state where the calibrated threshold + selected N are read from at runtime
-(card vs config) in M2-I2-03/04.
+Descriptions are implementable for a solo-dev + Claude workflow. Each issue names a
+concrete deliverable (agreement score emitted; selected N + latency budget;
+calibrated thresholds + curves; the routing-code branch; the per-path P/R report;
+the reliability detector + logprob signal). Notable strengths:
+
+- **M2-I2-06** is specific about mechanism — LiteLLM `get_supported_openai_params`-style
+  capability probing, Ollama-over-OpenAI-compat named as the known-unreliable case,
+  explicit fallback to M2-I2-01 — which removes ambiguity about what "reliability
+  detection" means.
+- **M2-I2-04** correctly fences the escalate path against the sibling-owned
+  `fallback_chain` / `_invoke_with_fallback_chain` contract (no node-topology change),
+  preserving the `prop-langgraph-0513` substrate boundary.
+- **M2-I2-05** was widened cleanly to report per-path (logprob / self-consistency /
+  hybrid selector), which makes the reliability-detection decision itself evaluable —
+  a good instinct.
+
+Minor: **M2-I2-02**'s description retains conditional phrasing ("*Only applicable if
+OQ-005 resolves to self-consistency (Option A) or hybrid (Option C); moot under a
+pure-logprobs resolution (Option B)*"). Now that OQ-005 is resolved to Hybrid, this
+conditional is settled — the issue is unconditionally in-scope. The clause reads as
+residual planning-time hedging; consider trimming it to past tense for clarity (the
+Open Questions field already does this correctly).
 
 ## Dependency Analysis
 
-The DAG is acyclic and internally consistent; re-verified against the repo:
+Full edge set (X → Y means X blocks Y):
 
-- Intra-iteration chain M2-I2-01 → 02 → 03 → 04 → 05, with redundant transitive
-  edges from 01 to 03/04/05.
-- Cross-iteration: M2-I2-01 "Blocked by M2-I1-02"; iteration-1's M2-I1-02 lists
-  "Blocks … M2-I2-01" (confirmed at line 47 of the iteration-1 file:
-  `Blocks: M2-I1-03, M2-I1-04, M2-I1-05, M2-I2-01`). Bidirectionally consistent.
-- OQ-005 blocks M2-I2-01 and M2-I2-02 (both list it Blocked-by) — consistent.
-- M1 milestone prereq (vague + adversarial strata) correctly cited Blocked-by on
-  M2-I2-05.
+```
+M2-I1-02 → 01
+01 → 02, 01 → 03, 01 → 04, 01 → 05, 01 → 06
+02 → 03
+06 → 03, 06 → 04
+03 → 04
+04 → 05
+M1 → 05   (milestone prereq)
+```
 
-No circular dependencies. The Round-1 convention observation stands (non-error):
-`Blocks` fields use the transitive closure while `Blocked by` lists only direct
-predecessors — the asymmetry is consistent but can confuse a reader
-reconstructing the graph. The M2-I1-04 → M2-I2-02 near-temp-0 baseline remains a
-soft data dependency (not a declared hard block); acceptable, promote to an
-explicit edge only if it truly gates the latency comparison.
+**Acyclicity: PASS.** A valid topological order exists — `M2-I1-02, M1, 01, {02, 06},
+03, 04, 05` — with no back edges. No cycle.
+
+**Core rewired chain (task focus b): CONSISTENT.** M2-I2-01 → 06 → {03, 04} is
+bidirectionally clean:
+- 01 Blocks 06 ↔ 06 Blocked-by 01 ✓
+- 06 Blocks 03 ↔ 03 Blocked-by 06 ✓
+- 06 Blocks 04 ↔ 04 Blocked-by 06 ✓
+
+All other reciprocations also hold: 01↔02, 01↔03, 02↔03, 03↔04, 04↔05.
+
+**One consistency defect (non-blocking).** M2-I2-01's **Blocks** list is
+`[02, 03, 04, 05, 06]`, but **04** lists Blocked-by `[03, 06]` and **05** lists
+Blocked-by `[04, M1]` — neither names 01. So `01 → 04` and `01 → 05` are declared in
+01's Blocks with **no reciprocal Blocked-by entry**. Both are transitively implied
+(01→03→04, 01→06→04, 01→…→04→05), so they are harmless *redundant* edges rather than
+missing dependencies, but they break strict Blocks/Blocked-by symmetry. Recommend
+removing 04 and 05 from 01's Blocks list (keep only the direct successors 02, 03, 06)
+so the graph is a clean transitive reduction. Not blocking — no cycle, no missing
+dependency, and the executable order is unaffected.
 
 ## Effort Assessment
 
-On the project's declared compressed scale (XS <1h / S 1-4h / M 4-8h / L 1-3d /
-XL 3+d) the estimates are internally plausible and the arithmetic holds:
-3h + 5h + 5h + 5h + 4h = 22h = "~22h (2×S + 3×M)". Cross-checked the size tags:
-2×S = M2-I2-02 (3h) + M2-I2-05 (4h); 3×M = M2-I2-01 + M2-I2-03 + M2-I2-04 (5h
-each) — consistent with the header. M2-I2-01 (M/5h) remains slightly optimistic
-(N-sample loop around `with_structured_output(ToolSelection)` + agreement
-computation + score emission + tests may run to M-high), but on-scale. The
-absolute 8/80 concern is handled in Sizing Assessment.
+| Issue | Size | Hours | Read |
+|---|---|---|---|
+| M2-I2-01 | M | 5 | reasonable — sampling loop + agreement metric on an existing decision point |
+| M2-I2-02 | S | 3 | reasonable — a bounded measurement/selection task |
+| M2-I2-03 | M | 5–7 | reasonable, arguably the tightest — calibrating **two** paths on held-out data doubles the surface; 7h is a fair ceiling |
+| M2-I2-04 | M | 5 | reasonable — a contained routing-code branch that must respect the fallback contract |
+| M2-I2-05 | S | 4 | reasonable — reuses M1 adversarial-suite machinery; per-path reporting adds modest surface |
+| M2-I2-06 | M | 5–7 | reasonable for a spike-adjacent detector + a second signal path; watch for underestimate if capability probing varies by build |
+
+Total ≈ 27–31h; header "~27–29h" and frontmatter "~28h" are internally consistent
+and match the S/M breakdown ("2×S + 4×M": S = {02, 05}, M = {01, 03, 04, 06}). Every
+issue is below the 8/80 floor — addressed under Sizing, not here. The two most
+likely to run hot are **M2-I2-03** (dual-path calibration) and **M2-I2-06** (build-dependent
+reliability probing); both cap at 7h, under the ⅓-iteration cap (~9.3h), so no split
+pressure.
 
 ## Ordering
 
-Unchanged: the dependencies imply a single topological order 01 → 02 → 03 → 04 →
-05 — a fully serial chain with zero parallelism, intrinsic to a confidence
-pipeline (signal → N-budget → calibrate → decide → evaluate) and therefore
-justified rather than a defect. The one theoretical parallelism candidate
-(M2-I2-02 N-budget || M2-I2-03 calibration) is correctly foreclosed: calibration
-is threshold-for-a-fixed-N, so N must be chosen first. No ordering change.
+Implied order is sound and admits real parallelism:
+
+1. **M2-I2-01** (foundation signal) — first.
+2. **M2-I2-02** and **M2-I2-06** — parallelizable; both depend only on 01. This is the
+   payoff of the rewire: the logprob leg (06) develops alongside the N-budget work (02).
+3. **M2-I2-03** — after 01, 02, 06 (needs both signal paths present to calibrate both).
+4. **M2-I2-04** — after 03 and 06.
+5. **M2-I2-05** — after 04 and the M1 strata.
+
+No serialization is forced beyond the data dependencies. Parallelism is already at its
+practical ceiling for a solo-dev + Claude cadence.
 
 ## Risks
 
-Carried from Round 1, still live (execution risks, not plan gaps):
-
-1. **OQ-005 unresolved, iteration pre-shaped for Option A (highest).** Title,
-   structure, and 22h estimate commit to self-consistency while the signal source
-   is open. A pure-logprobs resolution invalidates M2-I2-02 and rewrites
-   M2-I2-01. Resolve OQ-005 before starting M2-I2-01. The Prerequisites section
-   already gates on "OQ-005 resolved" — this is an execution-sequencing reminder.
-2. **Thin held-out strata for calibration.** ~200-example corpus at 40/40/20 →
-   ~80 dev / ~40 test, and M2-I2-03/05 operate on the vague + adversarial subsets
-   of that — possibly a few dozen examples. Threshold calibration and per-stratum
-   precision/recall may be noisy.
-3. **Sibling-substrate preservation (prop-langgraph-0513).** M2-I2-04's escalate
-   path must reuse `_invoke_with_fallback_chain` / `fallback_chain` without
-   restructuring node topology; the risk is an accidental substrate edit and there
-   is no guard test asserting the contract (see Missing Issues).
-4. **N× latency vs near-temp-0 goal.** Owned by M2-I2-02; a live execution risk.
+1. **Reliability-detection heuristic fragility (M2-I2-06).** Whether logprobs are
+   "reliably surfaced" is per-build and can drift silently; a mis-classification routes
+   confidence through the wrong path. The self-consistency fallback bounds the blast
+   radius, but a flaky detector could oscillate. Mitigation: make the detector's verdict
+   observable/loggable and pin it per model-card build.
+2. **Dual-path calibration data thinness (M2-I2-03).** The held-out split now has to
+   support two operating-point calibrations; if the logprob path only applies to a
+   subset of models/builds, its per-path calibration sample may be small and noisy.
+3. **N× cost/latency vs near-temp-0 goal (M2-I2-02).** Self-consistency remains the
+   backbone on small Ollama models where logprobs are unreliable, so the N× latency cost
+   is not eliminated by Hybrid — it is merely avoided where logprobs are trustworthy.
+4. **Environment coupling (operational, not plan defect).** The self-consistency leg
+   and any Ollama-over-OpenAI-compat probing ride on the known-fragile Ollama relay path;
+   intermittent endpoint behavior could confound both the signal and the reliability
+   detector during development. Worth a dev-environment sanity check before calibration.
+5. **Fallback-contract preservation (M2-I2-04).** The escalate path must not restructure
+   the sibling-owned `_invoke_with_fallback_chain`; the issue calls this out, but it is
+   the highest-coupling risk to the `prop-langgraph-0513` substrate.
 
 ## Missing Issues
 
-Coverage is essentially complete. Two optional additions remain, both mergeable
-into existing issues rather than standalone (neither blocking):
+No blocking omissions. Two observations:
 
-- **Fallback-contract regression/guard test** — assert M2-I2-04's escalate path
-  leaves the `prop-langgraph-0513` `fallback_chain` topology unchanged. Foldable
-  into M2-I2-04's deliverable; naming it makes the "must be preserved, not
-  restructured" constraint checkable.
-- **Config surface for threshold + N** — where the calibrated threshold and
-  selected N land at runtime (card field vs config). May already be implied by
-  M2-I2-03/04.
+- **Shared confidence-signal interface.** M2-I2-04 consumes "whichever signal is active"
+  and M2-I2-06 is the selector between two producers. A thin common interface/abstraction
+  that both the logprob and self-consistency legs implement is implied but not called out
+  as its own issue. It is small enough to fold into M2-I2-06's "path selector" scope, so
+  this is a note, not a required new issue — but worth an explicit line in 06 so the seam
+  isn't discovered late in 04.
+- **Detector regression coverage.** Consider ensuring M2-I2-05 (or 06) leaves behind a
+  test that asserts the selector's chosen path per model, so a build change that flips
+  logprob availability is caught. Likely already implicit in "per-path evaluable," but not
+  named as a deliverable.
 
-## OQ Bidirectional Linkage Check
+## OQ Bidirectional Linkage Check (MANDATORY)
 
-Referenced OQ: **OQ-005** (`blocks-issues: [M2-I2-01, M2-I2-02]`). Re-verified
-against the current OQ-005 file, the OQ index, and the iteration.
+**Referenced OQ:** OQ-005 (RESOLVED 2026-07-09 → Hybrid / Option C), now in `resolved/`.
+`blocks-issues: [M2-I2-01, M2-I2-02]` (historical record, frozen at resolution time).
 
-| OQ | Issue | Issue → OQ (Open Questions / Blocked-by) | OQ → Issue (`blocks-issues`) | Match |
-|----|-------|-----------------------------------------|------------------------------|-------|
-| OQ-005 | M2-I2-01 | references OQ-005 (Blocked-by + Open Questions) | listed | ✅ |
-| OQ-005 | M2-I2-02 | references OQ-005 (Blocked-by + Open Questions) | listed | ✅ |
+| OQ | blocks-issues | Issue | Issue "Open Questions" references OQ-005? | Consistent? |
+|---|---|---|---|---|
+| OQ-005 | M2-I2-01 | M2-I2-01 | Yes — "resolved 2026-07-09 → Hybrid", as the driver | ✓ |
+| OQ-005 | M2-I2-02 | M2-I2-02 | Yes — "resolved 2026-07-09 → Hybrid", retained under Hybrid | ✓ |
 
-Reverse sweep: OQ-005's `blocks-issues` is exactly `[M2-I2-01, M2-I2-02]`; both
-are in this iteration and both cite OQ-005. Issues M2-I2-03/04/05 declare no OQ
-("Open Questions: —") and are not listed by any OQ — consistent. The OQ index
-Active row ("Blocks: M2-I2-01, M2-I2-02 · M2") agrees.
+Both issues named in `blocks-issues` reference OQ-005 in past-tense/resolved form, and
+both past-tense references point back to OQ-005. Per the review guidance for a **resolved**
+OQ, a `blocks-issues` set that still matches the issues' past-tense Open-Questions
+references is **CONSISTENT**, not a mismatch. **PASS.**
 
-**Bidirectional linkage: PASS.** No mismatch; does not trigger a hard failure.
+**M2-I2-06 note (not a mismatch).** M2-I2-06 mentions OQ-005 in its Open Questions field
+as "*(OQ-005 is now resolved — Hybrid / Option C; it drives this issue, see Notes)*" and in
+Notes as its driver, yet 06 is **not** in OQ-005's `blocks-issues`. This is correct and
+expected, not a linkage failure: M2-I2-06 was **created by** the resolution (it did not
+exist when OQ-005 was open), so it was never *blocked* by an open question — retroactively
+adding it to a resolved OQ's frozen `blocks-issues` would misrepresent history. 06's field
+is framed as resolved-driver, not as an active gate. No bidirectional failure.
+
+**Gating-language hygiene:** the previously-stale "Blocked by: OQ-005" gating references
+have been cleaned to past-tense across issues and the Prerequisites section ("Satisfied,
+not an open gate"), consistent with OQ-005's resolved status. Good.
 
 ## Label Compliance
 
-All labels used are present in `labels.md` (re-checked):
+All labels used are present in `labels.md`:
 
-- M2-I2-01: python, routing, llm, research ✅
-- M2-I2-02: testing, routing, llm ✅
-- M2-I2-03: testing, eval-harness, routing ✅
-- M2-I2-04: python, routing ✅
-- M2-I2-05: testing, eval-harness, routing, security ✅
+| Issue | Labels | All known? |
+|---|---|---|
+| M2-I2-01 | python, routing, llm, research | ✓ |
+| M2-I2-02 | testing, routing, llm | ✓ |
+| M2-I2-03 | testing, eval-harness, routing | ✓ |
+| M2-I2-04 | python, routing | ✓ |
+| M2-I2-05 | testing, eval-harness, routing, security | ✓ |
+| M2-I2-06 | python, routing, llm, research | ✓ |
 
-No unknown labels. PASS.
+Distinct set {python, routing, llm, research, testing, eval-harness, security} ⊆
+labels.md (generic + initiative-specific). No unknown labels. **PASS.**
 
 ## Issue ID Integrity
 
-IDs M2-I2-01 … M2-I2-05 are unique, sequential, and conform to the
-`M<X>-I<N>-<seq>` format. No collisions, no format errors. PASS.
+IDs: M2-I2-01, -02, -03, -04, -05, -06. All unique (the new **M2-I2-06** introduces no
+collision), all conform to `M<X>-I<N>-<seq>` (M2 / I2 / zero-padded seq), sequence is
+contiguous 01–06. **PASS.**
 
 ## Sizing Assessment
 
-- **Issue count:** 5. Team context is solo dev + Claude at ~4–8 issues/iteration;
-  5 sits within that norm, above the § 1 warn floor of 3 and below the ceiling of
-  10. PASS.
-- **Granularity outliers (8/80):** **all five issues are `< 8h`** — M2-I2-01 5h,
-  M2-I2-02 3h, M2-I2-03 5h, M2-I2-04 5h, M2-I2-05 4h (§ 1 hard split/merge column
-  "< 8h → merge"; § 2 8/80 rule). No issue lacks an estimate (no INVEST-Estimable
-  violation). **A `sizing-rationale:` is now present** in the iteration
-  frontmatter (this is the Round 1 → Round 2 fix).
-- **Vertical slicing:** PASS. The iteration name ("Confidence and Abstention") and
-  its goal describe an *outcome* (low-confidence routes abstain/escalate), not an
-  architectural layer.
-- **Noun test:** PASS. All five issue names are outcome/artifact nouns
-  ("agreement signal", "budget + latency trade-off selection", "threshold
-  calibration", "decision in routing code", "precision/recall evaluation"). No
-  bare verb-named non-spike issues.
-- **`sizing-rationale:` entries present:** one iteration-level entry —
-  **disposition: PLAUSIBLE.**
-
-### `sizing-rationale:` evaluation (§ 3)
-
-The new rationale asserts: (a) all issues sit below the 8/80 lower bound as a
-deliberate initiative-wide scale convention documented in M3-I1 and the sibling
-`prop-langgraph-0513` tree; (b) the iteration totals ~22h ≈ one 8/80 work
-package; (c) each issue is a distinct independently-reviewable outcome across the
-agreement-signal / budget-selection / calibration / abstain-decision /
-precision-recall seams (merging would blur them); (d) no issue exceeds the
-one-third-iteration-capacity cap; (e) hours reflect solo-dev + Claude execution;
-(f) a justified § 3 exception to the § 1 8h floor.
-
-I independently verified the load-bearing claims:
-
-- **Arithmetic (b):** 5+3+5+5+4 = 22h ✅, and 22h lies inside one PMBOK 8/80 work
-  package (8–80h) ✅.
-- **⅓-capacity cap (d):** ⅓ × 22h ≈ 7.3h; the largest issue is 5h ≈ 23% of
-  capacity — no issue exceeds the cap ✅.
-- **Cross-reference (a):** confirmed the M3-I1 iteration
-  (`M3-optimize-ship/iteration-1-miprov2-baseline-optimizer.md`) carries a
-  matching frontmatter `sizing-rationale:` that names the same convention
-  ("intentional and consistent across the initiative (mirrors M1-I1)"). The
-  cross-references are mutually coherent, which strengthens plausibility. (The
-  sibling `prop-langgraph-0513` tree is outside this review's file set; the M3-I1
-  corroboration alone is sufficient.)
-- **Distinct-seam claim (c):** matches the actual decomposition — each issue is a
-  separately-reviewable deliverable in a real dependency chain; merging would
-  destroy iteration-boundary checkpointability.
-
-Minor imprecision (non-material): the rationale characterizes the issues as
-"~2-8h" whereas the actual spread is 3–5h, and an M rating nominally tops out
-*at* 8h rather than *below* it — but the operative claim (every issue is sub-8h,
-none breaches the ⅓ cap) is true and verified. No correction required.
-
-**Disposition per § 3 review behavior:** a Section-1 target violation **with** a
-plausible `sizing-rationale:` → verdict is at most `pass-with-concerns` (not
-`needs-revision`). The Round 1 blocker is fully cleared. Do **not** merge the
-issues — the decomposition is correct and the escape hatch is properly invoked.
+- **Issue count:** 6 (target 6–10 absent team sizing; solo-dev + Claude cadence stated as
+  ~4–8/iteration). Within range — not `< 3`, not `> 10`. PASS.
+- **Granularity outliers (8/80):** **All six** issues are below the 8h floor (S = 3–4h,
+  M = 5–7h). This is a Section-1 hard signal (`< 8h → merge`). A `sizing-rationale:` is
+  present (see below), so per § 3 the verdict is **capped at `pass-with-concerns`** —
+  it cannot be a clean `pass`, but it is not `needs-revision`.
+- **Vertical slicing:** PASS. "Confidence and Abstention" names an outcome (low-confidence
+  routes abstain/escalate), not an architectural layer; the issues form a vertical slice
+  signal → selection → calibration → decision → eval.
+- **Noun test:** PASS. All six names denote outcomes/artifacts (signal, selection,
+  calibration, decision, evaluation, detection/path) — no bare-verb task names; no spikes
+  needing the verb exception.
+- **`sizing-rationale:` entries present:** one, in iteration frontmatter (lines 7–16).
+  **Disposition: plausible.** It correctly frames the sub-8h sizing as a deliberate
+  initiative-wide scale convention (cross-referenced to M3-I1 and the sibling
+  prop-langgraph-0513 tree), notes the ~28h/6-issue total ≈ one 8/80 work package, asserts
+  each issue is a distinct independently-reviewable outcome across the
+  agreement-signal / logprob-path / budget-selection / calibration / abstain-decision /
+  precision-recall seams, and confirms no issue exceeds the ⅓-iteration cap (⅓·28 ≈ 9.3h;
+  max issue = 7h ✓). The rationale was updated for the augmentation — it now enumerates
+  6 seams including the new logprob-confidence-path boundary and cites 6 issues/~28h.
+  The arithmetic and seam count reconcile with the augmented plan. Consistent with the
+  Round-2 acceptance of the same convention.
 
 ## Documentation References (v1.1+)
 
-- **Iteration-level preamble present:** no. Not required here — this iteration
-  touches routing code, the model factory, and the eval-harness, none of which are
-  the externally-standardized subsystems (TLS/ingress/secrets/CNPG/observability)
-  whose absence the SOP mandates flagging. The governing "standards" are the
-  proposal and the sibling `prop-langgraph-0513` contracts, both cited thoroughly
-  per-issue. Soft observation only: a short preamble mirroring iteration-1's
-  convention would improve consistency.
-- **Reference inventory:** 15 doc/code references across the five issues — **13
-  anchored, 2 unanchored.** (Continuation refs of the form `…:L86-L87` are treated
-  as anchored: they elide the `github.inl.gov:SMART/malcolm@4290f3e9:…` base
-  established by the preceding full anchor for the same proposal doc.) Unchanged
-  from Round 1 — the fix touched only frontmatter (git: 1 file, 9 insertions).
-- **Unanchored references requiring attention (carried over — still non-blocking):**
-  1. **M2-I2-01 Notes** — `` `api/project/ai/config/models/factory.py:L30` ``
-     (bare in-repo path, no SHA) backing "Sampling depends on iteration-1
-     temperature control". Iteration-1's M2-I1-02 anchors the *same* file fully as
-     `` `…@4290f3e9:api/project/ai/config/models/factory.py:L30-L73` `` — so this
-     is a lapse against the initiative's own convention. (Also a forward
-     reference: `factory.py@4290f3e9:L30` is the head of `build_chat_model` — the
-     temperature handling is what the M2-I1-02 prerequisite adds — so the cite
-     points at the insertion-point function head, fine once SHA-anchored.)
-  2. **M2-I2-04 Notes** — `` `api/project/ai/agent/safety.py:L227` `` (bare path)
-     backing the binding "`_invoke_with_fallback_chain` … must be preserved, not
-     restructured" contract. Per dimension #15, an unanchored reference supporting
-     a **MUST-preserve** constraint is itself a `pass-with-concerns`-class item.
-     Partly mitigated: the same note also anchors the authoritative "What this is
-     not" proposal source (`…:L44-L52`) and the decision point (`…safety.py:L613`)
-     with SHAs. Add the `@4290f3e9:` prefix.
-- **High-impact spot-check results (re-verified against the repo this round):**
-  - `…@4290f3e9:…dspy-optimized-routing-07-09-2026.md:L278-L284` (P3.2/R2) →
-    **PASS** — resolves to "P3.2 Confidence / abstention (R2) … N-sample
-    self-consistency … route to `unknown` or escalate … decision made in routing
-    code, not by prompting. Score precision/recall on the vague + adversarial
-    strata."
-  - `…:L86-L87` (Goal 4) → **PASS** — "low-confidence tool picks route to
-    `unknown` or escalate, decided in routing code (not by prompting), calibrated
-    on held-out data."
-  - `…:L514` (success-criterion 4) → **PASS** — "Confidence-abstention lowers
-    false routes on the adversarial+vague strata **without** raising benign
-    false-abstain beyond a set budget."
-  - `…safety.py:L227` → **PASS** (line content) — resolves to
-    `def _invoke_with_fallback_chain(` (anchoring format is the issue, not the
-    target).
-  - `…safety.py:L613` (claimed `with_structured_output(ToolSelection)` decision
-    point) → **PASS with minor imprecision** — L613 is the head of
-    `_safety_single_impl`, the function whose body performs the structured-output
-    call; the anchor points at the correct decision *function*. Acceptable.
-  - `…factory.py:L30` → **PASS** (line content) — resolves to
-    `def build_chat_model(model_def: ModelDef) -> BaseChatModel:` (the insertion
-    point; format is the issue, not the target).
-  - Commits `4290f3e9` and `0f50ef8d` both exist; `4290f3e9` is an ancestor of
-    HEAD. No dangling anchors.
-- **Missing standard references:** none. The SHA drift across the initiative (the
-  iteration anchors at `@4290f3e9`; OQ-005 and the OQ index anchor the proposal at
-  `@0f50ef8d`) is cosmetic — both commits resolve. Optionally normalize to one SHA.
+- **Iteration-level preamble present:** No dedicated "Documentation references consulted
+  during planning" preamble block. Not strictly required here — every binding reference is
+  carried inline in per-issue Notes, and the subsystems touched (routing/confidence,
+  LiteLLM capability probing, the fallback-chain contract) are all anchored to the proposal
+  and code at a SHA within the issues. Soft note only.
+- **Reference inventory:** ~18 reference occurrences across the six issues.
+  **Anchored (SHA / proposal-line):** the proposal refs (`…@4290f3e9:…dspy-optimized-routing-07-09-2026.md`
+  at L278-284, L86-87, L184-191, L243-249, L514, L44-52), the OQ-005 file ref
+  (`…@4290f3e9:…OQ-005-confidence-signal-source.md`), and `safety.py:L613` **where SHA-prefixed**
+  in M2-I2-01 and M2-I2-04. **Unanchored (bare path, no SHA):** 3 —
+  - **M2-I2-01:** `api/project/ai/config/models/factory.py:L30` (temperature-control pointer).
+  - **M2-I2-04:** `api/project/ai/agent/safety.py:L227` for `_invoke_with_fallback_chain`,
+    attached to the binding "**must be preserved, not restructured**" contract claim.
+  - **M2-I2-06:** `api/project/ai/agent/safety.py:L613` (self-consistency fallback pointer).
+- **Unanchored references requiring revision (soft-warn → revise if feasible):**
+  - M2-I2-04 — "*`_invoke_with_fallback_chain` (`api/project/ai/agent/safety.py:L227`) …
+    must be preserved*" — highest-impact of the three (a binding contract claim referenced
+    by bare path, while the adjacent `safety.py:L613` in the same note **is** SHA-anchored).
+  - M2-I2-01 — "*Sampling depends on iteration-1 temperature control
+    (`api/project/ai/config/models/factory.py:L30`)*" — bare path.
+  - M2-I2-06 — "*Falls back to the M2-I2-01 self-consistency signal
+    (`api/project/ai/agent/safety.py:L613`)*" — bare path, though the **same** line is
+    SHA-anchored in M2-I2-01 and M2-I2-04.
+  The inconsistency (same file/line anchored in one issue, bare in another) is what pushes
+  this to a `pass-with-concerns` concern rather than a clean pass. Fix by prefixing the
+  three bare code paths with `github.inl.gov:SMART/malcolm@4290f3e9:` (see Recommendation 3).
+- **High-impact spot-check results (verified at commit `4290f3e9`):**
+  - proposal `…:L86-L87` → Goal 4 "*Confidence/abstention … decided in routing code (not by
+    prompting), calibrated on held-out data*" — **resolves, exact.** ✓
+  - proposal `…:L278-L284` → P3.2 (R2) "*N-sample self-consistency agreement … Ollama
+    logprobs are unreliable over the OpenAI-compat endpoint … route to `unknown` or
+    escalate … Score precision/recall on the vague + adversarial strata*" — **resolves,
+    exact** (and directly substantiates the Hybrid framing). ✓
+  - `api/project/ai/agent/safety.py:L613` → `_safety_single_impl` decision point — **resolves.** ✓
+  - `api/project/ai/agent/safety.py:L227` → `def _invoke_with_fallback_chain(...)` — **resolves,
+    exact** (the "must be preserved" contract is real). ✓
+  - `api/project/ai/config/models/factory.py:L30` → `def build_chat_model(...)` (temperature
+    control) — **resolves.** ✓
+  All spot-checked anchored citations are accurate; the only defect is the missing SHA prefix
+  on the three bare code paths, not a wrong path or line.
+- **Missing standard references:** None material. The routing/fallback substrate and the
+  proposal goals are all cited; no obviously-documented subsystem is touched without a
+  reference.
 
 ## Recommendations
 
-1. **[RESOLVED — verified] `sizing-rationale:` added.** The Round 1 blocker is
-   cleared. The new iteration-frontmatter rationale is plausible and its
-   load-bearing claims (22h total, ⅓-capacity cap, M3-I1 cross-reference) are
-   independently verified. No further sizing action required; do not merge issues.
-2. **[Non-blocking, carried over] Anchor the two bare code references.** Add the
-   `github.inl.gov:SMART/malcolm@<sha>:` prefix to M2-I2-01's `factory.py:L30` and
-   M2-I2-04's `safety.py:L227`. The `safety.py:L227` cite backs a MUST-preserve
-   contract, so it matters most; iteration-1 already anchors `factory.py` this way.
-   These are the only reason this round is `pass-with-concerns` rather than clean
-   `pass` — fix opportunistically, they do not warrant another revision loop.
-3. **[Execution] Gate execution on OQ-005 before starting M2-I2-01.** The
-   iteration is pre-shaped for Option A; resolve the signal source first so a
-   pure-logprobs outcome does not strand M2-I2-01/02.
-4. **[Polish, optional] Add a fallback-contract guard test to M2-I2-04**; name a
-   starting N range in M2-I2-01; state the runtime config surface for the
-   calibrated threshold + N in M2-I2-03/04; normalize the dependency notation
-   (`Blocks` closure vs `Blocked by` direct) and the anchor SHA across the
-   initiative; consider a short iteration-level documentation preamble.
+1. **Reconcile the top-line Goal sentence to the Hybrid resolution.** Update line 22 so the
+   Goal names both legs (e.g., "*…driven by the OQ-005 Hybrid signal — token logprobs where
+   reliably surfaced, N-sample self-consistency agreement as fallback — calibrated on
+   held-out data*"). The augmentation note and issues already carry Hybrid; only the headline
+   is stale. (Non-blocking.)
+2. **Anchor the three bare code references** by prefixing `github.inl.gov:SMART/malcolm@4290f3e9:`
+   — `factory.py:L30` (M2-I2-01), `safety.py:L227` (M2-I2-04, the "must be preserved"
+   contract), and `safety.py:L613` (M2-I2-06). This removes the anchored-vs-bare inconsistency
+   for the same files. (Non-blocking; clears the `pass-with-concerns` doc trigger.)
+3. **Tighten M2-I2-01's Blocks list to its direct successors** `[02, 03, 06]`, dropping the
+   transitively-implied `04` and `05`, so Blocks/Blocked-by are strictly symmetric (a clean
+   transitive reduction). (Non-blocking; no cycle or missing dependency today.)
+4. **Trim M2-I2-02's residual conditional** ("*Only applicable if OQ-005 resolves to … Option A
+   or Option C; moot under Option B*") to past tense now that Hybrid is decided, matching the
+   already-corrected Open Questions field. (Cosmetic.)
+5. **Optional — surface the shared confidence-signal interface** explicitly in M2-I2-06's scope
+   (a common contract both the logprob and self-consistency legs implement), so the seam that
+   M2-I2-04 consumes ("whichever signal is active") is defined before 04 rather than discovered
+   during it. (Optional; can stay folded into 06.)
 
----
-
-**Round 2 outcome:** The single Round 1 blocker (missing `sizing-rationale:`) is
-remediated with a plausible, independently-verified rationale. Verdict advances
-from `needs-revision` → **`pass-with-concerns`**. Residual concerns are
-non-blocking and do not require a Round 3; the iteration is cleared to execute
-(after resolving OQ-005 per Recommendation 3).
+**Net:** The augmentation is sound, the previously-blocking OQ-005 is resolved and correctly
+reflected, and no blocking defect remains — the plan is executable as written. Verdict is
+**pass-with-concerns**, driven by the (accepted-convention) sub-8h sizing cap plus the small
+doc-anchoring, goal-line, and dependency-symmetry cleanups above. None require another review
+round before M2 advances; apply Recommendations 1–3 opportunistically.

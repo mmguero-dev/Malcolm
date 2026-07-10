@@ -1,7 +1,7 @@
 ---
 id: OQ-005
 title: What is the confidence signal source — N-sample self-consistency or logprobs?
-status: open
+status: resolved
 raised-by: proposal/open-questions
 raised-date: 2026-07-09
 raised-during: hierarchical-initiative-planning Phase 3 (milestone derivation); inherited from proposal Open Questions
@@ -11,8 +11,8 @@ decider: rcooley
 blocks-issues: [M2-I2-01, M2-I2-02]
 blocks-milestones: [M2]
 tags: [routing, llm, research, open-question]
-resolved-date: null
-resolution-decided-by: null
+resolved-date: 2026-07-09
+resolution-decided-by: rcooley
 superseded-by: null
 supersedes: null
 ---
@@ -45,7 +45,26 @@ This OQ blocks **M2** because R2's confidence/abstention path (and its precision
 
 ## Resolution
 
-_Not yet resolved._
+**Decision:** Option C — **Hybrid: token logprobs where reliably surfaced,
+N-sample self-consistency agreement as the fallback.** A per-model/build
+reliability-detection step decides which signal is used; abstain-to-`unknown` /
+escalate is decided in routing code below a held-out-calibrated threshold.
+**Rationale:** cheapest trustworthy signal where logprobs are reliable, robust
+everywhere else via self-consistency (which stays the backbone on small
+Ollama/OpenAI-compat models where logprobs are unreliable). Accepts two code paths
++ a reliability-detection heuristic as the cost of both cost-efficiency and
+portability.
+**Decided by:** rcooley (2026-07-09, Phase 7).
+**Impact on issues (M2-I2 augmentation required):** M2-I2 was pre-shaped for
+Option A (self-consistency only), so Hybrid needs a **light plan augmentation**:
+- **M2-I2-01** (N-sample self-consistency agreement) — stands; it is the Hybrid fallback.
+- **M2-I2-02** (N-sample budget/latency) — stands.
+- **NEW M2-I2-06** — logprob-availability/reliability detection (per model/build) +
+  the logprob confidence path, with self-consistency fallback.
+- **M2-I2-03** (threshold calibration) — widen to calibrate **both** signal paths
+  on held-out data.
+- **M2-I2-05** (precision/recall eval) — report per-path.
+M2-I2 is re-reviewed after this augmentation before M2 advances to `ready`.
 
 ## Deferral
 

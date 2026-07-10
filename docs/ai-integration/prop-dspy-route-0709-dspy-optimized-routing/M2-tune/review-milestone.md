@@ -8,7 +8,17 @@ tags: [planning-review, milestone-review, milestone-2]
 # Milestone Review: M2 — tune
 
 **Reviewed:** 2026-07-09
-**Verdict:** needs-iteration-revision
+**Verdict:** needs-iteration-revision → **CLEARED to `ready` (Phase 7, 2026-07-09)**
+
+> **Post-review clearance (Phase 7, 2026-07-09):** the sole verdict driver — the
+> mandatory open-OQ gate on **OQ-005** — was resolved by rcooley to **Hybrid**
+> (logprobs-where-reliable + N-sample self-consistency fallback). The pre-shaping
+> risk this review flagged was addressed: M2-I2 was augmented (new issue
+> **M2-I2-06** logprob path + reliability detection; calibration M2-I2-03 widened to
+> both paths; per-path eval) and re-reviewed at **round 3 → `pass-with-concerns`**.
+> With the OQ resolved and the plan-quality assessment below unchanged (the
+> augmentation is contained within M2-I2, no iteration-boundary or cross-iteration
+> dependency shift), **M2 advances to `ready`.**
 
 ## Summary
 

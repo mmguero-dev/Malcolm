@@ -1,7 +1,7 @@
 ---
 id: OQ-003
 title: Should routing telemetry share the agent-queried OpenSearch index or use an isolated one?
-status: open
+status: resolved
 raised-by: proposal/open-questions
 raised-date: 2026-07-09
 raised-during: hierarchical-initiative-planning Phase 3 (milestone derivation); inherited from proposal Open Questions
@@ -11,8 +11,8 @@ decider: rcooley
 blocks-issues: [M1-I3-04, M1-I3-05]
 blocks-milestones: [M1]
 tags: [routing, infrastructure, integration, configuration, open-question]
-resolved-date: null
-resolution-decided-by: null
+resolved-date: 2026-07-09
+resolution-decided-by: rcooley
 superseded-by: null
 supersedes: null
 ---
@@ -45,7 +45,24 @@ This OQ blocks **M1** because T6 (telemetry) is an M1 deliverable and the index 
 
 ## Resolution
 
-_Not yet resolved._
+**Decision:** Option C — **Isolated now, alias to A2 later.** Routing-fitness
+telemetry lands in a **dedicated `malcolm_ai_routing-*` index** (underscore /
+snake_case-suffix, matching the repo convention `arkime_sessions3-*`,
+`malcolm_ai_audit/traces/checkpoints`), with an **alias plan** so a future roadmap
+A2 rollout can adopt it without a hard reindex.
+**Rationale:** unblocks M1 immediately without coupling its landing to roadmap A2's
+finalization, while keeping the A2 migration cheap (alias, not reindex) — avoiding
+the `malcolm_ai_threads-*`→`malcolm_ai_checkpoints-*` rename hazard.
+**Naming cross-reference:** the *naming* half of the telemetry-index question was
+settled by the sibling `prop-grounding-0709` (roadmap A2): use
+**`malcolm_ai_telemetry-*` (underscore)**, superseding the hyphenated
+`malcolm-ai-telemetry-*` spelling. This proposal's isolated index therefore uses
+the same underscore convention (`malcolm_ai_routing-*`) and aliases toward
+`malcolm_ai_telemetry-*` when A2 lands.
+**Decided by:** rcooley (2026-07-09, Phase 7).
+**Impact on issues:** unblocks **M1-I3-04** (telemetry schema + index alignment —
+target `malcolm_ai_routing-*` + register the alias-to-`malcolm_ai_telemetry-*`
+plan) and **M1-I3-05** (emission to OpenSearch).
 
 ## Deferral
 
