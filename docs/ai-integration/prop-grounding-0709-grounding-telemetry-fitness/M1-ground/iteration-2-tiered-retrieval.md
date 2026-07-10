@@ -80,7 +80,7 @@ This iteration realizes proposal `prop-grounding-0709/P2` (Tiered retrieval over
 - **Labels:** opensearch, grounding, python
 - **Effort:** M (5–6h)
 - **Blocks:** M1-I2-05
-- **Blocked by:** M1-I2-03
+- **Blocked by:** M1-I2-01, M1-I2-03
 - **Open Questions:** none
 - **Notes:** BM25 fallback already exists as the `method="text"` default `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/rag.py:L207-L220`; vector path `…:L196-L206`. Hybrid pipeline requires OpenSearch 3.x `github.inl.gov:SMART/malcolm@89b4dc56:Dockerfiles/opensearch.Dockerfile:L1`. Proposal P2.2: `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L249-L256`. True hybrid fusion (RRF) is the net-new bit over today's separate BM25/kNN paths (proposal revision note `…:L556`).
 
@@ -96,7 +96,7 @@ This iteration realizes proposal `prop-grounding-0709/P2` (Tiered retrieval over
 
 ### M1-I2-06: Grounding retrieval test suite (recall smoke, lazy-by-UUID, tool registration)
 
-- **Description:** Commit a pytest suite covering: (1) **retrieval smoke** — recall on a small seed grounding-query set (query → expected gold dashboard UUID reachable from Tier-1); (2) **lazy-by-UUID** — `get_dashboard_detail` returns the per-panel Tier-2 chunks for a known uuid and issues no vector search; (3) **tool registration** — both grounding tools appear in `build_direct_tools()` and the `_DIRECT_TOOL_NAMES` set/count reflects them; (4) **BM25 fallback** — Tier-1 degrades to BM25 when no embedder is configured. Guards the retrieval layer and the tool surface against regression. Realizes the "tests: retrieval smoke, lazy-by-UUID, tool registration" deliverable of `prop-grounding-0709/P2`.
+- **Description:** Commit a pytest suite covering: (1) **retrieval smoke** — recall on a small seed grounding-query set (query → expected gold dashboard UUID reachable from Tier-1); (2) **lazy-by-UUID** — `get_dashboard_detail` returns the per-panel Tier-2 chunks for a known uuid and issues no vector search; (3) **tool registration** — both grounding tools appear in `build_direct_tools()` and the `_DIRECT_TOOL_NAMES` set/count reflects them; (4) **BM25 fallback** — Tier-1 degrades to BM25 when no embedder is configured; (5) **tier-hit signal emission** — both grounding tools emit the `tier_hit` signal (which tier answered) in their result payload, asserted explicitly because it is load-bearing for M2's corpus-fitness eval (P3) and M3's telemetry (P5). Guards the retrieval layer and the tool surface against regression. Realizes the "tests: retrieval smoke, lazy-by-UUID, tool registration" deliverable of `prop-grounding-0709/P2`.
 - **Labels:** grounding, testing, python
 - **Effort:** S (3–4h)
 - **Blocks:** none

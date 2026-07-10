@@ -50,7 +50,7 @@ This iteration realizes proposal `prop-grounding-0709/P4` (Model-fitness matrix)
 - **Description:** A **thin** `matrix_runner.py` that imports the `prop-dspy-route-0709/P1` corpus loader + `route_metric`/`param_score` + CI-floor baseline, and reuses the existing Ollama lifecycle helpers (`ensure_model_pulled`, `unload_all_ollama_models`, `warmup_model`) and the `results.jsonl` append pattern. Score on the **held-out test split only**, for defensibility. **No fork** of the corpus or the scorer — the runner is a new orchestration surface *around* the sibling harness, importing its primitives. Implements `prop-grounding-0709/P4.1`.
 - **Labels:** eval, model-fitness, python
 - **Effort:** M (4-6h)
-- **Blocks:** M2-I2-02, M2-I2-03
+- **Blocks:** M2-I2-02, M2-I2-03, M2-I2-04
 - **Blocked by:** OQ-005
 - **Open Questions:** OQ-005
 - **Notes:** **Blocked by `prop-dspy-route-0709/P1` (external, cross-proposal)** — the loader/`route_metric`/CI-floor it imports. OQ-005 sub-decision (a) "runner home" resolves here: thin `matrix_runner.py` (leaning) vs extending `benchmark_models.py` in place — the thin runner keeps the CLI-baseline JSONL comparable. Held-out-split + no-fork requirement: `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L324-L332`. Lifecycle helpers + append pattern to reuse: `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L145-L263` and `:L672-L689`.
@@ -60,7 +60,7 @@ This iteration realizes proposal `prop-grounding-0709/P4` (Model-fitness matrix)
 - **Description:** Add **Q5_K_M** to the quant dimension (Q4→Q5 is where structured-output quality recovers) and anchor cells to fp16; the existing `QUANT_MODELS` already sweeps q3/q4/q6/q8/fp16 via Ollama tags + auto-pull. Derive quant metadata (`quant_tier` / `params_B` / `size_GB`) — **absent** from `ModelDef.__slots__` today — from the Ollama tag + `/api/show`, and add it to the model cards **additively, optionally, backward-compatible** with the ~28 `*.yml` cards and the `prop-langgraph-0513` loader (mirrors the sibling's `temperature`/`seed` addition). Implements the quant half of `prop-grounding-0709/P4.2`.
 - **Labels:** model-fitness, llm, python, configuration
 - **Effort:** S (3-4h)
-- **Blocks:** M2-I2-04
+- **Blocks:** M2-I2-05
 - **Blocked by:** M2-I2-01
 - **Open Questions:** none
 - **Notes:** `QUANT_MODELS` sweep verified at `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L133-L142` (no Q5_K_M present). Quant metadata absent from `ModelDef.__slots__`: `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/models/catalog.py:L40-L42`. Additive/backward-compatible mandate (mirrors sibling `temperature`/`seed`): proposal cross-cutting model-card row `…grounding-telemetry-fitness-07-09-2026.md:L164`; P4.2 anchor `…grounding-telemetry-fitness-07-09-2026.md:L333-L346`.
@@ -70,7 +70,7 @@ This iteration realizes proposal `prop-grounding-0709/P4` (Model-fitness matrix)
 - **Description:** Add a `hardware_class` dimension — `OLLAMA_URL` is already parameterized so the same corpus runs per class — and capture **real inference telemetry**: tok/s (Ollama `eval_count`/`eval_duration`), peak VRAM (`/api/ps`, or NVML/`nvidia-smi`), cold-vs-warm (the warmup load time is currently measured then discarded — surface it), and p50/p95 latency. Routing accuracy is **hardware-invariant**; latency/VRAM are **per-class**. Cells exceeding a class VRAM budget render **"N/A — exceeds class budget"** (extend the existing fail-soft skip). For CPU-only classes with no VRAM, substitute a peak RSS/RAM-delta metric. Implements the hardware half of `prop-grounding-0709/P4.2`.
 - **Labels:** model-fitness, python, testing
 - **Effort:** M (5-7h)
-- **Blocks:** M2-I2-04
+- **Blocks:** M2-I2-05
 - **Blocked by:** M2-I2-01
 - **Open Questions:** OQ-005
 - **Notes:** OQ-005 sub-decisions (b) telemetry source (Ollama `/api/generate`+`/api/ps`, leaning, vs external NVML/`nvidia-smi`) and (c) CPU-only substitute (peak RSS/RAM delta, leaning) resolve here. `OLLAMA_URL` parameterization: `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L580`. Warmup measured-then-discarded (source of cold/warm): `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L248-L263`. Fail-soft skip to extend into "N/A — exceeds class budget": `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L609-L639`. P4.2 anchor: `…grounding-telemetry-fitness-07-09-2026.md:L333-L346`.

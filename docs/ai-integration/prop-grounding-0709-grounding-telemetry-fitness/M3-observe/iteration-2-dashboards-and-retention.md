@@ -47,7 +47,7 @@ This iteration realizes proposal `prop-grounding-0709/P5.3` (dashboards + retent
 - **Labels:** telemetry, security, python
 - **Effort:** S (2–3h)
 - **Blocks:** M3-I2-04, M3-I2-05
-- **Blocked by:** M3-I1-03
+- **Blocked by:** M3-I1-01, M3-I1-03
 - **Open Questions:** OQ-006
 - **Notes:** Reuse, don't duplicate, the shipped redactor (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/middleware/audit.py:L178`) and its substring blocklist (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/middleware/audit.py:L162`). `query_hash` is the join key the `M3-I2-04` introspection dashboard/tool dedups on. **OQ-006 dependency:** the "redaction depth" tunability clause (leaning: customer-tunable env var). Closes roadmap OQ that raw query text persists indefinitely (`github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L77`).
 

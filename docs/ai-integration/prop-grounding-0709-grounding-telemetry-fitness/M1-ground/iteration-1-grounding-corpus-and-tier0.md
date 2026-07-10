@@ -67,7 +67,7 @@ This iteration realizes proposal `prop-grounding-0709/P1` (Grounding corpus & Ti
 - **Description:** Build the dev-only, build-time generator `api/project/ai/tools/gen_tier0.py` that parses the corpus (per OQ-004's resolved source: in-repo `config/dashboards/*.yml` near-term, `dashboards-reference.md` markdown-AST later) into `tier0.index.yml` with a `# GENERATED — DO NOT EDIT` header, entries conforming to `M1-I1-02`'s schema, **grouped into capability-areas by reusing the existing `config/dashboards/*.yml` file split** (protocols/ics/security/files/… — zero new taxonomy). Output must be **deterministic** (same corpus → byte-identical index) so it is diff-reviewable and regeneration is a no-op when the corpus is unchanged. Implements the generator core of `prop-grounding-0709/P1.2`.
 - **Labels:** grounding, python
 - **Effort:** M (4–6h)
-- **Blocks:** M1-I1-04
+- **Blocks:** M1-I1-04, M1-I1-06
 - **Blocked by:** M1-I1-01, M1-I1-02, OQ-003, OQ-004
 - **Open Questions:** OQ-003, OQ-004
 - **Notes:** OQ-003 fixes the **capability-area grouping source** (leaning: reuse the `*.yml` file split) and OQ-004 fixes the **parse target** (in-repo YAML vs #964 markdown) — the two decisions that materially change this file's implementation, hence both block it. Reuse the glob idiom `_discover_dashboards` `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/dashboards/catalog.py:L42-L49`. Generator + generated/curated split spec: proposal P1.2 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L204-L214`. Determinism is asserted by `M1-I1-06`.
@@ -77,7 +77,7 @@ This iteration realizes proposal `prop-grounding-0709/P1` (Grounding corpus & Ti
 - **Description:** Author the hand-curated `api/project/ai/config/tier0.overrides.yml` and implement the **deep-merge** that composes it over the generated `tier0.index.yml`: per-UUID override of `hint`/`tier` wins; the `additions:` block injects synthetic capability-areas with no backing doc. Merge must be applied at load/build time and reuse the repo's glob-and-merge idiom rather than a bespoke merger, so behavior matches `PromptCatalog._discover` / `DashboardCatalog._discover_dashboards` expectations. The merged structure is the artifact the prompt injection (`M1-I1-05`) consumes. Implements the override-merge half of `prop-grounding-0709/P1.2`.
 - **Labels:** grounding, python
 - **Effort:** S (3–4h)
-- **Blocks:** M1-I1-05
+- **Blocks:** M1-I1-05, M1-I1-06
 - **Blocked by:** M1-I1-02, M1-I1-03
 - **Open Questions:** none
 - **Notes:** Precedence (override wins; `additions:` for docless areas) and the glob-and-merge reuse are specified in proposal P1.2 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L204-L214`; idiom to reuse `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/dashboards/catalog.py:L21-L49`. Merge precedence is asserted by `M1-I1-06`.

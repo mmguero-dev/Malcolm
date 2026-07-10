@@ -48,7 +48,7 @@ This iteration realizes proposal `prop-grounding-0709/P3` (Corpus-fitness eval).
 - **Description:** Author the **separate** corpus-fitness corpus under `api/project/ai/tests/eval/corpus_fitness/` — grounding queries (e.g. "which dashboard shows Modbus register writes?") each labeled with gold dashboard **UUID(s)** drawn from the in-repo UUID-keyed catalog, forming the qrels ground truth for the scorer. Keep this corpus **physically distinct** from the routing corpus at `tests/eval/corpus/*.jsonl` (two corpora, one harness). Define the on-disk layout and a loader that reuses the `prop-dspy-route-0709/P1` corpus-loader conventions (**consume, never fork** — same record/JSONL idiom, different directory). This is the load-bearing ground truth the whole iteration scores against. Implements the corpus half of `prop-grounding-0709/P3.1`.
 - **Labels:** eval, grounding, corpus-contract, documentation
 - **Effort:** M (4-6h)
-- **Blocks:** M2-I1-02, M2-I1-03, M2-I1-04
+- **Blocks:** M2-I1-02, M2-I1-03
 - **Blocked by:** OQ-004
 - **Open Questions:** OQ-004
 - **Notes:** Ground truth is deterministic and already in-tree — the dashboard `*.yml` files are UUID-keyed (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/dashboards/security.yml`, catalog loader `…config/dashboards/catalog.py:L27`). OQ-004 hard-blocks because the source-of-truth choice (in-repo catalog now vs Seth's `dashboards-reference.md` / cisagov#964 later) determines the UUID keyspace and the drift-reconciliation step. Physical-separation mandate + proposal anchor: `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L288-L290`. Internal M1 dep is soft here (authoring from the catalog, not the live index).
