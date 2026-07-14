@@ -17,12 +17,9 @@ services:
     - type: bind
       source: ./api/project
       target: /malcolm/api/project
-    - type: bind
-      source: /home/rcooley/.local/share/malcolm-ai-tracing/langfuse-ca.pem
-      target: /etc/ssl/certs/langfuse-ca.pem
-      read_only: true
-    # Langfuse public/secret keys live in config/ai.env (gitignored) so
-    # this committed override stays free of dev-cluster credentials.
+    # Host-local, gitignored. No longer carries Langfuse keys (telemetry now
+    # terminates in Malcolm's own OpenSearch), but kept as the seam for any
+    # operator secret the committed override must stay free of.
     env_file:
     - config/ai.env
     environment:
@@ -35,10 +32,7 @@ services:
     # Only interpolated by the ollama-llama-3_1-8b card; inert while
     # AI_DEFAULT_MODEL selects a card with a literal `model:` field.
     - OLLAMA_MODEL=llama3.1:8b
-    - OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE=/etc/ssl/certs/langfuse-ca.pem
     - PYTHONPATH=/usr/src/app
-    extra_hosts:
-    - "langfuse.dev.asgard.lan:172.16.37.70"
     ports:
     - 127.0.0.1:5000:5000
 
