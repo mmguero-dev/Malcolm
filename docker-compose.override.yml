@@ -27,11 +27,13 @@ services:
     - config/ai.env
     environment:
     - AI_ENABLED=true
-    - AI_DEFAULT_MODEL=ollama-llama-3_1-8b
+    - AI_DEFAULT_MODEL=phi4-q4_K_M
     - AI_SAFETY_MODE=single
     - AI_AUDIT_ENABLED=true
     - AI_CHECKPOINT_BOOTSTRAP_ON_START=true
     - OLLAMA_URL=http://172.17.0.1:11434
+    # Only interpolated by the ollama-llama-3_1-8b card; inert while
+    # AI_DEFAULT_MODEL selects a card with a literal `model:` field.
     - OLLAMA_MODEL=llama3.1:8b
     - OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE=/etc/ssl/certs/langfuse-ca.pem
     - PYTHONPATH=/usr/src/app
