@@ -87,6 +87,47 @@ ssh rlyeh 'docker inspect 31smart_malcolm-nginx-proxy-1 \
   -f "{{(index .NetworkSettings.Networks \"31smart_malcolm_default\").IPAddress}}"'
 ```
 
+## Keeping rlyeh's checkout in sync
+
+`docker-compose.override.yml` bind-mounts `./api/project` into the api
+container, so **rlyeh's working tree is the deployed code**. Keep it level with
+carcossa.
+
+rlyeh has a `carcossa` git remote, but it is **dead** — there is no reverse ssh
+key from rlyeh back to carcossa, so `git fetch carcossa` on rlyeh fails. (Worse:
+a following `git merge --ff-only FETCH_HEAD` will happily report "Already up to
+date" off a *stale* FETCH_HEAD and silently do nothing. Don't trust it.)
+
+Push from carcossa instead. Push to a *remote-tracking* ref rather than the
+branch — rlyeh has `langchain-poc` checked out, so a direct branch push is
+refused by `receive.denyCurrentBranch`:
+
+```bash
+# on carcossa
+git push rcooley@rlyeh:_workspace/50.projects/31.SMART_malcolm \
+  langchain-poc:refs/remotes/carcossa/langchain-poc
+
+# on rlyeh
+cd /home/rcooley/_workspace/50.projects/31.SMART_malcolm
+git merge --ff-only carcossa/langchain-poc
+git status --short           # expect only: ?? demo/  ?? planning/
+```
+
+`demo/` and `planning/` at rlyeh's repo root are **stale pre-reorg leftovers**
+(superseded by the `docs/ai-integration/` relocation in `c2743b1b`). They are
+untracked, so they neither block the fast-forward nor get clobbered by it.
+`demo/` still holds a `node_modules/` and an `output/` — don't delete it blindly.
+
+**gunicorn runs without `--reload`.** Files on disk change the instant you merge,
+but the running workers keep the modules they imported at boot. After landing any
+real code change, restart the api container:
+
+```bash
+ssh rlyeh 'cd /home/rcooley/_workspace/50.projects/31.SMART_malcolm && \
+  docker compose -f docker-compose.yml -f docker-compose-dev.yml -f docker-compose.override.yml \
+    up -d --force-recreate --no-deps api'
+```
+
 ## Known rough edges on :8443
 
 nginx forwards `Host $host` to its upstreams, and nginx's `$host` **strips the
