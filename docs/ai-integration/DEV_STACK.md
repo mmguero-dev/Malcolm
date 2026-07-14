@@ -87,6 +87,83 @@ ssh rlyeh 'docker inspect 31smart_malcolm-nginx-proxy-1 \
   -f "{{(index .NetworkSettings.Networks \"31smart_malcolm_default\").IPAddress}}"'
 ```
 
+## AI telemetry — where traces go
+
+**Traces terminate in Malcolm's own OpenSearch.** There is no Langfuse, no OTel
+collector, no Data Prepper, and nothing extra to deploy.
+
+`tracing.py` registers an OpenSearch `_bulk` span exporter as the primary sink,
+writing LangGraph spans to `malcolm_ai_traces-000001` in the Data Prepper
+otel-trace schema (`traceId` / `spanId` / `parentSpanId` / `durationInNanos` /
+`serviceName` / `traceGroup` / …). Roughly 13 spans per `/ask`.
+
+View them in **OpenSearch Dashboards → Observability → Trace Analytics**:
+
+    https://localhost:8443/dashboards/app/observability-traces
+
+That works because the Dashboards advanced settings point Trace Analytics at our
+index instead of its default `otel-v1-apm-span-*`:
+
+```
+observability:traceAnalyticsSpanIndices       = malcolm_ai_traces-*
+observability:traceAnalyticsCustomModeDefault = true
+```
+
+These are saved objects, not code. If Dashboards' saved-object index is ever
+wiped, re-apply them (from inside the compose network, since nginx fronts auth —
+note the `/dashboards` basePath and the `osd-xsrf` header):
+
+```bash
+curl -u "$CREDS" -X POST "http://dashboards:5601/dashboards/api/opensearch-dashboards/settings" \
+  -H "osd-xsrf: true" -H "Content-Type: application/json" \
+  -d '{"changes":{"observability:traceAnalyticsSpanIndices":"malcolm_ai_traces-*",
+                  "observability:traceAnalyticsCustomModeDefault":true}}'
+```
+
+The Service Map tab will be empty — that view needs an `otel-v1-apm-service-map`
+index, which only Data Prepper produces. Traces and Spans views work.
+
+### The traces-index mapping trap
+
+`bootstrap.py:_ensure_traces_index` is idempotent — it no-ops if the index
+exists. Index templates only apply **at index creation**. So if the concrete
+index is ever created before its template is registered, it silently falls back
+to dynamic mapping and `traceId` / `spanId` / `serviceName` come out as `text`
+instead of `keyword` — spans still get stored, but they can never be grouped
+into traces, and Trace Analytics shows nothing. This is exactly what had
+happened (the traces template was added by a later fix than the index).
+
+If Trace Analytics is empty, check this first:
+
+```bash
+curl -sk -K .opensearch.primary.curlrc \
+  https://localhost:9200/malcolm_ai_traces-000001/_mapping | grep -o '"traceId":{"type":"[a-z]*"'
+# want keyword. If it says text, the index predates its template — reindex it
+# through a freshly-created (correctly-templated) index; do NOT just delete it.
+```
+
+### Known gap: Elasticsearch mode is unsupported
+
+Malcolm supports `OPENSEARCH_PRIMARY=elasticsearch-remote`, but **the AI subtree
+does not**. `grep -riE 'elasticsearch|OPENSEARCH_PRIMARY|DatabaseMode'
+api/project/ai/` returns nothing — the AI datastore path is hardwired to
+`opensearchpy`. In `elasticsearch-remote` mode, tracing **and checkpoints and
+audit** all break, not just telemetry. This predates the telemetry work.
+
+Concretely: `tracing.py:194` and `bootstrap.py:96` pass `http_auth` (an
+opensearch-py-only kwarg; ES8 wants `basic_auth`), and `tracing.py:412` calls
+`bulk(body=...)` where ES8 wants `operations=`. `opensearch_saver.py` also uses
+`ignore=[404]`, dropped in ES8.
+
+If this is ever needed, the fix is *not* new config — reuse Malcolm's existing
+datastore seam at `api/project/__init__.py:189-249`, which already branches on
+`DatabaseMode` and builds either client with the correct auth kwarg.
+`elasticsearch==8.19.2` is already in `api/requirements.txt`, so the dependency
+is present. Note Malcolm never runs Kibana (in ES mode the operator points
+`DASHBOARDS_URL` at their own), and Kibana has no Trace Analytics equivalent —
+Elastic APM expects a different schema entirely — so the UI story there would be
+a data view over `malcolm_ai_traces-*`, not a waterfall.
+
 ## Keeping rlyeh's checkout in sync
 
 `docker-compose.override.yml` bind-mounts `./api/project` into the api
