@@ -644,6 +644,25 @@ if [[ "${CREATE_OS_ARKIME_SESSION_INDEX:-true}" = "true" ]] ; then
               -H "$XSRF_HEADER:true" -H 'Content-type:application/json' \
               -d '{"value":true}' || ( cat "$CURL_OUT" && echo )
 
+            # point Trace Analytics at the Malcolm AI OTel span index. The AI
+            # integration exports LangGraph spans to malcolm_ai_traces-* in the
+            # Data Prepper otel-trace schema (see api/project/ai/agent/tracing.py
+            # and api/project/ai/agent/checkpoint/traces_index_template.json), not
+            # the plugin's default otel-v1-apm-span-*. Custom mode makes the
+            # Observability > Trace Analytics UI read our index. Idempotent; these
+            # are saved objects, so this restores them after a `down -v`.
+            echo "Pointing $DATASTORE_TYPE Trace Analytics at malcolm_ai_traces-*..."
+            CURL_OUT=$(get_tmp_output_filename)
+            curl "${CURL_CONFIG_PARAMS[@]}" --location --fail-with-body --output "$CURL_OUT" --silent \
+              -XPOST "$DASHB_URL/api/$DASHBOARDS_URI_PATH/settings/observability:traceAnalyticsCustomModeDefault" \
+              -H "$XSRF_HEADER:true" -H 'Content-type:application/json' \
+              -d '{"value":true}' || ( cat "$CURL_OUT" && echo )
+            CURL_OUT=$(get_tmp_output_filename)
+            curl "${CURL_CONFIG_PARAMS[@]}" --location --fail-with-body --output "$CURL_OUT" --silent \
+              -XPOST "$DASHB_URL/api/$DASHBOARDS_URI_PATH/settings/observability:traceAnalyticsSpanIndices" \
+              -H "$XSRF_HEADER:true" -H 'Content-type:application/json' \
+              -d '{"value":"malcolm_ai_traces-*"}' || ( cat "$CURL_OUT" && echo )
+
             echo "Enabling Calcite..." && \
             CURL_OUT=$(get_tmp_output_filename)
             curl "${CURL_CONFIG_PARAMS[@]}" -H "Content-type: application/json" \
