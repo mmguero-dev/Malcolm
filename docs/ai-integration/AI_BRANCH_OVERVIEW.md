@@ -115,7 +115,7 @@ api/project/ai/
 │   │   ├── index_template.json   #   Checkpoint mapping
 │   │   └── traces_index_template.json  # Data-Prepper-compatible OTel trace mapping
 │   ├── tracing/                  #   LangGraphSpanCallbackHandler + OpenSearch _bulk exporter
-│   │                             #   (optional Langfuse secondary OTLP-HTTP path)
+│   │                             #   (spans -> malcolm_ai_traces-*; Langfuse path dormant/opt-in)
 │   └── workflows.py              #   WorkflowRegistry — YAML workflow loader
 │
 ├── config/                       # All YAML-driven configuration
@@ -342,13 +342,59 @@ The LangGraph substrate creates and maintains three OpenSearch index families. A
 | `malcolm_ai_audit-*`           | `AuditEntry` writes from `audit_wrap` middleware        | `audit.py` (legacy, pre-existing)       | `AI_AUDIT_INDEX` (via `ai.yml`)     |
 | `malcolm_ai_traces-*`          | OTel trace spans (Data-Prepper shape) from LangGraph    | `bootstrap.py:_put_traces_template`     | `AI_TRACES_INDEX_PREFIX`            |
 
-The single concrete indices `malcolm_ai_checkpoints-000001` and `malcolm_ai_traces-000001` are created at bootstrap time; ISM/rollover is a forward-compatible post-M2 follow-on (no saver API change required).
+The single concrete indices `malcolm_ai_checkpoints-000001` and `malcolm_ai_traces-000001` are created at bootstrap time; ISM/rollover is a forward-compatible post-M2 follow-on (no saver API change required). `bootstrap.py:main()` registers each template *before* creating its index, so a fresh stack maps both correctly — including the checkpoints index's `refresh_interval: 200ms`, which keeps `refresh="wait_for"` checkpoint writes from each blocking ~1s on the default refresh (a ~5s/request tax on the pre-2026-07-14 default of 1s).
 
 Note: the proposal-original index name was `malcolm_ai_threads-*`; the landed implementation uses `malcolm_ai_checkpoints-*` (matches the LangGraph `BaseCheckpointSaver` terminology). The bootstrap module is authoritative.
 
-### Tracing (OTel via OpenSearch + optional Langfuse)
+### Tracing / telemetry (self-contained in Malcolm's OpenSearch)
 
-`agent/tracing/` wires a `LangGraphSpanCallbackHandler` onto every compiled graph via `graph.with_config({"callbacks": [handler]})`. The primary exporter is an OpenSearch `_bulk` writer into `malcolm_ai_traces-*`; a secondary Langfuse OTLP-HTTP path is opt-in via standard `LANGFUSE_*` env vars. Tracing is no-op when `MALCOLM_AI_TRACING_DISABLED` is set.
+**AI telemetry terminates in Malcolm's own OpenSearch. There is no external
+dependency** — no Langfuse, no OTel collector, no Data Prepper, nothing extra to
+deploy. This is the setup landed 2026-07-14 (see the milestone-index decision
+history); earlier revisions of this doc described Langfuse as a co-equal path,
+which was misleading — it was always a secondary mirror.
+
+**Export path.** `agent/tracing/` wires a `LangGraphSpanCallbackHandler` onto
+every compiled graph via `graph.with_config({"callbacks": [handler]})`. The
+exporter is an OpenSearch `_bulk` writer (a `BatchSpanProcessor`, so it never
+blocks a request) that writes LangGraph spans to `malcolm_ai_traces-000001` in
+the Data Prepper otel-trace schema — `traceId` / `spanId` / `parentSpanId` /
+`durationInNanos` / `serviceName` / `traceGroup` / `traceGroupFields` / …
+Roughly 13 spans per `/ask`, grouped under `traceGroup: LangGraph`, one span per
+graph node (`_router`, `_safety_gate`, `_tool_selector`, …). Tracing is a no-op
+(`NoOpTracerProvider`) when `MALCOLM_AI_TRACING_DISABLED` is set.
+
+**Viewing.** OpenSearch Dashboards → Observability → **Trace Analytics**. The UI
+reads our index instead of its built-in `otel-v1-apm-span-*` default because
+`dashboards/scripts/shared-object-creation.sh` sets two advanced settings on
+every startup:
+
+```
+observability:traceAnalyticsCustomModeDefault = true
+observability:traceAnalyticsSpanIndices       = malcolm_ai_traces-*
+```
+
+Those are saved objects, so this re-applies them after a `docker compose down -v`.
+The **Service Map** tab stays empty — it needs an `otel-v1-apm-service-map`
+index that only Data Prepper produces; the Traces and Spans views work.
+
+**Mapping trap (operational).** `bootstrap.py:_ensure_traces_index` is
+idempotent and index templates only apply at index *creation*, so if the
+concrete index is ever created before its template registers, the fields fall
+back to dynamic `text` mapping and spans can no longer be grouped into traces
+(Trace Analytics shows nothing). If the UI is empty, check
+`malcolm_ai_traces-000001`'s `traceId` mapping is `keyword`, not `text`; the
+remedy is a reindex through a freshly-templated index, **not** a delete. Full
+procedure in `docs/ai-integration/DEV_STACK.md`.
+
+**Langfuse (dormant, opt-in).** The Langfuse OTLP-HTTP exporter code remains in
+`tracing.py`, env-gated on all three of `LANGFUSE_HOST` / `LANGFUSE_PUBLIC_KEY`
+/ `LANGFUSE_SECRET_KEY`. With any unset it is a silent no-op, so re-enabling
+Langfuse later is config-only — no code change.
+
+**Elasticsearch mode is unsupported** for the AI datastore path (tracing,
+checkpoints, and audit all assume `opensearchpy`). See the Elasticsearch gap in
+`docs/ai-integration/DEV_STACK.md`.
 
 ### Docker Dev Setup (`docker-compose.override.yml`)
 
