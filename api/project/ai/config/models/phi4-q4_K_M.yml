@@ -8,3 +8,16 @@ connection:
 model: phi4:14b-q4_K_M
 max_tokens: 512
 structured_output: json
+
+# M2-I2-04 (ADR-007): defensive routing fallback chain, walked when this
+# model's structured-output call fails (parse error, empty response, or throw).
+#
+# Deliberately a different family, not a bigger phi4: a fallback only helps if
+# its failure modes are decorrelated from the primary's. llama-3_2-3b-q3_K_M is
+# the strongest non-phi card on the sweep (12.29/14) and the fastest of the good
+# ones (~469ms), so a retry is cheap. Kept local on purpose — the
+# anthropic-claude-haiku fallback this card replaced was inert, because
+# ANTHROPIC_API_KEY is unset in the api container and the client could never
+# construct.
+fallback_chain:
+  - llama-3_2-3b-q3_K_M
