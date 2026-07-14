@@ -46,8 +46,11 @@ Sequencing: M-A1 first; M-A3 after the sibling's P1 stabilizes; M-A2 parallel/la
 
 ## Deployment dependencies (from scope statement; planning must confirm reachable)
 
-- **Seth's `llm-doc` corpus** (cisagov/Malcolm#964) — A1 ingest + corpus-fitness eval;
-  cross-fork, needs a stable corpus contract.
+- ~~**Seth's `llm-doc` corpus** (cisagov/Malcolm#964) — A1 ingest + corpus-fitness eval;
+  cross-fork, needs a stable corpus contract.~~ **RESOLVED (2026-07-13, planning OQ-004):**
+  the corpus is **vendored in-tree** (pinned upstream commit + refresh/UUID-reconciliation
+  procedure), so #964 is a **refresh concern, not a blocking deployment dependency**.
+  M1/M2 no longer wait on the cross-fork timeline.
 - **`prop-dspy-route-0709/P1` harness** — A3 consumes corpus store + `route_metric` +
   CI floor; **proposal-level dependency**.
 - **Ollama endpoint** (rlyeh socat relay) — every corpus-fitness + model-fitness run.
@@ -79,7 +82,9 @@ Sequencing: M-A1 first; M-A3 after the sibling's P1 stabilizes; M-A2 parallel/la
 - Trigger 6 (cross-project blast radius): **soft** — cross-fork corpus dep (#964), flagged.
 - Trigger 7 (user request): **no** (not yet).
 
-**Verdict**: gate technically fired on trigger 2, but the run was clean and the
-supersession was routine formalization. **Capture deferred** — recommend skip unless the
-user wants a case study (the reusable lesson — "audit the repo before assuming a
-milestone is greenfield" — is already captured in `02-synthesis-and-boundary.md`).
+**Verdict**: gate fired on trigger 2; the user then explicitly requested capture
+(trigger 7). **CAPTURED** — case study filed at
+`docs/ai-integration/sops/research-and-proposal-authoring/case-studies/grounding-telemetry-fitness-2026-07-09.md`
+(case prefix `GR-F`). Lead finding **GR-F1**: the roadmap's prose over-scoped Initiative A
+as greenfield; repo-grounded Phase-3 research found the substrate already carried the
+spine — the inverse of the sibling's DR-F1 (doc *lagged* code; here doc *ignored* code).

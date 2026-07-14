@@ -21,7 +21,7 @@ sizing-rationale: >
 # Iteration 2: Dashboards and Retention
 
 **Milestone:** M3 — observe
-**Goal:** The `malcolm_ai_telemetry-*` fact table is **observable and safe by default**: two saved-object ndjson bundles ship via the existing Dashboards pipeline — an **operator** pack (tool volume, HITL override rate, `outcome:error` stalls, latency by model, activity timeline) and an **agent-introspection** pack keyed on `query_hash`+`tier_hit` ("seen this query before?", surfaced to the agent as a retrieval tool) — an **ISM retention policy** (rollover→delete, customer-tunable window) is applied to the rollover alias, and raw query text is **never persisted**: `_redact_params` runs at telemetry write time and the raw query is hashed (sha256 → `query_hash`).
+**Goal:** The `malcolm_ai_telemetry-*` fact table is **observable and safe by default**: two saved-object ndjson bundles ship via the existing Dashboards pipeline — an **operator** pack (tool volume, HITL override rate, `outcome:error` stalls, latency by model, activity timeline) and an **agent-introspection** pack keyed on `query_hash`+`tier_hit` ("seen this query before?", surfaced to the agent as a retrieval tool that queries the **same-cluster** telemetry index directly) — an **ISM retention policy** (rollover→delete, window **env-tunable per deployment**, default in the **~30–90d** band) is applied to the rollover alias, and raw query text is **never persisted**: `_redact_params` runs at telemetry write time at an **env-tunable redaction depth** and the raw query is hashed (sha256 → `query_hash`).
 **Estimated Effort:** ≈18h (≈2.25d) — 3×S + 2×M
 
 This iteration realizes proposal `prop-grounding-0709/P5.3` (dashboards + retention/PII). It sits directly on Iteration 1: the operator/introspection dashboards render the fact table stood up in `M3-I1-01`, the ISM policy attaches to the rollover alias from `M3-I1-02`, and the hashing/redaction hook wraps the producer drain from `M3-I1-03`. It closes the roadmap OQ that AI indices ship with **no** retention/redaction today (`docs/index-management.md`).
@@ -37,29 +37,29 @@ This iteration realizes proposal `prop-grounding-0709/P5.3` (dashboards + retent
 ## Prerequisites
 
 - **Iteration 1 (`M3-observe/iteration-1`) complete** — the telemetry index (`M3-I1-01`), its rollover alias + bootstrap (`M3-I1-02`), and the producer drain (`M3-I1-03`) must exist before dashboards can render, ISM can attach, or hashing/redaction can wrap the write.
-- **Bidirectional OQ note (Phase 7 / caller):** OQ-006 must add `M3-I2-01`, `M3-I2-02`, and `M3-I2-04` to its `blocks-issues` (OQ files are not edited by this planner — see the returned mapping).
+- **All Iteration-2 open questions are resolved** — **OQ-006** (telemetry cluster coupling + retention/redaction tunability) was decided on **2026-07-13 by rcooley**: telemetry **co-locates on Malcolm's existing OpenSearch** (same-cluster — the `M3-I2-04` introspection tool queries the telemetry index directly, on the connection the agent already holds; the failure-mode coupling is explicitly accepted and belongs in M3's `risk-acceptance-log.md`); the **ISM retention window is customer-tunable via an env var** with a **~30–90 day default**; and **redaction depth is likewise env-tunable** rather than hard-coded. Folded into `M3-I2-01`, `M3-I2-02`, and `M3-I2-04`; **no issue in this iteration carries an open OQ.** The reciprocal `blocks-issues` edges (`M3-I2-01`, `M3-I2-02`, `M3-I2-04`) are recorded on the resolved OQ-006 file.
 
 ## Issues
 
 ### M3-I2-01: Query hashing + write-time redaction at the drain boundary
 
-- **Description:** At the telemetry write boundary (the `M3-I1-03` drain), **reuse `_redact_params`** (`agent/middleware/audit.py:178`) so sensitive param values never reach the fact table, and **hash the raw query** with sha256 into a `query_hash` field so introspection dedup ("seen this query before?") survives **without persisting field-site query text**. Expose the redaction depth as a customer-tunable env var (per OQ-006). Realizes the PII half of `prop-grounding-0709/P5.3`.
+- **Description:** At the telemetry write boundary (the `M3-I1-03` drain), **reuse `_redact_params`** (`agent/middleware/audit.py:178`) so sensitive param values never reach the fact table, and **hash the raw query** with sha256 into a `query_hash` field so introspection dedup ("seen this query before?") survives **without persisting field-site query text**. **Redaction depth is an env var, not hard-coded** (per the OQ-006 resolution): field-deployed instances have genuinely different data-handling policies, so the depth is set per deployment with a sane default. Realizes the PII half of `prop-grounding-0709/P5.3`.
 - **Labels:** telemetry, security, python
 - **Effort:** S (2–3h)
 - **Blocks:** M3-I2-04, M3-I2-05
 - **Blocked by:** M3-I1-01, M3-I1-03
-- **Open Questions:** OQ-006
-- **Notes:** Reuse, don't duplicate, the shipped redactor (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/middleware/audit.py:L178`) and its substring blocklist (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/middleware/audit.py:L162`). `query_hash` is the join key the `M3-I2-04` introspection dashboard/tool dedups on. **OQ-006 dependency:** the "redaction depth" tunability clause (leaning: customer-tunable env var). Closes roadmap OQ that raw query text persists indefinitely (`github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L77`).
+- **Open Questions:** none
+- **Notes:** **OQ-006 resolved 2026-07-13 (rcooley): redaction depth is customer-tunable via env var** (alongside the env-tunable retention window in `M3-I2-02` and the same-cluster coupling) — a fixed depth would be wrong somewhere by construction, so the choice is pushed to the deployment where the constraint lives. Reuse, don't duplicate, the shipped redactor (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/middleware/audit.py:L178`) and its substring blocklist (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/middleware/audit.py:L162`) — the env var tunes its depth, it does not replace it. `query_hash` is the join key the `M3-I2-04` introspection dashboard/tool dedups on. Closes roadmap OQ that raw query text persists indefinitely (`github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L77`).
 
 ### M3-I2-02: ISM retention policy for `malcolm_ai_telemetry-*`
 
-- **Description:** Author an ISM policy JSON (rollover → delete; default window ~30–90d, **customer-tunable** via env var) and apply it to the `malcolm_ai_telemetry-*` rollover write-alias created in `M3-I1-02`, wired at bootstrap. AI indices ship with **no** ISM policy today, so this is net-new (not an edit to an existing policy). Realizes the retention half of `prop-grounding-0709/P5.3`.
+- **Description:** Author an ISM policy JSON (rollover → delete) and apply it to the `malcolm_ai_telemetry-*` rollover write-alias created in `M3-I1-02`, wired at bootstrap **on Malcolm's existing OpenSearch cluster** (same-cluster, per OQ-006). The **retention window is an env var, not a fixed policy value** — default in the **~30–90 day** band, overridable per deployment (disk budgets and data-retention policies differ per customer). AI indices ship with **no** ISM policy today, so this is net-new (not an edit to an existing policy). Realizes the retention half of `prop-grounding-0709/P5.3`.
 - **Labels:** telemetry, opensearch, infrastructure
 - **Effort:** S (3h)
 - **Blocks:** M3-I2-05
 - **Blocked by:** M3-I1-02
-- **Open Questions:** OQ-006
-- **Notes:** No ISM policy exists anywhere in the repo today — the gap the proposal calls out via `github.inl.gov:SMART/malcolm@89b4dc56:docs/index-management.md`. Attaches to the rollover alias from `M3-I1-02`; the ISM `rollover` action is the reason that issue creates a write-alias rather than a bare `-000001`. **OQ-006 dependency:** the "retention window customer-tunable" clause (leaning: env-tunable) and the same-cluster-vs-isolated coupling that decides which cluster the policy lands on.
+- **Open Questions:** none
+- **Notes:** **OQ-006 resolved 2026-07-13 (rcooley): the retention window is customer-tunable via env (default ~30–90d), and the policy lands on Malcolm's own OpenSearch cluster (same-cluster)** — so there is no isolated-cluster variant of this policy and no second client path. No ISM policy exists anywhere in the repo today — the gap the proposal calls out via `github.inl.gov:SMART/malcolm@89b4dc56:docs/index-management.md`. Attaches to the rollover alias from `M3-I1-02`; the ISM `rollover` action is the reason that issue creates a write-alias rather than a bare `-000001`.
 
 ### M3-I2-03: Operator dashboard bundle
 
@@ -73,17 +73,17 @@ This iteration realizes proposal `prop-grounding-0709/P5.3` (dashboards + retent
 
 ### M3-I2-04: Agent-introspection dashboard bundle + retrieval tool
 
-- **Description:** Author the **agent-introspection** saved-object ndjson bundle keyed on `query_hash`+`tier_hit` ("has this query been seen before, and which tier answered?"), shipped via the same saved-object pipeline, and surface it to the agent as a retrieval tool over the telemetry index. This is the runtime side of the corpus-fitness closed loop (the offline mirror is M2's tier-attribution). Realizes the introspection-pack half of `prop-grounding-0709/P5.3`.
+- **Description:** Author the **agent-introspection** saved-object ndjson bundle keyed on `query_hash`+`tier_hit` ("has this query been seen before, and which tier answered?"), shipped via the same saved-object pipeline, and surface it to the agent as a retrieval tool that **queries the `malcolm_ai_telemetry-*` index directly on Malcolm's own OpenSearch cluster** — the same connection the agent already holds (same-cluster, per OQ-006; no second endpoint, credential set, or cross-cluster hop in the agent's hot path). This is the runtime side of the corpus-fitness closed loop (the offline mirror is M2's tier-attribution). Realizes the introspection-pack half of `prop-grounding-0709/P5.3`.
 - **Labels:** telemetry, grounding, integration
 - **Effort:** M (5–6h)
 - **Blocks:** M3-I2-05
 - **Blocked by:** M3-I2-01, M3-I1-01
-- **Open Questions:** OQ-006
-- **Notes:** Dedups on `query_hash` from `M3-I2-01` (so no raw query text is exposed) and reads `tier_hit`/`tier_correct` from the `M3-I1-01` schema. **OQ-006 dependency (coupling):** this introspection tool must **query the telemetry index at runtime** — the concrete reason for OQ-006's same-cluster leaning; an isolated-cluster resolution changes how the tool reaches the index. Closed-loop framing: `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L151-L154`.
+- **Open Questions:** none
+- **Notes:** **OQ-006 resolved 2026-07-13 (rcooley): same-cluster** — and *this* issue is the requirement that drove the decision: the introspection tool must query the telemetry index at runtime, so the index lives where the agent already is. The **failure-mode coupling is explicitly accepted** (introspection degrades with Malcolm's OpenSearch) as the cost of the closed loop. Dedups on `query_hash` from `M3-I2-01` (so no raw query text is exposed) and reads `tier_hit`/`tier_correct` from the `M3-I1-01` schema — whose `tier_expected` mirrors M2's eval-corpus label (OQ-007, resolved same day), keeping runtime introspection and the offline eval apples-to-apples. Closed-loop framing: `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L151-L154`.
 
 ### M3-I2-05: Dashboard import + retention/redaction validation
 
-- **Description:** A committed validation (test + short runbook) asserting the end-to-end P5 acceptance: both ndjson bundles **import cleanly** via the saved-object pipeline and render against `malcolm_ai_telemetry-*`; the ISM policy applies and transitions (rollover→delete simulated on a short window); and no raw query text or sensitive param value is persisted (redaction + `query_hash` verified on a drained sample). Guards the observability + PII guarantees against regression. Realizes the verifiable close of milestone M3.
+- **Description:** A committed validation (test + short runbook) asserting the end-to-end P5 acceptance: both ndjson bundles **import cleanly** via the saved-object pipeline and render against `malcolm_ai_telemetry-*`; the ISM policy applies and transitions (rollover→delete simulated on a short window — an **env override** of the tunable retention window, not a policy edit); and no raw query text or sensitive param value is persisted (redaction + `query_hash` verified on a drained sample, at the default and at a non-default **redaction depth**, since both are env-tunable per OQ-006). Guards the observability + PII guarantees against regression. Realizes the verifiable close of milestone M3.
 - **Labels:** telemetry, testing, security
 - **Effort:** S (3–4h)
 - **Blocks:** none

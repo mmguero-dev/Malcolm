@@ -5,7 +5,7 @@ permalink: prop-grounding-0709/planning/milestone-index
 sop-version: 1.3
 initiative: prop-grounding-0709-grounding-telemetry-fitness
 proposal: docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md
-last-updated: 2026-07-09
+last-updated: 2026-07-14
 ---
 
 # Milestone Index — Grounding RAG, Telemetry & Model-Fitness (prop-grounding-0709)
@@ -24,23 +24,23 @@ mechanics already owned by `prop-dspy-route-0709`).
 
 | ID | Name | Goal | Dependencies | Status | Folder |
 |----|------|------|--------------|--------|--------|
-| M1 | ground | Tiered grounding retrieval operational: a build-time Tier-0 nav-index (auto-generated from the corpus + UUID-keyed override merge) injected into `render_tool_prompt` under a token budget; `rag.py` extended to a `malcolm-ai-grounding` index (`tier`/`uuid` fields) with hybrid BM25+kNN Tier-1, lazy-by-UUID Tier-2, and a dedicated small Ollama embedder; and two `@tool`s (`grounding:search_dashboards`, `grounding:get_dashboard_detail`) returning UUID+rationale and emitting a tier-hit signal. (P1+P2, ~6–8d) | — (needs cisagov#964 corpus to *complete*) | reviews-complete | [M1-ground/](M1-ground/) |
-| M2 | evaluate | Corpus-fitness eval + model-fitness matrix operational: a judge-free N-format × M-model corpus-fitness eval scoring grounding correctness by dashboard-UUID qrels (recall@k/MRR/nDCG + citation exact-match) that names the best Tier-1 corpus shape per model-class, and a customer-facing model × quant × hardware fitness matrix with disclosed CIs and per-class recommendation — **both consuming `prop-dspy-route-0709/P1`** (corpus store, `route_metric`, CI floor), not rebuilding it. (P3+P4, ~7–9d) | M1; **cross-proposal: `prop-dspy-route-0709/P1`** | reviews-complete | [M2-evaluate/](M2-evaluate/) |
-| M3 | observe | Agent telemetry operational: a `malcolm_ai_telemetry-*` fact-table index (rollover + ISM), a producer drain from the deferred audit-middleware write, operator + agent-introspection dashboard bundles shipped via the saved-object pipeline, and retention/PII (ISM + write-time `_redact_params` + query hashing). Resolves the **roadmap/proposal OQ-003** telemetry-index-**naming** decision (`malcolm_ai_telemetry-*` underscore) — NB distinct from this plan tree's OQ-003 (Tier-0 grouping); the coupling half of the roadmap OQ-003 is this tree's OQ-006. (P5, ~3–4d) | — (parallel-safe with M1; soft: corpus-fitness closed loop consumes M1+M2 signals) | reviews-complete | [M3-observe/](M3-observe/) |
+| M1 | ground | Tiered grounding retrieval operational: a build-time Tier-0 nav-index (auto-generated from the corpus + UUID-keyed override merge) injected into `render_tool_prompt` under a token budget; `rag.py` extended to a `malcolm-ai-grounding` index (`tier`/`uuid` fields) with hybrid BM25+kNN Tier-1, lazy-by-UUID Tier-2, and a dedicated small Ollama embedder; and two `@tool`s (`grounding:search_dashboards`, `grounding:get_dashboard_detail`) returning UUID+rationale and emitting a tier-hit signal. (P1+P2, ~6–8d) | — (needs cisagov#964 corpus to *complete*) | ready | [M1-ground/](M1-ground/) |
+| M2 | evaluate | Corpus-fitness eval + model-fitness matrix operational: a judge-free N-format × M-model corpus-fitness eval scoring grounding correctness by dashboard-UUID qrels (recall@k/MRR/nDCG + citation exact-match) that names the best Tier-1 corpus shape per model-class, and a customer-facing model × quant × hardware fitness matrix with disclosed CIs and per-class recommendation — **both consuming `prop-dspy-route-0709/P1`** (corpus store, `route_metric`, CI floor), not rebuilding it. (P3+P4, ~7–9d) | M1; **cross-proposal: `prop-dspy-route-0709/P1`** | ready | [M2-evaluate/](M2-evaluate/) |
+| M3 | observe | Agent telemetry operational: a `malcolm_ai_telemetry-*` fact-table index (rollover + ISM), a producer drain from the deferred audit-middleware write, operator + agent-introspection dashboard bundles shipped via the saved-object pipeline, and retention/PII (ISM + write-time `_redact_params` + query hashing). Resolves the **roadmap/proposal OQ-003** telemetry-index-**naming** decision (`malcolm_ai_telemetry-*` underscore) — NB distinct from this plan tree's OQ-003 (Tier-0 grouping); the coupling half of the roadmap OQ-003 is this tree's OQ-006. (P5, ~3–4d) | — (parallel-safe with M1; soft: corpus-fitness closed loop consumes M1+M2 signals) | ready | [M3-observe/](M3-observe/) |
 
 **Total**: ~18–22d aggregate across M1–M3 (P1–P5). No stretch milestone (the proposal
 has no stretch phase; Initiative B is a separate future proposal).
 
 ## Iteration breakdown (Phase 4 — 2026-07-09)
 
-All three milestones are `cycles-defined`: **6 iterations, 33 issues** (IDs verified
-globally unique). Reviews (Phase 5/6) run next.
+**6 iterations, 34 issues** (IDs verified globally unique). M1 gained **M1-I1-07**
+(corpus vendoring + UUID reconciliation) in Phase 7 from the OQ-004 resolution.
 
 | Milestone | Iterations | Issues | Iteration files |
 |---|---|---|---|
-| M1 ground | 2 | 12 | grounding-corpus-and-tier0 · tiered-retrieval |
-| M2 evaluate | 2 | 11 | corpus-fitness-eval · model-fitness-matrix |
-| M3 observe | 2 | 10 | telemetry-index-and-producer · dashboards-and-retention |
+| M1 ground | 2 | 13 | grounding-corpus-and-tier0 (7) · tiered-retrieval (6) |
+| M2 evaluate | 2 | 11 | corpus-fitness-eval (6) · model-fitness-matrix (5) |
+| M3 observe | 2 | 10 | telemetry-index-and-producer (5) · dashboards-and-retention (5) |
 
 ### Effort reconciliation (Phase 4 finding)
 
@@ -49,7 +49,7 @@ Per-issue granular sums land **near** the proposal's compressed phase estimates 
 
 | Milestone | Proposal (compressed) | Phase-4 granular sum |
 |---|---|---|
-| M1 | ~6–8d (P1+P2) | ~52h (~6.5d) |
+| M1 | ~6–8d (P1+P2) | ~57h (~7d, incl. M1-I1-07 vendoring) |
 | M2 | ~7–9d (P3+P4) | ~44h (~5.5d) |
 | M3 | ~3–4d (P5) | ~34–43h (~4–5d) |
 
@@ -92,24 +92,20 @@ Maximum concurrent in-progress milestones: **1** (solo execution on `langchain-p
 the proposal's tier ordering — P1/P2 Tier 1, P3/P4 Tier 2, P5 Tier 3 — is sequential).
 M3 (`observe`) is parallel-safe and lowest priority per the user's A2 steer.
 
-## Open questions (seeded Phase 3 from proposal Open Questions)
+## Open questions — ALL RESOLVED (Phase 7, 2026-07-13, decider: rcooley)
 
-Seven proposal open questions seeded as OQ-001..OQ-007. `blocks-issues` links are
-filled in Phase 4 (iteration planning). Summary:
+All seven are `resolved` and filed under `open-questions/resolved/`. No milestone
+carries an open blocking OQ; no risk-acceptance override was needed.
 
-| OQ | Question | Blocks (milestone) | Leaning |
-|---|---|---|---|
-| OQ-001 | Embedder + dimension + `space_type` | M1 | `nomic-embed-text` 768-d, cosine |
-| OQ-002 | Single `malcolm-ai-grounding` index vs per-tier | M1 | single index |
-| OQ-003 | Tier-0 area grouping source | M1 | reuse `config/dashboards/*.yml` split |
-| OQ-004 | Corpus-fitness source-of-truth (in-repo vs #964) + UUID drift | M1, M2 | in-repo now, #964 later |
-| OQ-005 | Matrix runner home + VRAM/tok-s source + CPU RAM substitute | M2 | thin `matrix_runner.py` |
-| OQ-006 | Telemetry same-cluster vs isolated; retention/redaction tunability | M3 | same-cluster; env-tunable window |
-| OQ-007 | Corpus-fitness `tier_expected` labeling source | M2, M3 | eval-corpus join |
-
-> **Note:** OQ-001/002/003/005 carry strong leanings and may resolve quickly in
-> Phase 7; OQ-004 (cross-fork), OQ-006 (coupling — the deferred half of the proposal's
-> OQ-003), and OQ-007 (labeling) are the genuine decisions.
+| OQ | Question | Resolution |
+|---|---|---|
+| OQ-001 | Embedder + dimension + `space_type` | `nomic-embed-text` **768-d**, **cosine** — reindex off the 4096-d `l2` vectors is mandatory |
+| OQ-002 | Grounding index topology | **Single `malcolm-ai-grounding`** index (`tier`/`uuid` keyword fields); field-defs folded in as `tier:field`; **`malcolm_knowledge` retired** |
+| OQ-003 | Tier-0 area grouping source | **Reuse the `config/dashboards/*.yml` file split** — zero new taxonomy |
+| OQ-004 | Corpus source-of-truth + UUID drift (#964) | **VENDOR** (new option) — vendor Seth's `llm-doc` corpus in-tree, pinned, with a refresh + UUID-reconciliation procedure. Vendored corpus = **content** SoT; `config/dashboards/*.yml` = **UUID keyspace**. **cisagov#964 becomes a refresh concern, not a blocker.** Added issue **M1-I1-07** |
+| OQ-005 | Matrix runner + hw telemetry source | Thin **`matrix_runner.py`** on `prop-dspy-route-0709/P1`; telemetry from Ollama `/api/generate` + `/api/ps`; **peak RSS/RAM-delta** substitutes for VRAM on CPU-only classes |
+| OQ-006 | Telemetry cluster coupling + retention | **Same-cluster** (agent introspection must query it; failure-mode coupling **explicitly accepted**) + **env-tunable** ISM retention (~30–90d default) and redaction depth |
+| OQ-007 | `tier_expected` labeling source | **Eval-corpus join** — labeled field in the corpus-fitness corpus; M3 runtime telemetry mirrors the identical definition. No runtime heuristic |
 
 ## Decision history
 
@@ -139,3 +135,63 @@ filled in Phase 4 (iteration planning). Summary:
   single-SHA anchoring). Milestones → `reviews-complete`. Mirrors the sibling
   `prop-dspy-route-0709` Phase-6 disposition exactly. **Next: Phase 7 — rcooley (decider)
   resolves or overrides the 7 OQs; that flips each milestone to `ready`/`ready-with-override`.**
+- **2026-07-13 (Phase 7 — OQ resolution, rcooley)** — **All 7 OQs resolved; none
+  deferred; no risk-acceptance override needed.** OQ-001 → `nomic-embed-text` 768-d/cosine
+  (mandatory reindex); OQ-002 → single `malcolm-ai-grounding` index, `malcolm_knowledge`
+  retired; OQ-003 → reuse the `config/dashboards/*.yml` split; **OQ-004 → VENDOR** (a new
+  option chosen by the decider over the three offered): vendor Seth's `llm-doc` corpus
+  in-tree pinned, with a refresh + UUID-reconciliation procedure — **this converts the
+  cisagov#964 cross-fork dependency from a blocker into a refresh concern** and added
+  issue **M1-I1-07**; OQ-005 → thin `matrix_runner.py` + Ollama-API telemetry + peak-RSS
+  CPU substitute; OQ-006 → same-cluster (coupling explicitly accepted) + env-tunable
+  retention/redaction; OQ-007 → eval-corpus join for `tier_expected`.
+  All 7 moved to `open-questions/resolved/`; index regenerated. Resolutions baked into
+  all six iterations (**34 issues; every `Open Questions` field now reads `none`**).
+  Three iterations were **materially changed** by the resolutions (M1-I1 gained `M1-I1-07`;
+  M1-I2 gained the OQ-001/002 bake-in + the `M1-I1-07`→`M1-I2-03` edge; M2-I1 gained the
+  OQ-004 gold source + the OQ-007 label join), so each had its round-1 review archived to
+  `-r1.md` and a round-2 re-reviewer dispatched.
+  **⚠️ The session was killed by a machine reboot mid-loop (2026-07-13 10:54).** Only
+  **M2-I1**'s round-2 landed (`pass-with-concerns`); **M1-I1's and M1-I2's died with the
+  machine.** This entry originally advanced M1/M2/M3 → `ready` — a claim written in
+  parallel with re-reviewers that never returned, and therefore **not earned at the time**.
+  Corrected 2026-07-14; see the next entry.
+- **2026-07-14 (Phase 7 review loop — completed)** — The two outstanding round-2
+  re-reviews were re-dispatched and **both returned `pass-with-concerns`**
+  (M1-I1 grounding-corpus-and-tier0; M1-I2 tiered-retrieval). **No blockers**: OQ
+  bidirectional linkage passes tree-wide, all issue IDs unique, both DAGs acyclic with
+  complete `Blocks`/`Blocked-by` symmetry, and the `M1-I1-07` ↔ `M1-I2-03` cross-iteration
+  edge is reciprocal on both ends. All six iterations are now round-2-clean against the
+  Phase-7 changes. **`ready` is now earned. Status: M1, M2, M3 → `ready`; the plan is
+  execution-ready.**
+
+  The re-reviews surfaced **five non-blocking defects, all folded in the same day** —
+  four of them the *same shape*: an OQ resolution whose `Impact on issues` list named an
+  issue that never actually received the clarification.
+  1. **Destructive-reindex data-loss hazard (the significant one; verified against code).**
+     `create_knowledge_index()` is a **delete-then-put** (`rag.py:L74-L80`) and is reachable
+     from the **MCP tool `build_knowledge_base`** (`mcp/malcolm_server.py:L746-L761`). Once
+     OQ-002 repoints `_RAG_INDEX` at `malcolm-ai-grounding`, **any invocation of
+     `build_knowledge_base` silently wipes the entire grounding corpus** and rebuilds the
+     index with field-defs only — no error raised. No issue owned the file. → scope clause
+     added to **M1-I2-03**; regression test added as **M1-I2-06** case (6).
+  2. **OQ-003 → `M1-I1-02`.** The `area` field (allowed values = the `config/dashboards/*.yml`
+     basenames) was never written into the schema issue that must *define* it, plus the
+     taxonomy's real edge cases (`connection_variants.yml` is 8 all-`low_priority` dashboards;
+     `protocols.yml` holds 36 of 61 entries) had no owner despite driving the always-loaded
+     token budget. → both folded into **M1-I1-02**.
+  3. **OQ-007 → `M2-I1-03`.** The `tier_expected` join / `tier_correct` computation lived only
+     in `M2-I1-05`, which attributes it to "the scorer" — `M2-I1-03`'s artifact. → ownership
+     made explicit: **03 joins and computes, 05 emits.**
+  4. **`field_name` dropped by the fold-in.** The `tier:field` docs carry `field_name`, which
+     is **boosted ×3 in the BM25 path — the highest boost in the query** (`rag.py:L215`); the
+     new mapping omitted it, silently degrading the `search_fields` path the fold-in exists to
+     preserve. → **M1-I2-01** now retains `field_name`/`category`/`source`.
+  5. **Test-invariant anchor correction + a silent coverage gap.** The cited
+     `agent/tools.py:L637-L640` is a *comment*; the assertion that actually fails is
+     `assert len(direct_names) == 16` at `tests/test_tools.py:L773`. Separately,
+     `_DIRECT_TOOL_MIN_ARGS` (`test_tools.py:L103`) parametrizes the audit-wrap tests over its
+     own keys, so tools absent from it are **skipped silently rather than failing**. →
+     **M1-I2-05** now owns both; **M1-I2-06** case (3) asserts audit-wrap coverage.
+
+  **Next: begin execution at M1-I1 (Phase 8 tracker export remains `plan-tree-only`/deferred).**
