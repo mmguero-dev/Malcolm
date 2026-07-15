@@ -79,6 +79,15 @@ from project.ai.agent.tracing import make_tracing_callback  # noqa: E402
 from project.ai.config.models.catalog import ModelCatalog  # noqa: E402
 from project.ai.config.models.factory import build_chat_model  # noqa: E402
 
+# Shared field/value-aware param scorer (M1-I1-05). Import-light (stdlib only),
+# so it adds nothing to CLI startup cost. This is the same frozen ``param_score``
+# the pytest harness and the M2/M3 DSPy ``route_metric`` build on — importing it
+# here is what makes the corpus's param ground-truth "genuinely scorable by the
+# CLI". Wired ADDITIVELY: it records a NEW per-query float alongside the existing
+# boolean ``has_params`` and never touches the run-level integer ``param_score``
+# or any field the OpenSearch shipper / HTML report read (see the per-query loop).
+from project.ai.tests.eval.scorer import param_score  # noqa: E402
+
 # Live OpenSearch shipping. Guarded so a missing `requests` in a bare local env
 # degrades to JSONL-only rather than breaking the harness at import time.
 try:
@@ -436,6 +445,14 @@ async def benchmark_model(
 
     for i, (query, surface, expected, category) in enumerate(BENCHMARK_QUERIES):
         dbg(f"Query {i+1}/{len(BENCHMARK_QUERIES)}: '{query[:50]}' category={category}")
+        # Param ground-truth for this query. TODO(M1-I2): thread the corpus
+        # record's ``expected_params`` through here once the CLI consumes the
+        # ≥200-record corpus (M1-I1-03) instead of the 4-tuple seed derivation.
+        # For the frozen 14-query seed shard every ``expected_params`` is ``{}``
+        # (param ground-truth is backfilled in M1-I1-03), so ``param_score`` is
+        # vacuously 1.0 and this additive field changes nothing on the routing
+        # OpenSearch index / HTML report (both read run-level scores only).
+        expected_params: dict = {}
         effective_query = ("/no_think\n" + query) if no_think else query
         initial = _initial_state(effective_query, surface, safety_mode)
         # Structured, self-describing thread_id. LangGraph injects it into the run
@@ -492,9 +509,14 @@ async def benchmark_model(
             # cross-baseline comparability (M3-I2-01 resolved decision #3).
             ok = (tool == expected) or (not safe and expected == "unknown")
             has_params = bool(sel.params) and sel.params != {}
+            # Additive (M1-I1-05): field/value-aware partial-credit param score
+            # in [0.0, 1.0], recorded ALONGSIDE the boolean ``has_params`` (which
+            # is preserved for the frozen ADR-008 index mapping + HTML report).
+            # For the seed, expected_params=={} -> pscore==1.0 (vacuous).
+            pscore = param_score(expected_params, sel.params)
             dbg(
                 f"Result: tool={tool} safe={safe} ok={ok} "
-                f"params={bool(sel.params)} {ms}ms"
+                f"params={bool(sel.params)} param_score={pscore:.3f} {ms}ms"
             )
             results.append({
                 "query": query,
@@ -503,6 +525,7 @@ async def benchmark_model(
                 "got": tool,
                 "correct": ok,
                 "has_params": has_params,
+                "param_score": pscore,
                 "ms": ms,
                 "params": json.dumps(sel.params)[:60],
                 "error": "",
@@ -519,6 +542,10 @@ async def benchmark_model(
                 "got": "TIMEOUT",
                 "correct": False,
                 "has_params": False,
+                # No selection produced -> score against empty actual params.
+                # Vacuously 1.0 for the seed (expected_params=={}); becomes 0.0
+                # once M1-I2 threads a real param constraint through.
+                "param_score": param_score(expected_params, {}),
                 "ms": ms,
                 "params": "",
                 "error": "Query timed out after 60s",
@@ -536,6 +563,9 @@ async def benchmark_model(
                 "got": "ERROR",
                 "correct": False,
                 "has_params": False,
+                # No selection produced -> score against empty actual params
+                # (same rationale as the timeout branch above).
+                "param_score": param_score(expected_params, {}),
                 "ms": ms,
                 "params": "",
                 "error": str(e)[:60],
