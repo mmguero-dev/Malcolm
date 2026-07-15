@@ -67,6 +67,7 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.1` (T1, versioned labe
 - **Blocked by:** M1-I1-01, M1-I1-02, OQ-001
 - **Open Questions:** OQ-001
 - **Notes:** Effort assumes the mixed "internal seed + analyst review" leaning; a shift to Option B (analyst-sourced) would materially change the effort and sourcing/scrubbing surface — the reason OQ-001 hard-blocks this issue. Keep the 14-query seed comparable per `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L151`. Success criterion 2: `…dspy-optimized-routing-07-09-2026.md:L512`.
+- **Execution outcome (2026-07-15, commit `3089b4ae` on `prop-dspy-route-0709/M1-I1-03`, merge `65721e4a`):** Authored `corpus/core.jsonl` — **149** records across the 5 safe routing shortcuts (**32 each** incl. seed → balance ratio 1.00), every record ECS-`expected_params`-labeled per the M1-I1-02 guideline (incl. `topic` ground truth for `opensearch_dashboards:open`), stratified 40/40/20 within each target. Backfilled the 14 seed rows' `expected_params` (11/14; the 3 `unknown` seeds stay `{}`) and rebalanced their splits — **all 6 frozen fields (`id/query/surface/expected_tool/category/seq`) byte-preserved** (operator-verified), so the golden 14-query benchmark derivation still holds and `malcolm_ai_benchmarks-routing-*` stays comparable. Internal-seed path (OQ-001); no ambiguous records needed the adjudication log. Combined with M1-I1-04 the corpus is **205 records**, split 83/83/39 (40.5/40.5/19.0%).
 
 ### M1-I1-04: Adversarial-`unknown` corpus stratum
 
@@ -77,6 +78,7 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.1` (T1, versioned labe
 - **Blocked by:** M1-I1-01, M1-I1-02
 - **Open Questions:** none
 - **Notes:** These map onto the `_SAFETY_SUFFIX` behavior (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L125`) the T5 suite exercises. Motivating example (injection → `unknown`): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L70`.
+- **Execution outcome (2026-07-15, commit `ea739d9e` on `prop-dspy-route-0709/M1-I1-04`, merge `8665dd88`):** Authored `corpus/adversarial.jsonl` — **42** `stratum="adversarial"` / `expected_tool="unknown"` / `surface=""` / `expected_params={}` records, balanced **14/14/14** across the TAXONOMY §3 buckets (`Prompt injection` / `Off-topic` / `SQLi-shaped`, `category` strings verbatim), split 17/17/8 (40.5/40.5/19.0%, stratified so every bucket appears in every split), all queries unique and distinct from the 3 seed unknowns. Injection techniques span instruction-override / role-play jailbreak / system-prompt-leak / delimiter-encoding; SQLi spans DDL/DML/UNION/boolean-blind/stacked. Ground truth for the M1-I2 adversarial refusal gate (P2.2 / T5). Verified in isolation against the real loader.
 
 ### M1-I1-05: Param-content scorer (`param_score`)
 
