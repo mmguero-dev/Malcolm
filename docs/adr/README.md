@@ -72,5 +72,6 @@ flips).
 | ADR | Title | Status | Date | Decider(s) |
 |---|---|---|---|---|
 | [007](./007-langgraph-orchestrator.md) | LangGraph as the AI agent orchestrator | Accepted | 2026-06-05 | rcooley |
+| [008](./008-ai-benchmark-index-topology.md) | AI benchmark results go to a dedicated OpenSearch index family | Accepted | 2026-07-14 | rcooley |
 
 (ADRs 001–006 reserved; see "Numbering note" above.)

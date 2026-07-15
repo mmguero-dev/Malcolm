@@ -3,7 +3,12 @@
 
 Drives the migrated ``compile_graph(MemorySaver())`` topology end-to-end
 against the 14-query corpus and writes per-query routing/param/latency
-metrics to ``benchmark_results/results.jsonl``.
+metrics to TWO sinks per run: ``benchmark_results/results.jsonl`` (the durable
+in-repo source of truth) and the OpenSearch ``malcolm_ai_benchmarks-routing-*``
+index (the live query/viz surface; best-effort, self-disables when no cluster
+is reachable — pass ``--no-opensearch`` to force JSONL-only). See
+``docs/adr/008-ai-benchmark-index-topology.md`` for why results go to a
+dedicated benchmark index rather than the telemetry index.
 
 Usage:
     OLLAMA_URL=http://localhost:11434 PYTHONPATH=api/project python -m \\
@@ -54,7 +59,6 @@ import os
 import sys
 import time
 import traceback
-import uuid
 
 import httpx
 
@@ -74,6 +78,17 @@ from project.ai.agent.state import AgentState  # noqa: E402
 from project.ai.agent.tracing import make_tracing_callback  # noqa: E402
 from project.ai.config.models.catalog import ModelCatalog  # noqa: E402
 from project.ai.config.models.factory import build_chat_model  # noqa: E402
+
+# Live OpenSearch shipping. Guarded so a missing `requests` in a bare local env
+# degrades to JSONL-only rather than breaking the harness at import time.
+try:
+    from project.ai.tests.benchmark_to_opensearch import ALIAS as OS_ALIAS  # noqa: E402
+    from project.ai.tests.benchmark_to_opensearch import ship_run  # noqa: E402
+except Exception:  # noqa: BLE001
+    OS_ALIAS = "malcolm_ai_benchmarks-routing"
+
+    def ship_run(_record):  # type: ignore[misc]
+        return None
 
 
 def dbg(msg):
@@ -351,6 +366,8 @@ async def benchmark_model(
     mode="single",
     router_chat_model=None,
     no_think=False,
+    run_id="",
+    run_index=0,
 ):
     """Run benchmark suite against a single model via ``compile_graph``.
 
@@ -388,7 +405,13 @@ async def benchmark_model(
         dbg(f"Query {i+1}/{len(BENCHMARK_QUERIES)}: '{query[:50]}' category={category}")
         effective_query = ("/no_think\n" + query) if no_think else query
         initial = _initial_state(effective_query, surface, safety_mode)
-        thread_id = f"benchmark-{model_name}-{uuid.uuid4().hex[:10]}-{i:02d}"
+        # Structured, self-describing thread_id. LangGraph injects it into the run
+        # metadata, so it lands on every span as attributes.thread_id — making it the
+        # exact join key between this benchmark result row and its trace spans
+        # (docs/adr/008). Encodes the full run identity so a span read in Trace
+        # Analytics names its own benchmark run + query. Deterministic (no random
+        # suffix): (run_id, model, run_index, query) is already unique per invoke.
+        thread_id = f"bench:{run_id}:{model_name}:r{run_index}:q{i:02d}"
         config = {
             "callbacks": [tracing_cb],
             "configurable": {
@@ -401,6 +424,10 @@ async def benchmark_model(
         }
 
         dbg(f"Invoking graph (thread_id={thread_id})...")
+        # Reset before the invoke; the handler sets it during on_chain_start, so
+        # after the (synchronous) invoke it holds this query's traceId — the
+        # deep-link key into the trace's spans. Empty when tracing is disabled.
+        tracing_cb.last_trace_id = None
         t0 = time.time()
         try:
             # ``graph.invoke`` runs to either END or the
@@ -446,6 +473,8 @@ async def benchmark_model(
                 "ms": ms,
                 "params": json.dumps(sel.params)[:60],
                 "error": "",
+                "thread_id": thread_id,
+                "trace_id": tracing_cb.last_trace_id or "",
             })
         except asyncio.TimeoutError:
             ms = int((time.time() - t0) * 1000)
@@ -460,6 +489,8 @@ async def benchmark_model(
                 "ms": ms,
                 "params": "",
                 "error": "Query timed out after 60s",
+                "thread_id": thread_id,
+                "trace_id": tracing_cb.last_trace_id or "",
             })
         except Exception as e:
             ms = int((time.time() - t0) * 1000)
@@ -475,6 +506,8 @@ async def benchmark_model(
                 "ms": ms,
                 "params": "",
                 "error": str(e)[:60],
+                "thread_id": thread_id,
+                "trace_id": tracing_cb.last_trace_id or "",
             })
 
     return results
@@ -532,6 +565,9 @@ async def main():
     no_think = "--no-think" in argv
     spectrum = "--spectrum" in argv
     quant = "--quant" in argv
+    # OpenSearch shipping is on by default and self-disables when no cluster is
+    # reachable; ``--no-opensearch`` forces JSONL-only (e.g. a purely local run).
+    no_opensearch = "--no-opensearch" in argv
     # ``--runs N`` repeats each model's 14-query benchmark N times. The model
     # stays loaded across repeats (pull + warmup happen once), and one JSONL
     # record is written per repeat so ``--stats`` averages out run-to-run
@@ -560,7 +596,8 @@ async def main():
             continue
         args.append(tok)
     dbg(f"Args: {args}, two_step={two_step}, no_think={no_think}, "
-        f"spectrum={spectrum}, quant={quant}, runs={runs}")
+        f"spectrum={spectrum}, quant={quant}, runs={runs}, "
+        f"no_opensearch={no_opensearch}")
 
     dbg("Loading catalogs...")
     catalog = ModelCatalog()
@@ -653,6 +690,8 @@ async def main():
                     mode="two_step",
                     router_chat_model=chat_model,
                     no_think=no_think,
+                    run_id=run_id,
+                    run_index=run_idx,
                 )
                 c, p, a = print_results(model_name, results, "two_step", model_name)
             else:
@@ -663,6 +702,8 @@ async def main():
                     chat_model,
                     mode="single",
                     no_think=no_think,
+                    run_id=run_id,
+                    run_index=run_idx,
                 )
                 c, p, a = print_results(model_name, results)
 
@@ -688,6 +729,16 @@ async def main():
             with open(results_file, "a") as f:
                 f.write(json.dumps(run_record) + "\n")
             dbg(f"Results saved to {results_file}")
+
+            # Also ship to the dedicated OpenSearch benchmark index, live. The
+            # JSONL is the durable source of truth; OpenSearch is the query/viz
+            # surface. Best-effort by contract (ship_run never raises and latches
+            # off on the first failure), so a run driving a port-forwarded Ollama
+            # with no cluster in reach still writes JSONL and prints results.
+            if not no_opensearch:
+                shipped = ship_run(run_record)
+                if shipped:
+                    dbg(f"Shipped {shipped} query docs to OpenSearch ({OS_ALIAS})")
 
             dbg(f"--- Finished model: {model_name}{run_tag} "
                 f"({c}/{len(results)} routing) ---")

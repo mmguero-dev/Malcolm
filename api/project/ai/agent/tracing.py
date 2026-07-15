@@ -671,6 +671,12 @@ class LangGraphSpanCallbackHandler(BaseCallbackHandler):
         self._tracer = trace.get_tracer(tracer_name)
         self._active: dict[UUID, Any] = {}  # run_id -> (Span, context_token)
         self._lock = threading.Lock()
+        # Hex traceId of the most recently started span. All spans in one graph
+        # invoke share a traceId, so after a synchronous invoke this holds that
+        # invoke's traceId — a cheap way for a caller (e.g. the benchmark harness)
+        # to correlate its result row with the emitted trace. None while tracing
+        # is disabled (the no-op span context is invalid).
+        self.last_trace_id: str | None = None
 
     # --- helpers ---------------------------------------------------------
 
@@ -733,6 +739,10 @@ class LangGraphSpanCallbackHandler(BaseCallbackHandler):
             )
         else:
             span = self._tracer.start_span(name=node_name, attributes=attrs)
+
+        span_ctx = span.get_span_context()
+        if span_ctx is not None and span_ctx.is_valid:
+            self.last_trace_id = _hex_trace_id(span_ctx.trace_id)
 
         with self._lock:
             self._active[run_id] = (span, None)
