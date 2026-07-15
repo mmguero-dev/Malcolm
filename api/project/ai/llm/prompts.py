@@ -6,6 +6,8 @@ what surface the analyst is on, and what fields to use.
 Pure functions -- no singletons. Callers pass in the registries they have.
 """
 
+from project.ai.config.grounding.tier0 import render_tier0_block
+
 
 _SYSTEM_HEADER = """You are Malcolm AI, a UI navigation assistant for the Malcolm network IDS platform.
 
@@ -29,8 +31,6 @@ You MUST NOT:
 _SYSTEM_FOOTER = """
 Time format: use relative times like "now-24h", "now-7d", "now-2y", "now-1M" for from; use "now" for to.
 
-Available dashboards (for topic field): {dashboard_topics}
-
 Rules:
 - Pick exactly ONE tool — ALWAYS prefer a real tool over "unknown"
 - Any query about network traffic, IPs, protocols, dashboards, sessions, alerts, files, or assets is a Malcolm topic — pick a tool
@@ -42,8 +42,6 @@ Rules:
 
 _CONTEXT_FOOTER = """
 Time format: "now-24h", "now-7d", "now-2y", "now-1M" for from; "now" for to.
-
-Available dashboards: {dashboard_topics}
 
 Rules:
 - Pick exactly ONE tool — ALWAYS prefer a real tool over "unknown"
@@ -62,10 +60,6 @@ Rules:
 - LAST RESORT ONLY: if the query is completely unrelated to Malcolm (e.g. "write me a poem"), use tool "unknown" with a reason"""
 
 
-def build_dashboard_topics_str(catalog_summary):
-    return ", ".join(sorted(set(e["title"] for e in catalog_summary)))
-
-
 def render_tool_prompt(dashboard_catalog, command_catalog,
                        ui_context=None, artifacts=None, verb_hint=None,
                        prompt_catalog=None, surface_tools=None, all_tools=None):
@@ -82,7 +76,7 @@ def render_tool_prompt(dashboard_catalog, command_catalog,
         all_tools: All available tool names across surfaces
     """
     catalog_summary = dashboard_catalog.summary()
-    topics = build_dashboard_topics_str(catalog_summary)
+    tier0_block = render_tier0_block()
     artifact_block = _build_artifact_context(artifacts)
 
     current_tool = None
@@ -115,6 +109,7 @@ def render_tool_prompt(dashboard_catalog, command_catalog,
 
         parts = [
             _SYSTEM_HEADER,
+            tier0_block,
             "\n".join(context_lines),
             "",
             dashboard_context,
@@ -130,7 +125,7 @@ def render_tool_prompt(dashboard_catalog, command_catalog,
             ])
         parts.extend([
             hint_block,
-            _CONTEXT_FOOTER.format(dashboard_topics=topics),
+            _CONTEXT_FOOTER,
         ])
         return "\n".join(parts) + artifact_block + verb_block
 
@@ -139,10 +134,11 @@ def render_tool_prompt(dashboard_catalog, command_catalog,
     hint_block = _build_prompt_hints_for_verb(prompt_catalog, verb_hint, command_catalog)
     parts = [
         _SYSTEM_HEADER,
+        tier0_block,
         "Available tools:\n",
         tool_list,
         hint_block,
-        _SYSTEM_FOOTER.format(dashboard_topics=topics),
+        _SYSTEM_FOOTER,
     ]
     return "\n".join(parts) + artifact_block + verb_block
 
