@@ -1,0 +1,48 @@
+# tier0.overrides.yml — HAND-CURATED (not generated).
+#
+# Deep-merges over the generated `tier0.index.yml` at load/build time via
+# `tier0.load_merged_tier0()`. Contract: `TIER0_SCHEMA.md` §4. Two optional
+# top-level keys, both shown below. This file starts minimal-but-valid: no
+# curated content yet, so the merged Tier-0 block equals the generated index
+# (a clean pass-through) until an override or addition is added here.
+#
+# ---------------------------------------------------------------------------
+# overrides:  — UUID-keyed, per-entry refinements. Override value WINS.
+#
+#   * Keyed by a dashboard UUID that ALREADY EXISTS in tier0.index.yml. An
+#     override for an unknown UUID is a HARD ERROR (Tier0MergeError) — overrides
+#     never create entries; use `additions:` for a new one.
+#   * An override may set ONLY these three grantable keys:
+#         hint                — replaces the generated one-line routing hint
+#         tier                — 1 | 2  (promotion to tier 2 is a curated decision)
+#         fields_of_interest  — replaces the generated list WHOLESALE (no union)
+#     Generator-owned title / uuid / area / pointer are NOT grantable; setting
+#     one is a HARD ERROR (fix those upstream in the corpus / *.yml keyspace).
+#
+#   Example (commented — the DNS entry, UUID from tier0.index.yml):
+#
+#   2cf94cd0-ecab-40a5-95a7-8419f3a39cd9:
+#     hint: "DNS — first stop for tunneling, NXDOMAIN spikes, and DGA beaconing."
+#     tier: 2
+#     fields_of_interest: [zeek.dns.query, zeek.dns.answers, dns.host]
+# ---------------------------------------------------------------------------
+overrides:
+
+# ---------------------------------------------------------------------------
+# additions:  — synthetic, DOCLESS capability-areas / entries (no backing
+# dashboard doc). Area-keyed lists; each entry is a TIER0_SCHEMA.md §1 record
+# with `uuid`/`pointer` omitted or null. Appended into the merged index under
+# their area (creating it if new). This is the ONLY sanctioned way to introduce
+# an `area` outside the generated {protocols, ics, files, security, overview}
+# enum — e.g. an "agent-skills-subsumed-into-Tier-0" navigation hint.
+#
+#   Example (commented — a docless query-syntax navigation hint):
+#
+#   query_syntax:
+#     - title: "OpenSearch query syntax"
+#       area: query_syntax
+#       tier: 1
+#       hint: "Filter with field:value, AND/OR/NOT, and now-24h style relative times."
+#       # uuid / pointer omitted — this entry has no backing dashboard.
+# ---------------------------------------------------------------------------
+additions:
