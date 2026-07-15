@@ -1,0 +1,175 @@
+# Reconciliation exception list — vendored corpus vs config/dashboards/*.yml
+#
+# Consumed by api/project/ai/tests/test_grounding_corpus.py. The test asserts,
+# BIDIRECTIONALLY, that the corpus UUID set and the catalog UUID keyspace are
+# equal MINUS these exceptions:
+#
+#     (corpus_uuids - catalog_uuids) - {corpus_only exceptions} == empty
+#     (catalog_uuids - corpus_uuids) - {catalog_only exceptions} == empty
+#
+# So a genuinely NEW drift (an orphan not listed here) fails the test loudly,
+# while the known 85-vs-61 surplus documented below stays green. Do not add a
+# UUID here to silence a failure without understanding it — read the failure's
+# remediation hint first (re-pin, add the dashboard to the catalog, or add a
+# labelled exception here).
+#
+# Derived from the actual reconciliation run at pin
+# mmguero-dev/Malcolm@c155c678 (corpus SHA-256 1dc6843f…): 26 corpus-only + 2
+# catalog-only orphans. See VENDOR.md and CORPUS_CONTRACT.md §4.
+
+version: 1
+
+# ---------------------------------------------------------------------------
+# corpus_only: UUIDs present in dashboards-reference.md but NOT in the catalog
+# keyspace. This is the expected corpus SURPLUS — the catalog tracks a curated
+# subset; the vendored corpus documents the fuller upstream dashboard set.
+# ---------------------------------------------------------------------------
+corpus_only:
+
+  # --- Connection geo/region-map variants (3) --------------------------------
+  # "… (region map)" geo-map sub-views of the Connections dashboards. The
+  # catalog's connection_variants.yml curates 8 low_priority connection
+  # variants; the corpus documents more of them. These three region-map
+  # variants are not standalone saved-object dashboards in the catalog keyspace.
+  - uuid: b9f247c0-3f99-11e9-a58e-8bdedb0915e8
+    title: Connections - Destination - Top Connection Duration (region map)
+    category: region-map-variant
+    reason: region-map geo variant, not a standalone catalog dashboard
+  - uuid: d41fe630-3f98-11e9-a58e-8bdedb0915e8
+    title: Connections - Source - Originator Bytes (region map)
+    category: region-map-variant
+    reason: region-map geo variant, not a standalone catalog dashboard
+  - uuid: ed8a6640-3f98-11e9-a58e-8bdedb0915e8
+    title: Connections - Source - Responder Bytes (region map)
+    category: region-map-variant
+    reason: region-map geo variant, not a standalone catalog dashboard
+
+  # --- Connection byte/duration breakdown sub-views (3) ----------------------
+  # Non-region-map "Connections - <dir> - <metric>" breakdown sub-views the
+  # corpus documents beyond the 8 curated connection_variants.yml entries.
+  - uuid: d4fd6afd-15cb-42bf-8a25-03dd8e59b327
+    title: Connections - Destination - Responder Bytes
+    category: connection-sub-view
+    reason: connection breakdown sub-view, not curated as a standalone catalog dashboard
+  - uuid: e09a4b86-29b5-4256-bb3b-802ac9f90404
+    title: Connections - Source - Top Connection Duration
+    category: connection-sub-view
+    reason: connection breakdown sub-view, not curated as a standalone catalog dashboard
+  - uuid: f394057d-1b16-4174-b994-7045f423a416
+    title: Connections - Source - Sum of Total Bytes
+    category: connection-sub-view
+    reason: connection breakdown sub-view, not curated as a standalone catalog dashboard
+
+  # --- Upstream protocol/log dashboards absent from the curated catalog (20) --
+  # Real dashboards documented in the upstream corpus that the local
+  # config/dashboards/*.yml keyspace does not (yet) track. Adding any of these
+  # to the catalog is the remediation if we want them searchable; until then
+  # they are a documented corpus surplus.
+  - uuid: 024062a6-48d6-498f-a91a-3bf2da3a3cd3
+    title: X.509
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: 03207c00-d07e-11ec-b4a7-d1b4003706b7
+    title: GENISYS
+    category: upstream-not-curated
+    reason: upstream ICS dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: 1cc01ff0-5205-11ec-a62c-7bc80e88f3f0
+    title: OSPF
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: 1fff49f6-0199-4a0f-820b-721aff9ff1f1
+    title: Zeek Weird
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: 2cc56240-e460-11ed-a9d5-9f591c284cb4
+    title: Synchrophasor
+    category: upstream-not-curated
+    reason: upstream ICS dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: 32587740-ef88-11e9-b38a-2db3ee640e88
+    title: Tabular Data Stream - RPC
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: 3a9e3440-75e2-11ef-8138-03748f839a49
+    title: HART-IP
+    category: upstream-not-curated
+    reason: upstream ICS dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: 4a073440-b286-11eb-a4d4-09fa12a6ebd4
+    title: EtherCAT
+    category: upstream-not-curated
+    reason: upstream ICS dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: 4ff567d0-48a6-11f1-9604-d962b9b51f3a
+    title: File Tree
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: 92985909-dc29-4533-9e80-d3182a0ecf1d
+    title: Syslog
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: bed185a0-ef82-11e9-b38a-2db3ee640e88
+    title: Tabular Data Stream
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: c899f8b0-d36b-11ef-b619-17836b3bbf47
+    title: Omron FINS
+    category: upstream-not-curated
+    reason: upstream ICS dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: ca5799a0-56b5-11eb-b749-576de068f8ad
+    title: BSAP
+    category: upstream-not-curated
+    reason: upstream ICS dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: cbf2e4d0-29e8-11f0-862c-2dfee4f08125
+    title: ROC Plus
+    category: upstream-not-curated
+    reason: upstream ICS dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: db51fc00-673b-11f0-8230-37b935257dd0
+    title: ANSI C12.22
+    category: upstream-not-curated
+    reason: upstream ICS dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: e233a570-45d9-11ef-96a6-432365601033
+    title: GE SRTP
+    category: upstream-not-curated
+    reason: upstream ICS dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: ef0f9be0-7d3d-11f0-9ca7-8bfd0076f5c9
+    title: Redis
+    category: upstream-not-curated
+    reason: >-
+      upstream dashboard not in the curated keyspace; note this is a one-char
+      UUID variant of catalog Redis ef0f9be0-…-8bfd0076f5c5 (…c9 vs …c5) — see
+      the catalog_only 'uuid-drift' entry; resolve by aligning the two UUIDs on
+      the next re-pin
+  - uuid: f1f09567-fc7f-450b-a341-19d2f2bb468b
+    title: Zeek Notices
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: fa141950-ef89-11e9-b38a-2db3ee640e88
+    title: Tabular Data Stream - SQL
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+  - uuid: fa477130-2b8a-11ec-a9f2-3911c8571bfd
+    title: STUN
+    category: upstream-not-curated
+    reason: upstream dashboard not present in the curated config/dashboards/*.yml keyspace
+
+# ---------------------------------------------------------------------------
+# catalog_only: UUIDs present in config/dashboards/*.yml but NOT in the corpus.
+# The catalog is authoritative for the UUID keyspace, so these are dashboards
+# the local catalog tracks that the vendored corpus snapshot does not document.
+# ---------------------------------------------------------------------------
+catalog_only:
+
+  - uuid: 7bea79a0-2013-11ec-a1f2-bfc5a90bcc57
+    title: Security Overview
+    category: corpus-missing
+    reason: >-
+      curated catalog dashboard (security.yml) not documented as a top-level
+      entry in the vendored corpus snapshot; corpus has 'ICS/IoT Security
+      Overview' (4a4bde20…, shared) but not this general 'Security Overview'
+
+  - uuid: ef0f9be0-7d3d-11f0-9ca7-8bfd0076f5c5
+    title: Redis
+    category: uuid-drift
+    reason: >-
+      one-character UUID drift — catalog protocols.yml has …f5c5, the corpus
+      documents the same 'Redis' dashboard as …f5c9 (corpus_only above). Likely
+      a transcription drift on one side; align on the next re-pin, then drop
+      both this and the corpus_only Redis exception
