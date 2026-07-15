@@ -42,6 +42,7 @@ never imports ``project`` — it is safe to import from anywhere on ``PYTHONPATH
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import yaml
@@ -215,3 +216,151 @@ def load_merged_tier0(
     for entries in areas.values():
         entries.sort(key=lambda e: (str(e.get("title", "")), str(e.get("uuid") or "")))
     return {"areas": {area: areas[area] for area in sorted(areas)}}
+
+
+# --- Tier-0 nav-block rendering + token budget (M1-I1-05) --------------------
+# The merged Tier-0 index is rendered into an always-loaded, area-grouped nav
+# block that ``project.ai.llm.prompts.render_tool_prompt`` prepends to EVERY
+# routing prompt (both the context and no-context paths), superseding the thin
+# ``{dashboard_topics}`` line. Because the block is static and request-independent
+# it is rendered ONCE and cached at module level (a prompt-cache): the loader
+# re-reads and re-merges the YAML on every call, so caching also avoids that cost
+# per request while keeping the rendered string byte-stable.
+
+# The always-loaded block is a fixed tax on the model's context window, so it is
+# budgeted at 2000 tokens ≈ 12% of the 16k-token context window of the default
+# model (``phi4-q4_K_M``) — leaving headroom for the per-surface tool list, the
+# UI/context block, pre-extracted artifacts, and generation. Enforced at
+# build/CI time via ``assert_tier0_within_budget()``; the real merged block is
+# asserted under this constant by M1-I1-06.
+TIER0_TOKEN_BUDGET = 2000
+
+# Per-entry hints are compacted to this many characters (word-boundary aware) so
+# the full 51-entry block fits the budget. Measured on the real merged block: a
+# full-hint render is ~2180 tokens (OVER budget), while ~100-char hints render at
+# ~1440 tokens (char/4 heuristic) with comfortable headroom — so per-entry hints
+# are kept on every area (no need to drop hints for the largest ``protocols``
+# area). This is the proposal's "area headers always, per-entry hints compacted"
+# budget lever; truncation is deterministic so the cached block stays stable.
+_HINT_MAX_CHARS = 100
+
+_BLOCK_HEADER = (
+    "Malcolm dashboards by capability area (route by dashboard NAME — never a UUID):"
+)
+
+
+class Tier0BudgetError(ValueError):
+    """The always-loaded Tier-0 nav block exceeds ``TIER0_TOKEN_BUDGET``.
+
+    Raised by ``assert_tier0_within_budget`` with an informative message — the
+    actual token count, the budget, the over-budget delta, and the tokenizer
+    used — so a build/CI failure names the remedy (compact the block) rather than
+    reporting a bare size.
+    """
+
+
+def _make_token_counter() -> tuple:
+    """Return ``(count_fn, label)`` for the active tokenizer.
+
+    Prefer ``tiktoken``'s ``cl100k_base`` encoding **only if tiktoken is already
+    importable** in this environment; otherwise fall back to a conservative
+    ``ceil(len(text) / 4)`` character heuristic. tiktoken is intentionally NOT a
+    production dependency of the api image, so the char heuristic is the path
+    production actually takes today — the budget is validated against it.
+    """
+    try:  # pragma: no cover - depends on whether tiktoken is installed
+        import tiktoken
+
+        _enc = tiktoken.get_encoding("cl100k_base")
+        return (lambda text: len(_enc.encode(text))), "tiktoken:cl100k_base"
+    except Exception:
+        return (lambda text: math.ceil(len(text) / 4)), "char-heuristic:ceil(len/4)"
+
+
+_count_tokens, TIER0_TOKENIZER = _make_token_counter()
+
+
+def count_tokens(text: str) -> int:
+    """Token count for ``text`` under the active tokenizer (``TIER0_TOKENIZER``)."""
+    return _count_tokens(text)
+
+
+def _short_hint(hint: str | None, limit: int = _HINT_MAX_CHARS) -> str:
+    """Collapse whitespace and truncate ``hint`` to ``limit`` chars on a word
+    boundary, appending an ellipsis when cut. An empty/absent hint yields ``""``.
+    Pure function of its input, so the rendered block stays deterministic.
+    """
+    text = " ".join((hint or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    space = cut.rfind(" ")
+    if space > limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,.;:—-") + "…"
+
+
+def _render_tier0_block() -> str:
+    """Render the merged Tier-0 index into the area-grouped nav block (uncached).
+
+    One ``## <area>`` header per capability area (loader-sorted, stable), then one
+    line per entry as ``- <dashboard name> — <short hint>``. UUIDs and pointers
+    are NEVER surfaced (resolution-only per ``TIER0_SCHEMA.md``); entries whose
+    hint is absent render as a bare name, and ``additions:`` entries (null
+    uuid/pointer) are tolerated because only ``title``/``hint`` are read.
+    """
+    merged = load_merged_tier0()
+    areas = merged["areas"]  # already area-sorted; entries stably ordered
+    lines: list[str] = [_BLOCK_HEADER, ""]
+    for area in areas:
+        lines.append(f"## {area}")
+        for entry in areas[area]:
+            title = str(entry.get("title", "")).strip()
+            hint = _short_hint(entry.get("hint"))
+            lines.append(f"- {title} — {hint}" if hint else f"- {title}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+_RENDERED_BLOCK: str | None = None
+
+
+def render_tier0_block() -> str:
+    """Return the always-loaded Tier-0 nav block, rendered once and cached.
+
+    The block is static and request-independent (a prompt-cache): the first call
+    renders and memoizes it at module level; every later call returns the cached
+    string. ``render_tool_prompt`` injects the return immediately after
+    ``_SYSTEM_HEADER`` on both the context and no-context paths.
+    """
+    global _RENDERED_BLOCK
+    if _RENDERED_BLOCK is None:
+        _RENDERED_BLOCK = _render_tier0_block()
+    return _RENDERED_BLOCK
+
+
+def tier0_block_token_count() -> int:
+    """Token count of the rendered Tier-0 block under the active tokenizer."""
+    return count_tokens(render_tier0_block())
+
+
+def assert_tier0_within_budget(text: str | None = None) -> int:
+    """Assert the Tier-0 nav block fits ``TIER0_TOKEN_BUDGET``; return its count.
+
+    With no argument this checks the real rendered block — the build/CI guard on
+    the always-loaded prompt tax. A ``text`` may be passed to check an arbitrary
+    block (M1-I1-06 uses this to feed a synthetic over-budget block). Raises
+    ``Tier0BudgetError`` — carrying the actual count, the budget, the delta, and
+    the tokenizer — when the block is over budget.
+    """
+    block = render_tier0_block() if text is None else text
+    count = count_tokens(block)
+    if count > TIER0_TOKEN_BUDGET:
+        raise Tier0BudgetError(
+            f"Tier-0 nav block is {count} tokens, over the TIER0_TOKEN_BUDGET of "
+            f"{TIER0_TOKEN_BUDGET} by {count - TIER0_TOKEN_BUDGET} "
+            f"(tokenizer={TIER0_TOKENIZER}). This block is prepended to EVERY "
+            f"routing prompt — compact it (shorten per-entry hints, or drop hints "
+            f"for the largest area and keep the area header + names only)."
+        )
+    return count
