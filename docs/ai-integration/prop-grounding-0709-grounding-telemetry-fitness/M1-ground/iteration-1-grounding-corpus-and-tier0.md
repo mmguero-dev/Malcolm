@@ -43,6 +43,50 @@ This iteration realizes proposal `prop-grounding-0709/P1` (Grounding corpus & Ti
 - **cisagov/Malcolm#964 (`llm-doc`) is NOT a blocking prerequisite.** Per the **OQ-004 resolution (2026-07-13, rcooley)**, Seth's `llm-doc` LLM-readable corpus is **vendored into this repo at a pinned upstream commit** (`M1-I1-07`). The cross-fork tie is therefore a **periodic refresh + UUID-reconciliation concern**, not a schedule dependency: M1 (and M2) execute against the vendored snapshot on their own timeline, and re-pin when upstream hardens. The vendored corpus is the **content** source-of-truth (Tier-1/Tier-2 text, and the M2 corpus-fitness gold set); `config/dashboards/*.yml` remains the **UUID keyspace** and the reconciliation cross-check.
 - **All Iteration-1 open questions are resolved** — OQ-003 (Tier-0 area grouping: reuse the `config/dashboards/*.yml` file split, zero new taxonomy) and OQ-004 (corpus source-of-truth: vendor `llm-doc` at a pinned commit; refresh + UUID reconciliation) were both decided on 2026-07-13 by rcooley. No issue in this iteration carries an open OQ; the two decisions are folded into `M1-I1-01`, `M1-I1-02`, `M1-I1-03`, and `M1-I1-07`. (`M1-I1-02` was added to this list on 2026-07-14: OQ-003's *Impact on issues* had always named it — the `area` field's allowed values are exactly the `config/dashboards/*.yml` basenames — but the clarification had only been written into `M1-I1-03`, leaving the schema issue that must *define* `area` without it. The round-2 re-review caught the omission.)
 
+## Execution corrections (2026-07-15) — BINDING on M1-I1-01, M1-I1-03, M1-I1-07
+
+Folded in at execution kickoff after resolving the round-2 reviews' highest risk (the
+`llm-doc` reachability/pin gate). Recorded authoritatively in
+`docs/ai-integration/proposals/prop-grounding-0709/supersession-patches.md` **Patch 5**.
+These override the pre-execution assumptions in the issues below wherever they conflict.
+
+- **Corpus source (concrete pin).** The `llm-doc` LLM-readable corpus lives **now** on a
+  coworker's dev fork: **`github.com/mmguero-dev/Malcolm`, branch `llm-doc`, pinned at
+  commit `c155c6782e792e1ed3b05c78eaecd15678be8744`** (verified reachable 2026-07-15 via
+  `gh --hostname github.com`). This **supersedes the plan's assumed `cisagov/Malcolm#964`
+  source** throughout M1-I1-01/03/07: `#964` remains the *eventual* upstream home and the
+  refresh target, but the vendored snapshot is pinned from `mmguero-dev@llm-doc` until
+  #964 lands. OQ-004's "vendor at a pinned commit" property is satisfied by this pin; the
+  access coupling the reviews flagged (Risk 1) is **resolved**.
+- **Corpus artifact = a single file, not a directory.** The corpus is one markdown file,
+  **`docs/dashboards-reference.md`** (~96 KB, ~2960 lines), **not** a tree of per-dashboard
+  files. Vendor it to a single path: `api/project/ai/config/grounding/corpus/dashboards-reference.md`.
+- **Document shape (authoritative for the M1-I1-01 contract and the M1-I1-03 parser).**
+  Verified against the file at the pin:
+  - Three capability groupings as `##` headers — `## General Network Logs`,
+    `## Common Protocols`, `## ICS/IoT Protocols` — plus `## Common Fields` and
+    `## Table of Contents` (both **skipped** by the generator).
+  - Each dashboard is an `### <Title>` section whose **first bullet** is
+    `* ID: [<uuid>](#/dashboard/<uuid>)` — **the UUID is inline** (85 present), followed by
+    a prose description paragraph, a `#### Visualizations` bullet list (panel names), and a
+    `#### Fields` bullet list (fields of interest).
+  - Schema mapping: `title` ← the `###` header; `uuid` ← the inline `* ID:` bullet;
+    `pointer` ← the GitHub-style `#<slugified-title>` anchor; `hint` ← the first sentence of
+    the description; `fields_of_interest` ← the `#### Fields` list. Tier-1 concise =
+    title/uuid/viz-list/fields; Tier-2 detail = the description prose + `#### Visualizations`.
+  - The corpus keys entries by **name-anchor**, but carries the **UUID inline**, so the
+    UUID join to `config/dashboards/*.yml` (M1-I1-03 grouping, M1-I1-07 reconciliation) is
+    feasible exactly as planned. The proposal's "stable frontmatter" phrasing does not
+    apply — there is no YAML frontmatter; the stable anchor is the `### <Title>` heading +
+    inline `* ID:` bullet. M1-I1-01's contract must describe *this* shape.
+- **Expect UUID drift (this is why the check is bidirectional).** 85 corpus UUIDs vs 61 in
+  `config/dashboards/*.yml`; the surplus is region-map / variant entries (e.g. the many
+  "Connections - … (region map)" sections). M1-I1-07's bidirectional reconciliation reports
+  the orphans on each side; the remediation is a documented exception list, not a hard stop.
+- **VENDOR.md records SHA + content-hash** (reviews Risk 2 / Rec 3): a dev-fork branch can be
+  force-pushed, so pin the upstream commit **and** a content hash of the vendored file, so an
+  upstream rewrite is detected as *changed content* rather than a *missing ref*.
+
 ## Issues
 
 ### M1-I1-01: Vendored-corpus contract (vendor path, provenance pin, document shape, consumer contract)
@@ -53,7 +97,7 @@ This iteration realizes proposal `prop-grounding-0709/P1` (Grounding corpus & Ti
 - **Blocks:** M1-I1-03, M1-I1-07
 - **Blocked by:** none
 - **Open Questions:** none
-- **Notes:** **OQ-004 resolved 2026-07-13 (rcooley): vendor the `llm-doc` corpus into this repo at a pinned upstream commit, with a documented refresh + UUID-reconciliation procedure against cisagov/Malcolm#964.** The cross-fork tie is therefore **refresh-based, not blocking** — this issue no longer negotiates a cross-fork contract or an in-repo-catalog-first fallback; it specifies the shape of the thing we now own a snapshot of. Anchors: proposal P1.1 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L195-L201`; cross-cutting `llm-doc` corpus-contract row `…:L163`; UUID-keyed catalog that remains the keyspace + cross-check `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/dashboards/catalog.py:L27-L37`. The cross-fork risk row (`…:L468`) is downgraded accordingly: staleness, not schedule coupling.
+- **Notes:** **OQ-004 resolved 2026-07-13 (rcooley): vendor the `llm-doc` corpus into this repo at a pinned upstream commit, with a documented refresh + UUID-reconciliation procedure against cisagov/Malcolm#964.** The cross-fork tie is therefore **refresh-based, not blocking** — this issue no longer negotiates a cross-fork contract or an in-repo-catalog-first fallback; it specifies the shape of the thing we now own a snapshot of. Anchors: proposal P1.1 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L195-L201`; cross-cutting `llm-doc` corpus-contract row `…:L163`; UUID-keyed catalog that remains the keyspace + cross-check `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/dashboards/catalog.py:L27-L37`. The cross-fork risk row (`…:L468`) is downgraded accordingly: staleness, not schedule coupling. **Execution corrections (2026-07-15, BINDING — see the Execution-corrections block above):** the concrete pin is `github.com/mmguero-dev/Malcolm@llm-doc c155c6782e792e1ed3b05c78eaecd15678be8744` (not `cisagov#964`); the artifact is the **single file `docs/dashboards-reference.md`** (not a directory of per-dashboard files); and the "document shape" clause (3) must describe the **actual** shape — `### <Title>` sections with an inline `* ID: [<uuid>]` first bullet, a description paragraph, `#### Visualizations`, and `#### Fields` — there is **no YAML frontmatter**, so drop the "stable frontmatter" phrasing and anchor stability to the `### <Title>` heading + inline `* ID:` bullet. `VENDOR.md` records SHA + content-hash.
 
 ### M1-I1-02: Tier-0 entry schema & override-file contract
 
@@ -73,7 +117,7 @@ This iteration realizes proposal `prop-grounding-0709/P1` (Grounding corpus & Ti
 - **Blocks:** M1-I1-04, M1-I1-06
 - **Blocked by:** M1-I1-01, M1-I1-02, M1-I1-07
 - **Open Questions:** none
-- **Notes:** **OQ-003 resolved 2026-07-13 (rcooley): reuse the `config/dashboards/*.yml` file split for capability-area grouping.** **OQ-004 resolved 2026-07-13 (rcooley): the vendored `llm-doc` corpus (pinned commit) is the content source-of-truth, so it is the parse target; `config/dashboards/*.yml` is the UUID keyspace.** Both decisions are now baked into the description above (content from the corpus, taxonomy + UUID keyspace from the `*.yml` split) — hence `M1-I1-07` (the vendoring + reconciliation) blocks this issue instead of an open OQ. Reuse the glob idiom `_discover_dashboards` `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/dashboards/catalog.py:L42-L49` to derive the area split. Generator + generated/curated split spec: proposal P1.2 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L204-L214`. Determinism is asserted by `M1-I1-06`.
+- **Notes:** **OQ-003 resolved 2026-07-13 (rcooley): reuse the `config/dashboards/*.yml` file split for capability-area grouping.** **OQ-004 resolved 2026-07-13 (rcooley): the vendored `llm-doc` corpus (pinned commit) is the content source-of-truth, so it is the parse target; `config/dashboards/*.yml` is the UUID keyspace.** Both decisions are now baked into the description above (content from the corpus, taxonomy + UUID keyspace from the `*.yml` split) — hence `M1-I1-07` (the vendoring + reconciliation) blocks this issue instead of an open OQ. Reuse the glob idiom `_discover_dashboards` `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/dashboards/catalog.py:L42-L49` to derive the area split. Generator + generated/curated split spec: proposal P1.2 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L204-L214`. Determinism is asserted by `M1-I1-06`. **Execution correction (2026-07-15, see the Execution-corrections block above):** the parse target is the single vendored file `api/project/ai/config/grounding/corpus/dashboards-reference.md` (not a corpus directory); parse it by markdown-AST over `### <Title>` sections with the inline `* ID:` bullet, `#### Visualizations`, and `#### Fields`. **Engineer determinism explicitly (review Rec 5):** emit YAML with a fixed key order, block style (`default_flow_style=False`), `sort_keys` pinned, anchors/aliases suppressed, and a trailing newline, so the byte-identical guarantee is built rather than incidental — otherwise `M1-I1-06`'s determinism assertion will flap. **Area edge-case policy (consumed from `M1-I1-02`, review Rec 2):** exclude the 8 `low_priority: true` `connection_variants.yml` entries from Tier-0 (the catalog already tracks `low_priority_ids` at `catalog.py:L33-L34`), and fold `opensearch.yml`'s 2 "Overview"-class dashboards into a generic/overview area; `protocols` legitimately holds 36 of 61, so lean on the proposal's compaction lever (`…:L473`) for that area's per-entry hints.
 
 ### M1-I1-04: Tier-0 override merge & precedence (`tier0.overrides.yml`)
 
@@ -93,7 +137,7 @@ This iteration realizes proposal `prop-grounding-0709/P1` (Grounding corpus & Ti
 - **Blocks:** M1-I1-06
 - **Blocked by:** M1-I1-04
 - **Open Questions:** none
-- **Notes:** Injection points and the resolution-only rule verified in place: `_SYSTEM_HEADER` `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/llm/prompts.py:L10-L27`, `{dashboard_topics}` at `…:L32` and `…:L46`, resolution-only at `…:L39`, `render_tool_prompt` + no-context path `…:L69-L147`. `system_text` assembly `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/safety.py:L641`. Token-budget assertion is net-new (no token accounting exists — see cross-cutting prompt-surface row `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L165` and the always-loaded-budget risk row `…:L473`). Proposal P1.3: `…:L217-L224`.
+- **Notes:** Injection points and the resolution-only rule verified in place: `_SYSTEM_HEADER` `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/llm/prompts.py:L10-L27`, `{dashboard_topics}` at `…:L32` and `…:L46`, resolution-only at `…:L39`, `render_tool_prompt` + no-context path `…:L69-L147`. `system_text` assembly `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/safety.py:L641`. Token-budget assertion is net-new (no token accounting exists — see cross-cutting prompt-surface row `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L165` and the always-loaded-budget risk row `…:L473`). Proposal P1.3: `…:L217-L224`. **Pin the budget source (review Rec 4):** define the budget as a **named module constant `TIER0_TOKEN_BUDGET = 2000`** (≈12% of the 16k context window of the default model `phi4-q4_K_M`, leaving headroom for the tool list, UI context, and generation) with the derivation documented inline; **tokenizer** = `tiktoken` `cl100k_base` if it is already importable in the api image, else a conservative `ceil(len(text)/4)` char heuristic — record which was used. `M1-I1-06` asserts the real merged Tier-0 block is under this constant and that a synthetic over-budget block trips the assertion informatively. The `2000` value is confirmable against the real corpus during this issue; treat it as a documented default, not a magic number.
 
 ### M1-I1-06: Tier-0 test suite (determinism, override precedence, budget)
 
@@ -103,7 +147,7 @@ This iteration realizes proposal `prop-grounding-0709/P1` (Grounding corpus & Ti
 - **Blocks:** none
 - **Blocked by:** M1-I1-03, M1-I1-04, M1-I1-05
 - **Open Questions:** none
-- **Notes:** Directly validates the outputs of `M1-I1-03`/`04`/`05`. Deliverable list: proposal P1 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L228-L231`. Determinism + prompt-cache rationale ties to the always-loaded-budget risk `…:L473`. The corpus-side reconciliation check lives with the vendoring (`M1-I1-07`), not here — this suite guards the Tier-0 artifacts, that one guards the corpus snapshot.
+- **Notes:** Directly validates the outputs of `M1-I1-03`/`04`/`05`. Deliverable list: proposal P1 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L228-L231`. Determinism + prompt-cache rationale ties to the always-loaded-budget risk `…:L473`. The corpus-side reconciliation check lives with the vendoring (`M1-I1-07`), not here — this suite guards the Tier-0 artifacts, that one guards the corpus snapshot. **Fold in (review Rec 6):** add a **freshness assertion** — the committed `tier0.index.yml` byte-equals a fresh regeneration from the vendored corpus (catches a hand-edit or a stale check-in), which is the executable form of the "GENERATED — DO NOT EDIT" header. State that this suite runs under the existing pytest CI (it is not a local-only guard).
 
 ### M1-I1-07: Corpus vendoring + UUID reconciliation
 
@@ -113,4 +157,4 @@ This iteration realizes proposal `prop-grounding-0709/P1` (Grounding corpus & Ti
 - **Blocks:** M1-I1-03; M1-I2-03 (cross-iteration — Iteration 2 grounding-corpus ingest)
 - **Blocked by:** M1-I1-01
 - **Open Questions:** none
-- **Notes:** Net-new issue from the **OQ-004 resolution (2026-07-13, rcooley)**: vendor the `llm-doc` corpus in-repo at a pinned upstream commit, with a documented refresh + UUID-reconciliation procedure against cisagov/Malcolm#964. Division of authority set by that resolution and by OQ-003 (resolved same day): the **vendored corpus is the content source-of-truth** (Tier-1/Tier-2 text; also the M2 corpus-fitness gold set — `M2-I1-01`), while **`config/dashboards/*.yml` is the UUID keyspace** and supplies the Tier-0 capability-area taxonomy — which is exactly why the reconciliation check is bidirectional. Contract/path/provenance shape comes from `M1-I1-01` (hence the block). Cross-check target: UUID-keyed catalog loader `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/dashboards/catalog.py:L27-L49`. Corpus-contract row: proposal `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L163`; cross-fork risk row now downgraded to staleness `…:L468`. Iteration 2's `M1-I2-03` records this dependency in prose (its UUID keyspace is fixed by the Iteration-1 corpus contract); the edge is cross-iteration and does not participate in this iteration's Blocks/Blocked-by symmetry.
+- **Notes:** Net-new issue from the **OQ-004 resolution (2026-07-13, rcooley)**: vendor the `llm-doc` corpus in-repo at a pinned upstream commit, with a documented refresh + UUID-reconciliation procedure against cisagov/Malcolm#964. Division of authority set by that resolution and by OQ-003 (resolved same day): the **vendored corpus is the content source-of-truth** (Tier-1/Tier-2 text; also the M2 corpus-fitness gold set — `M2-I1-01`), while **`config/dashboards/*.yml` is the UUID keyspace** and supplies the Tier-0 capability-area taxonomy — which is exactly why the reconciliation check is bidirectional. Contract/path/provenance shape comes from `M1-I1-01` (hence the block). Cross-check target: UUID-keyed catalog loader `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/dashboards/catalog.py:L27-L49`. Corpus-contract row: proposal `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L163`; cross-fork risk row now downgraded to staleness `…:L468`. Iteration 2's `M1-I2-03` records this dependency in prose (its UUID keyspace is fixed by the Iteration-1 corpus contract); the edge is cross-iteration and does not participate in this iteration's Blocks/Blocked-by symmetry. **Execution corrections (2026-07-15, see the Execution-corrections block above):** vendor source = `github.com/mmguero-dev/Malcolm@llm-doc` pinned at `c155c6782e792e1ed3b05c78eaecd15678be8744` (supersedes `cisagov/Malcolm#964` as the *current* source; #964 stays the refresh target); the snapshot is the single file `dashboards-reference.md`; `VENDOR.md` records the upstream **SHA + a content-hash** of the vendored file (review Rec 3); and the reconciliation check runs under the existing pytest CI (review Rec 6 — "runnable in CI" made explicit). Expect the 85-vs-61 UUID drift to surface region-map/variant orphans; ship the initial documented exception list rather than failing the first run.

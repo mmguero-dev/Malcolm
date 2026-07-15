@@ -37,7 +37,7 @@ grounding-RAG / telemetry / model-fitness subsystem area. The Phase-1 label scan
 | `telemetry` | `malcolm_ai_telemetry-*` index, producer drain, telemetry dashboards |
 | `model-fitness` | Model × quant × hardware matrix, quant metadata, benchmarking |
 | `llm` | Embedder choice, Ollama, model-card schema |
-| `corpus-contract` | Cross-fork `llm-doc` / cisagov#964 ingest contract |
+| `corpus-contract` | Vendored, in-tree, pinned `llm-doc` corpus contract + refresh/reconciliation (source pinned at `mmguero-dev/Malcolm@llm-doc`; `cisagov#964` is the eventual upstream) |
 
 ## Notes
 

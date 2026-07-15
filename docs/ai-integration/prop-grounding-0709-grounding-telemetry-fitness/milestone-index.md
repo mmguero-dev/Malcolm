@@ -195,3 +195,23 @@ carries an open blocking OQ; no risk-acceptance override was needed.
      **M1-I2-05** now owns both; **M1-I2-06** case (3) asserts audit-wrap coverage.
 
   **Next: begin execution at M1-I1 (Phase 8 tracker export remains `plan-tree-only`/deferred).**
+- **2026-07-15 (M1 execution kickoff — M1-I1)** — Execution of **M1-I1** started under the
+  `multi-agent-iteration-execution` SOP v1.3; integration branch `prop-grounding-0709/M1-I1`
+  created off `langchain-poc @ 6c8abc60`. Before fan-out, the round-2 reviews' highest risk
+  was resolved and the residual recommendations folded into the iteration file as an
+  **"Execution corrections (2026-07-15)"** block (BINDING over the pre-execution issue text):
+  1. **Corpus source pinned + risk 1 cleared.** The `llm-doc` corpus was not reachable as
+     `cisagov/Malcolm#964` from this clone (the reviews' top execution-gating risk). It is
+     pinned instead from **`github.com/mmguero-dev/Malcolm@llm-doc`
+     `c155c6782e792e1ed3b05c78eaecd15678be8744`** (coworker dev fork; `#964` stays the refresh
+     target). Recorded as **supersession Patch 5**.
+  2. **Corpus is a single file** `docs/dashboards-reference.md` (~96 KB) with `### <Title>` +
+     inline `* ID:` UUID + `#### Visualizations` + `#### Fields` — not a per-dashboard
+     directory. M1-I1-01 contract and M1-I1-03 parser retargeted accordingly; `VENDOR.md`
+     records SHA + content-hash (review Rec 3).
+  3. **Carried review recs folded**: token-budget constant/tokenizer named in M1-I1-05
+     (Rec 4); YAML determinism engineered + area edge-case policy stated in M1-I1-03 (Recs 5, 2);
+     "in CI" + freshness assertion in M1-I1-06/07 (Rec 6); `labels.md` `corpus-contract`
+     definition refreshed (Rec 8). Recs 1 (area field → M1-I1-02) and 2's schema half were
+     already folded during the 2026-07-14 review-loop closure. **M1-I1 execution is now
+     underway; the milestone table's planning Status stays `ready` (terminal for planning).**

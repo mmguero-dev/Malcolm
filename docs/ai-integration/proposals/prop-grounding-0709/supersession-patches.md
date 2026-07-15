@@ -80,6 +80,44 @@ this proposal.
 
 ---
 
+## Patch 5: corpus source-of-truth pin (execution correction, 2026-07-15)
+
+**Context**: recorded at M1-I1 execution kickoff, superseding an *assumption* in the M1-I1
+iteration plan (not the stable proposal body). The round-2 iteration reviews flagged as the
+highest execution risk that `M1-I1-07` must pin the `llm-doc` corpus but no such ref was
+reachable from this clone, and it sits on the critical path (Risk 1 / Rec 3).
+
+**Affected planning artifacts**:
+`docs/ai-integration/prop-grounding-0709-grounding-telemetry-fitness/M1-ground/iteration-1-grounding-corpus-and-tier0.md`
+(issues `M1-I1-01`, `M1-I1-03`, `M1-I1-07`) and `labels.md` (`corpus-contract` definition).
+
+**Action / resolution** (folded into the iteration file's "Execution corrections (2026-07-15)"
+block, which is BINDING over the pre-execution issue text where they conflict):
+
+- **Source pin**: the `llm-doc` corpus is vendored from **`github.com/mmguero-dev/Malcolm`,
+  branch `llm-doc`, commit `c155c6782e792e1ed3b05c78eaecd15678be8744`** (a coworker's dev
+  fork, verified reachable 2026-07-15). This **supersedes the plan's assumed
+  `cisagov/Malcolm#964`** as the *current* source; `#964` remains the eventual upstream home
+  and the refresh target. OQ-004's "vendor at a pinned commit" property is satisfied.
+- **Artifact shape**: the corpus is a **single file** `docs/dashboards-reference.md`
+  (~96 KB), not a directory of per-dashboard files. Vendored to
+  `api/project/ai/config/grounding/corpus/dashboards-reference.md`.
+- **Document shape**: `### <Title>` sections, inline `* ID: [<uuid>](#/dashboard/<uuid>)`
+  first bullet (UUID inline, 85 present), description prose, `#### Visualizations`,
+  `#### Fields`. No YAML frontmatter (the plan's "stable frontmatter" phrasing does not
+  apply). UUID join to `config/dashboards/*.yml` is feasible as planned.
+- **Provenance hardening** (review Rec 3 / Risk 2): `VENDOR.md` records the upstream **SHA
+  and a content-hash**, since a dev-fork branch can be force-pushed.
+- **Expected drift**: 85 corpus UUIDs vs 61 catalog UUIDs; the surplus is region-map/variant
+  entries. `M1-I1-07`'s bidirectional reconciliation surfaces the orphans → documented
+  exception list, not a hard stop.
+
+**Land via**: the `prop-grounding-0709/M1-I1` integration branch (execution-time correction;
+the stable proposal body is unchanged — OQ-004 always said "vendor at a pinned commit", only
+the concrete upstream ref is newly known).
+
+---
+
 ## Confirmation (informational — no edit to a stable sibling)
 
 **`prop-dspy-route-0709`** cross-cutting row "Routing telemetry index
