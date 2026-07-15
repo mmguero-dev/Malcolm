@@ -5,7 +5,7 @@ permalink: prop-dspy-route-0709/planning/milestone-index
 sop-version: 1.3
 initiative: prop-dspy-route-0709-dspy-optimized-routing
 proposal: docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md
-last-updated: 2026-07-09T22:15
+last-updated: 2026-07-15
 ---
 
 # Milestone Index — DSPy-Optimized Routing (prop-dspy-route-0709)
@@ -109,3 +109,20 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
   **All four milestones are now `ready` — the plan is execution-ready.** No overrides
   fabricated. **Next: Phase 8 (tracker export — currently `plan-tree-only`, deferred) OR
   begin execution at M1-I1.**
+- **2026-07-15 (M1-I1 EXECUTED)** — Iteration **M1-I1 (eval corpus + scoring)** executed via
+  the multi-agent-iteration-execution SOP v1.3 (full-ceremony worktrees), integration branch
+  `prop-dspy-route-0709/M1-I1` off `langchain-poc@21567b91`. All 6 issues landed as `--no-ff`
+  merges in 3 rounds (R1 `01` → R2 `02`∥`05`∥`06` → R3 `03`∥`04`). Delivered
+  `api/project/ai/tests/eval/`: versioned `CorpusRecord` schema + import-light `load_corpus()`,
+  a **205-record** stratified corpus (`seed`+`core`+`adversarial`; 32 per safe routing target,
+  45 `unknown`, 40/40/20 split), the frozen `param_score` partial-credit scorer, the
+  taxonomy+labeling guideline, and a hermetic integrity gate. **Full eval suite: 50 passed
+  (10 loader + 30 scorer + 10 integrity).** Reasons executed **ahead of Phase-8 export**: M1-I1
+  is the shared linchpin — the sibling `prop-grounding-0709` M2 (corpus-fitness eval + model-fitness
+  matrix) **consumes** this corpus + scorer. Two ratified deviations: (i) **`param_score` wired
+  ADDITIVELY** into `benchmark_models.py` (not the spec's destructive "replace `has_params`") to
+  preserve the post-plan `malcolm_ai_benchmarks-routing-*` index (ADR-008) — supersession-patch
+  candidate; (ii) operator-side cross-cutting fix updating 4 M1-I1-01 loader tests that over-fit the
+  seed-only state. Integration branch tip carries the work; **Phase-5 fast-forward into
+  `langchain-poc` pending operator go-ahead.** M1-I2 (CI floor gate + adversarial suite) is now
+  unblocked. Details: the per-issue Execution-outcome bullets in `M1-measure/iteration-1-eval-corpus-and-scoring.md`.
