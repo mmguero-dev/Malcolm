@@ -78,6 +78,29 @@ rule.
 
 ---
 
+## Execution notes — M1-I1 (2026-07-15): considered-but-not-supersession
+
+A few M1-I1 execution deviations were considered as supersession candidates and
+dispositioned as **internal execution artifacts** (recorded in the iteration file's
+execution-outcome bullets + commit messages), NOT proposal-text supersessions:
+
+- **M1-I1-01 loader tests updated for the filled corpus** (commit `3252efd6`). Four
+  loader tests asserted seed-only invariants (exact arkime/netbox query sets, all-seed
+  `split=train`, all-seed `expected_params={}`) that M1-I1-03 intentionally superseded by
+  filling/backfilling/rebalancing the corpus. The operator relaxed them to test loader
+  mechanics (filter predicate holds; frozen seed queries remain a subset). Internal test
+  maintenance within the iteration — no divergence from proposal/plan text.
+- **`opensearch_dashboards:open` `topic` param** (M1-I1-02 guideline). The labeling
+  guideline documents `topic` (dashboard name) as scored `expected_params` ground truth,
+  an enrichment beyond the iteration note's simplified "filters+time" shape, grounded in
+  the manifest + routing prompt. A ground-truth-labeling decision, captured in the
+  M1-I1-02 execution bullet.
+- **`load_corpus` gained an `expected_tool` filter** and `KNOWN_TOOLS` includes the
+  destructive `arkime:export` (M1-I1-01). Loader-API refinements the proposal does not
+  constrain.
+
+---
+
 ## Note — no substrate supersession
 
 `prop-langgraph-0513` (the substrate owner) is **not** superseded by this proposal:
