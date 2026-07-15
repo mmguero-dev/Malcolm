@@ -215,3 +215,24 @@ carries an open blocking OQ; no risk-acceptance override was needed.
      definition refreshed (Rec 8). Recs 1 (area field → M1-I1-02) and 2's schema half were
      already folded during the 2026-07-14 review-loop closure. **M1-I1 execution is now
      underway; the milestone table's planning Status stays `ready` (terminal for planning).**
+- **2026-07-15 (M1-I1 EXECUTED — all 7 issues merged)** — Iteration M1-I1
+  (grounding-corpus-and-tier0) executed end-to-end on integration branch
+  `prop-grounding-0709/M1-I1` (21 commits ahead of `langchain-poc @ 6c8abc60`, unpushed).
+  Rounds: **R1** `M1-I1-01` (`CORPUS_CONTRACT.md`) ∥ `M1-I1-02` (`TIER0_SCHEMA.md`); **R2**
+  `M1-I1-07` (vendored `dashboards-reference.md` @ SHA `1dc6843f…` + `VENDOR.md` + refresh
+  script + bidirectional reconciliation, 4 tests); **R3** `M1-I1-03` (`gen_tier0.py` +
+  deterministic `tier0.index.yml`, **51 entries**); **R4** `M1-I1-04` (`tier0.py`
+  loader/deep-merge + `tier0.overrides.yml`); **R5** `M1-I1-05` (Tier-0 block injected into
+  `render_tool_prompt` both paths, **1437-token** always-loaded block < `TIER0_TOKEN_BUDGET`
+  2000, `{dashboard_topics}` retired); **R6** `M1-I1-06` (acceptance-gate suite, 13 tests).
+  **Acceptance gate PASS** — operator independently re-verified: vendored-corpus SHA match,
+  generator determinism + freshness, override precedence, budget, both-path injection,
+  UUID-resolution-only; full host-runnable AI suite **209 passed / 19 skipped / 4 pre-existing
+  dep-missing collection errors** (unrelated). Each issue has an inline Execution-outcome
+  bullet. Pre-execution corrections folded as supersession **Patch 5** (corpus source
+  `cisagov#964` → `mmguero-dev/Malcolm@llm-doc c155c678`). **Deferred to container/CI:** the
+  full-stack agent/safety test run (needs langchain 1.x + mcp + pydantic); host-side the
+  Tier-0 path is fully hermetic-tested. **Two upstream data issues surfaced** (Redis dashboard
+  one-char UUID drift; 'Security Overview' catalog↔corpus gap) — absorbed as documented
+  reconciliation exceptions, flagged for the next corpus re-pin. **Next: M1-I2 (tiered
+  retrieval over OpenSearch).**
