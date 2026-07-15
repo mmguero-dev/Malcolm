@@ -40,6 +40,44 @@ the same commit as the proposal.
 
 ---
 
+## Patch 2: M1-I1-05 `param_score` — additive stopgap → clean replace (execution-time, 2026-07-15)
+
+**Affected**: iteration spec `M1-measure/iteration-1-eval-corpus-and-scoring.md` issue
+**M1-I1-05** ("Replace the benchmark's boolean `has_params` with a field/value-aware
+`param_score`") and proposal **P1.3 (T3)**.
+
+**Context**: the M1-I1-05 spec + its code anchors were authored `@4290f3e9`. Between
+planning and execution, the **benchmark-observability** work (2026-07-14, **ADR-008**)
+landed a dedicated `malcolm_ai_benchmarks-routing-*` OpenSearch index shipping a
+run-level **integer** `param_score` + per-query boolean `has_params`, with an HTML
+report + OSD dashboards reading those fields. The spec's literal "replace `has_params`"
+therefore intersected a mapping/report/dashboard surface that did not exist at
+planning time.
+
+**Resolution** (decider: rcooley, 2026-07-15): executed as a **CLEAN REPLACE**. An
+initial additive stopgap (commit `50c9282c` — kept `has_params` + the integer count to
+avoid disturbing the index) was superseded within the same iteration (commit
+`875597b3`) once the operator confirmed the dev index is disposable. `param_score` is
+now THE param metric: the seed's backfilled `expected_params` (11/14 non-empty, from
+M1-I1-03) are threaded into the 14-query run and graded by the field/value-aware
+scorer; boolean `has_params` and the integer run-level count are **dropped**; run-level
+`param_score` is a **float** sum of per-query partial credit (X/14, parallel to
+`route_score`). OpenSearch mapping bumped to `_meta.mapping_version: 2` (per-query
+`param_score` float; `run_param_score` integer→float). **Deferred operator step:** the
+disposable `malcolm_ai_benchmarks-routing-*` dev index must be dropped +
+`--recreate`-backfilled and the dashboards pack re-imported before the next benchmark
+run (incompatible in-place mapping change).
+
+**Land via**: landed on integration branch `prop-dspy-route-0709/M1-I1` (additive
+`50c9282c` → clean-replace `875597b3`), mirrored in the M1-I1-05 execution-outcome
+bullet in the iteration file. Recorded here as the durable "why the spec text and the
+landed reality diverge" trail per the multi-agent-execution SOP Phase-2 cross-cutting-fix
+rule.
+
+**Status**: [x] **applied** 2026-07-15.
+
+---
+
 ## Note — no substrate supersession
 
 `prop-langgraph-0513` (the substrate owner) is **not** superseded by this proposal:
