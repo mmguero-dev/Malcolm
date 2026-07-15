@@ -49,8 +49,17 @@ DASH_ID = f"{NS}-dashboard"            # routing dashboard
 OVERVIEW_ID = f"{NS}-overview"         # cross-benchmark overview
 SEARCH_ID = f"{NS}-search"            # per-query saved search (clickable cross-links)
 
-# OpenSearch mapping type -> Dashboards field type
-_TYPE = {"keyword": "string", "boolean": "boolean", "integer": "number", "date": "date"}
+# OpenSearch mapping type -> Dashboards field type. `float` is required as of the
+# M1-I1-05 rev: the index template now maps `param_score` / `run_param_score` as
+# float, and index_pattern_fields() maps every template type through this dict —
+# a missing entry would KeyError at dashboard-build time.
+_TYPE = {
+    "keyword": "string",
+    "boolean": "boolean",
+    "integer": "number",
+    "float": "number",
+    "date": "date",
+}
 
 
 # --- cross-link deep-links (ADR-008) ---------------------------------------

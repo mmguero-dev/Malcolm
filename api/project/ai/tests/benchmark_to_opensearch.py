@@ -78,6 +78,12 @@ TEMPLATE = {
         "settings": {"number_of_shards": 1, "number_of_replicas": 0},
         "mappings": {
             "dynamic": "strict",
+            # Mapping version. v2 (M1-I1-05 rev) switched the param signal from a
+            # boolean `has_params` + integer `run_param_score` to a field/value-aware
+            # FLOAT `param_score` (per-query) + FLOAT `run_param_score` (run-level
+            # sum). This is a breaking mapping change: a live `malcolm_ai_benchmarks-
+            # routing-*` created under v1 must be DROPPED + recreated (see ensure_index).
+            "_meta": {"mapping_version": 2},
             "properties": {
                 "@timestamp": {"type": "date"},
                 # keyword discriminator so a malcolm_ai_benchmarks-* query can tell
@@ -99,12 +105,17 @@ TEMPLATE = {
                 # accuracy panel needs a numeric field. Keep both: `correct` drives
                 # filtering (`correct:false`), `correct_int` drives the accuracy aggs.
                 "correct_int": {"type": "integer"},
-                "has_params": {"type": "boolean"},
+                # Field/value-aware per-query param match in [0.0, 1.0] (M1-I1-05
+                # rev). Replaces the old boolean `has_params`; a float so panels can
+                # avg() it directly, same as `correct_int`.
+                "param_score": {"type": "float"},
                 "latency_ms": {"type": "integer"},
                 "error": {"type": "keyword"},
                 # denormalized run-level scores, so run-scoped aggs need no join
                 "run_route_score": {"type": "integer"},
-                "run_param_score": {"type": "integer"},
+                # Run-level param_score is now a FLOAT (sum of per-query partial
+                # credit, X/14, parallel to run_route_score) — M1-I1-05 rev.
+                "run_param_score": {"type": "float"},
                 "run_total": {"type": "integer"},
                 "run_avg_ms": {"type": "integer"},
                 # `--runs N` re-runs the same model under ONE run_id, so run_id+model
@@ -176,15 +187,23 @@ def run_to_docs(record: dict, run_index: int) -> Iterator[dict]:
             "got_tool": q["got"] or "(none)",
             "correct": bool(q["correct"]),
             "correct_int": 1 if q["correct"] else 0,
-            "has_params": bool(q["has_params"]),
             "latency_ms": int(q["ms"]),
             "error": (q.get("error") or "")[:256],
             "run_route_score": record["route_score"],
-            "run_param_score": record["param_score"],
+            # Run-level param_score is present on every record (int count for legacy
+            # runs, float sum for current ones); coerce to float for the new mapping.
+            "run_param_score": float(record["param_score"]),
             "run_total": record["total"],
             "run_avg_ms": record["avg_ms"],
             "trace_service": trace_service,
         }
+        # Per-query float param_score (M1-I1-05 rev). Present only on rows produced by
+        # the current harness — legacy JSONL rows carry a boolean ``has_params`` and no
+        # per-query ``param_score``. Omit when absent (mirroring thread_id/trace_id
+        # below) so a backfill of the historical results.jsonl leaves the field null
+        # rather than KeyError-ing or fabricating a 0.0 that would skew param aggs.
+        if "param_score" in q:
+            doc["param_score"] = float(q["param_score"])
         # Exact cross-links, present only on rows produced by the current harness
         # (legacy JSONL predates thread_id/trace_id capture). Omit when absent so a
         # backfilled row leaves the fields null rather than empty-string.
@@ -215,7 +234,17 @@ def docs_from_jsonl(path: Path) -> Iterator[dict]:
 
 
 def ensure_index(session: requests.Session, recreate: bool = False) -> None:
-    """Register the template and the concrete index + write alias (idempotent)."""
+    """Register the template and the concrete index + write alias (idempotent).
+
+    NOTE (M1-I1-05 rev): the mapping went from boolean `has_params` + integer
+    `run_param_score` to FLOAT `param_score` + FLOAT `run_param_score` (mapping
+    _meta.mapping_version 1 -> 2). OpenSearch will NOT change an existing field's
+    type in place, so a `malcolm_ai_benchmarks-routing-*` index created under the
+    old mapping MUST be dropped and recreated before the next run — updating the
+    template alone is not enough. The index is disposable dev-only benchmark data
+    (ADR-008), so backfill from results.jsonl via ``--recreate`` (which deletes +
+    rebuilds the index) after this lands.
+    """
     r = session.put(f"{OS_URL}/_index_template/{PREFIX}", json=TEMPLATE, timeout=30)
     r.raise_for_status()
     if recreate:
