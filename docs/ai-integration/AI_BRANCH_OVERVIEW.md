@@ -7,7 +7,7 @@
 
 An AI-powered analyst assistant for Malcolm that works in two modes:
 
-1. **Analyst Widget** — A floating chat panel injected into every Malcolm UI page. Analysts type natural language or slash commands to navigate dashboards, search sessions, and investigate alerts. The default model is now `ollama-llama-3_1-8b` (Llama 3.1 8B via Ollama) for air-gapped deployments, with `anthropic-claude-haiku` as the cloud fallback in the defensive-routing chain.
+1. **Analyst Widget** — A floating chat panel injected into every Malcolm UI page. Analysts type natural language or slash commands to navigate dashboards, search sessions, and investigate alerts. The default model is `phi4-q4_K_M` (Phi-4 14B at q4_K_M via Ollama) for air-gapped deployments, with a local `llama-3_2-3b-q3_K_M` fallback in the defensive-routing chain.
 
 2. **MCP Interface** — External AI agents (Claude, Gemini, ChatGPT, custom SOC tools) connect via Model Context Protocol to query Malcolm programmatically. Malcolm is a "useful dumb tool" that exposes its data — it doesn't try to be the AI. The MCP servers (`malcolm`, `malcolm-api`) ship **two transports**: streamable-HTTP (in-compose use by the same-stack LangGraph) and stdio (external clients).
 
@@ -126,7 +126,7 @@ api/project/ai/
 │   │   ├── manifest.yml          #     UI-level → service-level tool mapping
 │   │   ├── catalog.py            #     ToolManifest loader
 │   │   └── translators.py        #     Param translation functions
-│   ├── models/*.yml              #   Model cards (20+ Ollama/Anthropic models)
+│   ├── models/*.yml              #   Model cards (40 Ollama/Anthropic models, incl. quant ladders)
 │   ├── models/catalog.py         #   ModelCatalog — glob-based auto-discovery
 │   ├── commands/*.yml            #   Slash command definitions (5 commands)
 │   ├── commands/catalog.py       #   CommandCatalog
@@ -181,7 +181,7 @@ Each entry has a `translator` function that converts ECS-style params to service
 
 **Defensive-routing fallback chain (R-override mitigation, ADR-007):**
 
-Each `ModelDef` may declare a `fallback_chain: [<model-id>, ...]` field on its model-card YAML (`config/models/*.yml`). When the primary model's `with_structured_output(ToolSelection)` call fails (empty `tool_calls`, malformed JSON, exception thrown, or LangChain Issue #36349 empty `structured_response`), the agent's safety branch walks the chain in order, capping at 5 total attempts, and appends each attempt to `state.routing_attempts`. The shipped default chain is `ollama-llama-3_1-8b → anthropic-claude-haiku`. If the chain exhausts, the graph emits a `core:fallback_exhausted` final answer carrying the failure trail.
+Each `ModelDef` may declare a `fallback_chain: [<model-id>, ...]` field on its model-card YAML (`config/models/*.yml`). When the primary model's `with_structured_output(ToolSelection)` call fails (empty `tool_calls`, malformed JSON, exception thrown, or LangChain Issue #36349 empty `structured_response`), the agent's safety branch walks the chain in order, capping at 5 total attempts, and appends each attempt to `state.routing_attempts`. The shipped default chain is `phi4-q4_K_M → llama-3_2-3b-q3_K_M` (both local). If the chain exhausts, the graph emits a `core:fallback_exhausted` final answer carrying the failure trail.
 
 **Model selection:**
 1. `ai.yml` `default_model` → primary model for `tool_selector` (single mode) or param filling (two-step)
@@ -273,20 +273,22 @@ Malcolm does **not** ship MCP servers for services it doesn't own. Official exte
 
 ### 9. Model Benchmarks
 
-40+ runs across 19 models using a 14-query benchmark suite (`python -m ai.tests.benchmark_models`).
+162 runs across 27 models using a 14-query benchmark suite (`python -m ai.tests.benchmark_models`), including a size spectrum (0.5B–30B) and a quantization ladder (q3/q4/q6/q8/fp16).
 
-**Default model (post-migration): `ollama-llama-3_1-8b`** — primary 10–11/14 routing accuracy (≥ baseline 10/14), validated at M3-I2-01 + M3-I2-02 as the P7.1 acceptance gate. The fallback model `anthropic-claude-haiku` scored 14/14 (well above the ≥95% floor).
+**Default model: `phi4-q4_K_M`** (set via `AI_DEFAULT_MODEL` in `docker-compose.override.yml`) — 13.00/14 mean routing accuracy (92.9%) with **zero run-to-run variance across 6 runs**, at ~1118 ms. It ties `phi4-fp16` on accuracy at ~1.8× the speed, and beats the outgoing default `ollama-llama-3_1-8b` (~9.0/14, 64.3%) by a wide margin. See `docs/ai-integration/benchmarks/` for the full report and the OpenSearch dashboard.
 
-**Fallback chain validated end-to-end:** `ollama-llama-3_1-8b → anthropic-claude-haiku`.
+**Fallback chain:** `phi4-q4_K_M → llama-3_2-3b-q3_K_M` — a *local* fallback (deliberately decorrelated: a different tokenizer/template/training run from phi4, and the fastest strong non-phi card at ~469 ms). The earlier `anthropic-claude-haiku` cloud fallback was never reachable in-container (`ANTHROPIC_API_KEY` unset), so the shipped chain is now all-local.
 
-Full leaderboard in `tests/benchmark_results/results.jsonl`.
+Full leaderboard in `tests/benchmark_results/results.jsonl`; live in OpenSearch under `malcolm_ai_benchmarks-routing-*`.
 
 ## Configuration
 
 ### Engine Config (`config/ai.yml`)
 
 ```yaml
-default_model: ${AI_DEFAULT_MODEL:-ollama-llama-3_1-8b}
+default_model: ${AI_DEFAULT_MODEL:-llama-3_2-3b}   # in-file fallback; the dev stack
+                                                   # sets AI_DEFAULT_MODEL=phi4-q4_K_M
+                                                   # via docker-compose.override.yml
 safety:
   mode: ${AI_SAFETY_MODE:-single}      # single, two_step, disabled
   router_model: ${AI_ROUTER_MODEL:-}   # fast model for two_step mode
@@ -300,18 +302,18 @@ audit:
 Each `config/models/*.yml` card now declares two LangGraph-substrate fields:
 
 ```yaml
-name: ollama-llama-3_1-8b
+name: phi4-q4_K_M                      # the current shipped default card
 provider: ollama
 langchain_provider: langchain_ollama   # NEW (M1-I1-03, Patch 8): which langchain-* package
                                        # supplies the BaseChatModel. Allowed values:
                                        # langchain_ollama, langchain_anthropic, langchain_openai.
 connection:
   url: ${OLLAMA_URL:-http://ollama:11434}
-model: ${OLLAMA_MODEL:-llama3.1:8b}
+model: phi4:14b-q4_K_M
 structured_output: json
 
 fallback_chain:                        # NEW (M2-I2-04, Patch 8): opt-in R-override
-  - anthropic-claude-haiku             # discriminator for defensive routing.
+  - llama-3_2-3b-q3_K_M                # local, decorrelated discriminator for defensive routing.
 ```
 
 The loader (`config/models/catalog.py`) rejects any `langchain_provider:` value not in `ALLOWED_LANGCHAIN_PROVIDERS`. Cards without a `fallback_chain:` field default to primary-only (no fallback).
@@ -447,7 +449,7 @@ The MCP servers (`api/project/ai/mcp/README.md`) ship two transports:
 
 ## Design Principles
 
-1. **Air-gapped first** — Everything works offline with local Ollama models; the cloud fallback (`anthropic-claude-haiku`) is an opt-in via the `fallback_chain:` model-card field.
+1. **Air-gapped first** — Everything works offline with local Ollama models; the shipped default and its `fallback_chain:` are both local (`phi4-q4_K_M → llama-3_2-3b-q3_K_M`). A cloud model (e.g. `anthropic-claude-haiku`) is an opt-in via the `fallback_chain:` field where an API key is available.
 2. **Malcolm is a tool, not a command center** — MCP for external agents, widget for convenience.
 3. **Python handles facts, LLM handles language** — Deterministic enrichment before LLM, deterministic execution after.
 4. **YAML plug-and-play** — Drop a file, system discovers it. No code changes.
@@ -470,5 +472,5 @@ The MCP servers (`api/project/ai/mcp/README.md`) ship two transports:
 - AI subsystem will eventually move to its own Docker container.
 - Strelka MCP server doesn't exist yet (`strelka:open` routes through OpenSearch).
 - Workflow YAML format is beta — may evolve toward more structured `tool: / args:` steps.
-- Three-step safety/routing/params split is designed but deferred — single mode at the validated 10-11/14 accuracy on `ollama-llama-3_1-8b` is sufficient for now.
+- Three-step safety/routing/params split is designed but deferred — single mode at the current 13/14 accuracy on `phi4-q4_K_M` is sufficient for now.
 - `field_mappings.py` duplicates knowledge from Malcolm's `docs/queries-cheat-sheet.md` — could be generated from it or from Arkime's `/api/fields` endpoint at runtime in the future.
