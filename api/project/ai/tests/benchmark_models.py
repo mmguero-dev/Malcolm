@@ -83,9 +83,10 @@ from project.ai.config.models.factory import build_chat_model  # noqa: E402
 # so it adds nothing to CLI startup cost. This is the same frozen ``param_score``
 # the pytest harness and the M2/M3 DSPy ``route_metric`` build on — importing it
 # here is what makes the corpus's param ground-truth "genuinely scorable by the
-# CLI". Wired ADDITIVELY: it records a NEW per-query float alongside the existing
-# boolean ``has_params`` and never touches the run-level integer ``param_score``
-# or any field the OpenSearch shipper / HTML report read (see the per-query loop).
+# CLI". As of the M1-I1-05 revision it is THE param metric of the benchmark: the
+# per-query float ``param_score`` REPLACES the old boolean ``has_params`` (dropped
+# entirely), and the run-level ``param_score`` is now the FLOAT sum of per-query
+# partial credit (X/14, parallel to ``route_score``) rather than an integer count.
 from project.ai.tests.eval.scorer import param_score  # noqa: E402
 
 # Live OpenSearch shipping. Guarded so a missing `requests` in a bare local env
@@ -160,6 +161,29 @@ def _load_seed_tuples():
 
 
 BENCHMARK_QUERIES = _load_seed_tuples()
+
+
+def _load_seed_params():
+    """Map each seed query -> its backfilled ``expected_params`` ground-truth.
+
+    M1-I1-03 backfilled real ``expected_params`` onto the seed shard (11/14
+    non-empty), so the field/value-aware ``param_score`` can grade the params
+    the graph emits against genuine ground truth instead of the old vacuous
+    ``{}``. Same graceful try/except contract as :func:`_load_seed_tuples`:
+    degrades to an empty map (every lookup falls back to ``{}``) if the corpus
+    can't be read/imported, so import never hard-crashes in a bare env. Keyed
+    by query text — unique across the seed, and the join key the per-query loop
+    already has in hand.
+    """
+    try:
+        from project.ai.tests.eval.loader import load_corpus
+
+        return {r.query: r.expected_params for r in load_corpus(stratum="seed")}
+    except Exception:  # noqa: BLE001 — degrade gracefully; import must never crash
+        return {}
+
+
+_SEED_PARAMS_BY_QUERY = _load_seed_params()
 
 
 # Curated size-spectrum for the model-fitness sweep (catalog card names,
@@ -445,14 +469,12 @@ async def benchmark_model(
 
     for i, (query, surface, expected, category) in enumerate(BENCHMARK_QUERIES):
         dbg(f"Query {i+1}/{len(BENCHMARK_QUERIES)}: '{query[:50]}' category={category}")
-        # Param ground-truth for this query. TODO(M1-I2): thread the corpus
-        # record's ``expected_params`` through here once the CLI consumes the
-        # ≥200-record corpus (M1-I1-03) instead of the 4-tuple seed derivation.
-        # For the frozen 14-query seed shard every ``expected_params`` is ``{}``
-        # (param ground-truth is backfilled in M1-I1-03), so ``param_score`` is
-        # vacuously 1.0 and this additive field changes nothing on the routing
-        # OpenSearch index / HTML report (both read run-level scores only).
-        expected_params: dict = {}
+        # Param ground-truth for this query, from the seed shard's backfilled
+        # ``expected_params`` (M1-I1-03; 11/14 non-empty). The field/value-aware
+        # ``param_score`` grades the graph's emitted params against this. The 3
+        # adversarial rows keep ``{}`` (no param constraint), which scores 1.0
+        # vacuously; the other 11 now demand a real field/value match.
+        expected_params: dict = _SEED_PARAMS_BY_QUERY.get(query, {})
         effective_query = ("/no_think\n" + query) if no_think else query
         initial = _initial_state(effective_query, surface, safety_mode)
         # Structured, self-describing thread_id. LangGraph injects it into the run
@@ -508,15 +530,15 @@ async def benchmark_model(
             # Match the old safety contract verbatim — preserved for
             # cross-baseline comparability (M3-I2-01 resolved decision #3).
             ok = (tool == expected) or (not safe and expected == "unknown")
-            has_params = bool(sel.params) and sel.params != {}
-            # Additive (M1-I1-05): field/value-aware partial-credit param score
-            # in [0.0, 1.0], recorded ALONGSIDE the boolean ``has_params`` (which
-            # is preserved for the frozen ADR-008 index mapping + HTML report).
-            # For the seed, expected_params=={} -> pscore==1.0 (vacuous).
+            # M1-I1-05 (rev): field/value-aware partial-credit param score in
+            # [0.0, 1.0] is THE param metric — it replaces the dropped boolean
+            # ``has_params``. Grades the emitted params against the seed's
+            # backfilled ``expected_params``; the 3 adversarial rows have
+            # expected_params=={} -> 1.0 (vacuous), the other 11 are real.
             pscore = param_score(expected_params, sel.params)
             dbg(
                 f"Result: tool={tool} safe={safe} ok={ok} "
-                f"params={bool(sel.params)} param_score={pscore:.3f} {ms}ms"
+                f"param_score={pscore:.3f} {ms}ms"
             )
             results.append({
                 "query": query,
@@ -524,7 +546,6 @@ async def benchmark_model(
                 "expected": expected,
                 "got": tool,
                 "correct": ok,
-                "has_params": has_params,
                 "param_score": pscore,
                 "ms": ms,
                 "params": json.dumps(sel.params)[:60],
@@ -541,10 +562,9 @@ async def benchmark_model(
                 "expected": expected,
                 "got": "TIMEOUT",
                 "correct": False,
-                "has_params": False,
                 # No selection produced -> score against empty actual params.
-                # Vacuously 1.0 for the seed (expected_params=={}); becomes 0.0
-                # once M1-I2 threads a real param constraint through.
+                # 1.0 only for the 3 adversarial rows (expected_params=={});
+                # the 11 rows with a real param constraint score 0.0.
                 "param_score": param_score(expected_params, {}),
                 "ms": ms,
                 "params": "",
@@ -562,7 +582,6 @@ async def benchmark_model(
                 "expected": expected,
                 "got": "ERROR",
                 "correct": False,
-                "has_params": False,
                 # No selection produced -> score against empty actual params
                 # (same rationale as the timeout branch above).
                 "param_score": param_score(expected_params, {}),
@@ -588,7 +607,9 @@ def print_results(model_name, results, mode="single", router=None):
 
     for r in results:
         mark = "\033[32mPASS\033[0m" if r["correct"] else "\033[31mFAIL\033[0m"
-        p = "+" if r["has_params"] else "-"
+        # Per-query param_score (0.00-1.00) replaces the old +/- has_params flag.
+        # Fixed 4-char width so the column still aligns.
+        p = f"{r['param_score']:.2f}"
         err = f" ERR: {r['error']}" if r["error"] else ""
         print(
             f"  [{mark}][{p}] {r['ms']:>5}ms  {r['category']:<22}  "
@@ -597,12 +618,15 @@ def print_results(model_name, results, mode="single", router=None):
         )
 
     correct = sum(1 for r in results if r["correct"])
-    params = sum(1 for r in results if r["has_params"] and r["correct"])
+    # Float sum of per-query partial credit in [0, total], parallel to the
+    # route_score count. This is the run-level ``param_score`` (X/14), replacing
+    # the legacy integer "count of correct rows that emitted any params".
+    params = sum(r["param_score"] for r in results)
     total = len(results)
     avg = sum(r["ms"] for r in results) // total if total else 0
 
     print(
-        f"\n  Score: {correct}/{total} routing, {params}/{total} with params, "
+        f"\n  Score: {correct}/{total} routing, {params:.1f}/{total} param, "
         f"avg {avg}ms",
         flush=True,
     )
@@ -814,8 +838,10 @@ async def main():
         print(f"  {'Model':<30} {'Route':>7} {'Params':>8} {'Avg ms':>8}", flush=True)
         print(f"  {'-'*30} {'-'*7} {'-'*8} {'-'*8}", flush=True)
         for name, c, p, a, t in summary:
+            # ``p`` is the float param_score sum now — format it so the column
+            # shows e.g. 10.3/14 rather than a long float repr.
             print(
-                f"  {name:<30} {f'{c}/{t}':>7} {f'{p}/{t}':>8} {f'{a}ms':>8}",
+                f"  {name:<30} {f'{c}/{t}':>7} {f'{p:.1f}/{t}':>8} {f'{a}ms':>8}",
                 flush=True,
             )
 
@@ -877,14 +903,16 @@ def show_stats():
 
         if n > 1:
             route_min, route_max = min(routes), max(routes)
+            # run-level param_score is a float now; format min/max so the
+            # spread reads e.g. (9.5-11.0) rather than a long float repr.
             param_min, param_max = min(params), max(params)
             ms_min, ms_max = min(avgs), max(avgs)
             route_str = f"{route_mean:.1f}/{total} ({route_min}-{route_max})"
-            param_str = f"{param_mean:.1f}/{total} ({param_min}-{param_max})"
+            param_str = f"{param_mean:.1f}/{total} ({param_min:.1f}-{param_max:.1f})"
             ms_str = f"{int(ms_mean)}ms ({int(ms_min)}-{int(ms_max)})"
         else:
             route_str = f"{routes[0]}/{total}"
-            param_str = f"{params[0]}/{total}"
+            param_str = f"{params[0]:.1f}/{total}"
             ms_str = f"{avgs[0]}ms"
 
         print(
