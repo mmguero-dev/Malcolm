@@ -69,21 +69,28 @@ def test_ids_stable_and_deterministic():
 
 
 def test_filter_by_surface():
+    # Test the filter mechanic (every result matches), not a seed-only snapshot:
+    # M1-I1-03 added many core arkime records, so an exact-set assertion would
+    # over-fit the transient seed-only state. The frozen seed arkime queries
+    # must remain a subset.
     arki = load_corpus(surface="arkime")
-    assert {r.query for r in arki} == {
+    assert arki
+    assert all(r.surface == "arkime" for r in arki)
+    seed_arki = {
         "show DNS traffic from 10.200.1.252",
         "connections between 10.0.0.1 and 10.0.0.2",
         "show me sessions from last week",
         "HTTP traffic to external IPs",
     }
+    assert seed_arki <= {r.query for r in arki}
 
 
 def test_filter_by_expected_tool():
     nb = load_corpus(expected_tool="netbox:search")
-    assert {r.query for r in nb} == {
-        "who owns 10.50.1.10",
-        "what device is at 10.200.1.18",
-    }
+    assert nb
+    assert all(r.expected_tool == "netbox:search" for r in nb)
+    seed_nb = {"who owns 10.50.1.10", "what device is at 10.200.1.18"}
+    assert seed_nb <= {r.query for r in nb}
 
 
 def test_filter_combination_is_and():
@@ -91,14 +98,23 @@ def test_filter_combination_is_and():
     assert load_corpus(surface="arkime", expected_tool="unknown") == []
 
 
-def test_split_is_provisional_train():
+def test_seed_splits_valid():
+    # M1-I1-01 seeded all-train provisionally; M1-I1-03 finalized the 40/40/20
+    # split, so seed records now span train/dev/test. Assert only the durable
+    # invariant: every seed split is a valid value.
     recs = load_corpus(stratum="seed")
-    assert all(r.split == "train" for r in recs)
+    assert recs
+    assert all(r.split in {"train", "dev", "test"} for r in recs)
 
 
-def test_seed_expected_params_empty_dicts():
+def test_seed_expected_params_shapes():
+    # M1-I1-03 backfilled ECS ground-truth params for the routable seed rows;
+    # the adversarial `unknown` seeds keep {}. Assert the durable invariants
+    # rather than the transient all-empty state M1-I1-01 first wrote.
     recs = load_corpus(stratum="seed")
-    assert all(r.expected_params == {} for r in recs)
+    assert all(isinstance(r.expected_params, dict) for r in recs)
+    unknown = [r for r in recs if r.expected_tool == "unknown"]
+    assert unknown and all(r.expected_params == {} for r in unknown)
 
 
 def test_known_tools_and_version_surface():
