@@ -436,6 +436,51 @@ in the same pass.** An SOP amendment is agreed with the sibling session, to be d
 - **Blocks:** none
 - **Blocked by:** M2-I2-02, M2-I2-03, M2-I2-04
 - **Open Questions:** none
+- **Execution outcome (2026-07-16, commit `0653d5f9`, merged into `prop-grounding-0709/M2-I2`):** Shipped
+  `eval/model_fitness_report.py` (~1050 LOC) + 112 hermetic tests. Suite: eval 612→**724**/2; `tests/`
+  1183→**1295**/18 — **both operator baselines reproduced exactly before work started** (production-pinned
+  venv, skip count 18 verified; no dispute this round). `TEMPLATE` untouched, `mapping_version` stays **2**.
+  **⭐ THE SPEC'S "argmax `route_score`" IS DELIBERATELY NOT SHIPPED.** Ranking is the **non-dominated set**
+  under `cell_paired_ci` — every candidate no other candidate is *shown* to beat. This is maximal elements of
+  a partial order, **not a sort**, and it expresses intransitivity a sort cannot (verified: A beats C while
+  both tie B → leading set `{A,B}`, C named as dominated-but-real). Tied sets render as tied sets with every
+  member named; `recommended = None` + `BASIS_NONE` when no disclosed axis resolves ("the tied set is the
+  answer"). Tie-break order `param_score` (banded by the imported measured `TIE_BAND`) → tok/s → memory
+  headroom, **each printing its margin**, and **an axis is REFUSED when any tied member is unmeasured on it**
+  (else the tie silently goes to whoever happened to get telemetry). Never breaks on raw `route_score` inside
+  the band. **Mutation-verified: substituting a fabricated single winner fails 19 tests** — the anti-argmax
+  guard has teeth. Filter order: status → telemetry presence → `fits_class` → latency; `fits_class is None`
+  excluded as `EXCLUDED_FIT_UNKNOWN` ("neither a fit nor a non-fit"), distinct from `EXCLUDED_FIT_EXCEEDS`;
+  over-budget cells keep their **real** `route_score` in the appendix (routing is hardware-invariant).
+  **⚠️ RATIFIED DEVIATION — provenance reads the CELLS, not `matrix_runner.resolve_git_sha` (operator
+  decision 10 was WRONG and the subagent was right to overturn it).** That helper reads
+  `MALCOLM_EVAL_GIT_SHA` in whatever environment is *rendering*, which is not the commit the *sweep*
+  measured at — using it would **fabricate provenance**, the precise defect class this iteration exists to
+  catch, and it adds nothing when the sweep already set the var (the cell then carries it). Decision 10's
+  *substance* is honored **more strictly**: a real sha is required or the render **refuses**
+  (`UnattributableMatrixError`, CLI exit **2**); `--git-sha` is an explicitly-labelled operator
+  **attestation**; mixed shas/corpus versions render a loud MIXED PROVENANCE block rather than collapsing.
+  Tested that an env var cannot rescue an unattributed matrix and that the render-host sha never appears.
+  **New surface not in the brief — `latest_cells`:** the JSONL sink is append-only and a matrix spans one
+  `run_matrix` call **per class** (so one `run_id` per class) ⇒ de-dupe per `(hardware_class, model)`.
+  De-duping by `run_id` would silently render only one class; rendering raw would tie a model against a
+  **stale copy of itself**.
+  **Latency budget defaults to NOT-APPLIED and the report says so** — no budget is defined for any class
+  anywhere in the tree, and inventing one would put a fabricated threshold in a customer artifact. The filter
+  is built and tested; `--latency-budget-ms` applies one, disclosed as an *input*, not a measured class
+  property.
+  **All 12 disclosures ship as data (`DISCLOSURES`) pinned by tests** (a parametrized test asserts 23
+  specific measured strings survive into the artifact), incl. two beyond the brief: `units` (binary-GiB
+  measurements and decimal-GB card `size_GB` never share a column — the M2-I2-02 hazard) and
+  `failure_is_not_a_number`. Appendix tables split **per (class × mem_kind)** so VRAM and RSS
+  *structurally* cannot share a column; spilling (`size > size_vram`) flagged. Self-caught during the round:
+  its own first-draft import-ban test contained an `or True` making it vacuous — replaced with a subprocess
+  contract test.
+  **⚠️ GAP SURFACED, NOT CLOSED (needs an owner — Phase-3 or M3 follow-up):** `annotate_cell` is wired on the
+  **render** path per the brief, but **nothing annotates before `ship_matrix_cells`**, so the 11 CI columns
+  mapped in `TEMPLATE` **never populate in OpenSearch**. The whitepaper is unaffected (it renders from
+  JSONL). Closing it means wiring `annotate_cell` into `run_matrix` or adding an annotate-and-reship step —
+  both outside 05's ownership.
 - **Notes:** **OQ-005 resolved 2026-07-13 (rcooley)** clarifies this issue: the memory column is **VRAM for GPU classes and peak-RSS/RAM-delta for CPU-only classes**, and must be **labeled per class in the rendered matrix** so the two are not silently compared; the disclosed telemetry source is Ollama's `/api/generate` + `/api/ps` (no NVML). Consumes the quant dims (M2-I2-02), the hardware telemetry (M2-I2-03), and the CI (M2-I2-04) — the aggregation point of the matrix. Success criterion 3 (published matrix with disclosed CIs + per-class recommendation, reproducible from the versioned P1 corpus): `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L483-L485`. Whitepaper shape + refresh cadence: `…grounding-telemetry-fitness-07-09-2026.md:L347-L356`.
 
 ## Sizing note
@@ -479,3 +524,63 @@ be quoted from a production-pinned venv.**
 **Whole `tests/eval/` suite verified GREEN post-union: 612 passed / 2 skipped**, and `tests/` at
 **1183 passed / 18 skipped** — neither subagent tested the union of the two `TEMPLATE` edits; the operator
 did.
+
+## Iteration completion checklist (build phase)
+
+- [x] **M2-I2-01** `matrix_runner.py` on the P1 harness — `ea2bc6bc`, merged `51ddcb57`
+- [x] **M2-I2-02** quant metadata + Q5_K_M — `18eb0b98`, merged `1323cf33`
+- [x] **M2-I2-03** hardware-class harness + fit-check — `d0f608a9`, merged
+- [x] **M2-I2-04** confidence-interval upgrade — `b93d4774`, merged
+- [x] **M2-I2-05** rendered matrix + per-class recommendation — `0653d5f9`, merged
+- [x] Whole `tests/eval/` green: **724 passed / 2 skipped** (operator-run, production-pinned venv)
+- [x] Whole `tests/` green: **1295 passed / 18 skipped** (skip count 18 ⇒ venv representative)
+- [x] `benchmark_models.py` byte-intact apart from M2-I2-02's single `QUANT_MODELS` hunk (OQ-005(a) holds)
+- [x] Consume-not-fork boundary intact — `route_score` imported, never re-derived; zero duplicates in tree
+- [x] Cross-initiative `ModelDef.__slots__` agreement honored (additive; 11 pre-existing slots unmoved)
+- [ ] **Phase 3 — live matrix sweep on rlyeh.** NOT started. See the deferral list below.
+
+## Phase-3 deferral list (nothing here is silently dropped)
+
+1. **The live matrix sweep itself** — 18 quant cells × 2 GPU classes. No live matrix data exists yet;
+   everything above is fixture-driven and hermetic. Run via `docker exec` in the api container on rlyeh
+   (**nothing live runs from the host** — `project/__init__.py` imports `dateparser` at line 1, and the
+   `conftest.py` stub is pytest-only). **`pytest` is NOT installed in that container** — invoke
+   `python -m project.ai.tests.eval.matrix_runner`. **Pass `-e MALCOLM_EVAL_GIT_SHA=$(git rev-parse HEAD)`
+   or the render will refuse the matrix as unattributable** (by design). Sweeps are GPU-VRAM-bound — M2-I1
+   hit CUDA OOM at ~24 GB; `keep_alive` defaults to `5m` to bound residency. Never `git reset --hard` the
+   rlyeh tree mid-run.
+2. **`size_GB` on the 18 ladder cards** — currently `None` everywhere (values deferred, not estimated).
+   Populate via `python -m project.ai.tests.quant_metadata --model <tag>` in the container. Note `/api/show`
+   does **not** report size; it comes from `/api/tags`.
+3. **Verify the 3 new q5_K_M tags pull** (`mistral:7b-instruct-v0.3-q5_K_M`, `llama3.2:3b-instruct-q5_K_M`,
+   `llama3.1:8b-instruct-q5_K_M`). A wrong tag fails loudly at pull, not silently.
+4. **The CPU-only peak-RSS/RAM-delta path stays UNVERIFIED LIVE** — no CPU class is profiled (operator
+   decision). It is built + unit-tested and **disclosed as unverified in the whitepaper**. It additionally
+   requires harness/Ollama **PID-namespace co-location** (psutil cannot see a remote or separately-
+   containerised Ollama) — a constraint OQ-005(c) does not imply and which bounds any future CPU class.
+5. **The `annotate_cell` → `ship_matrix_cells` wiring gap** — the 11 CI columns mapped in `TEMPLATE` never
+   populate in OpenSearch. Whitepaper unaffected. Needs an owner.
+6. **`quant_tier`/`params_B`/`size_GB` are unmapped in `TEMPLATE`** — only matters if they should be
+   queryable; the report reads them from the cards.
+
+## Cross-initiative follow-ups (outside this iteration)
+
+- **SOP amendment on anchor rot — the dspy-route M1-I2 agent agreed to co-author after this Phase 3.**
+  Both trees independently invented an execution-kickoff fold-in; their anchors were 107 commits stale
+  (13 false premises), ours 102 (**5**, one of which — `quant_of() -> "default"` — would have shipped an
+  inert deliverable). Staleness is **not** uniform decay, so it cannot be judged, only checked. Pair it with
+  the "verified label" rule: **a "verified" label is a claim that needs its own evidence.** This iteration
+  produced two fresh proofs — the operator quoted a 433-test baseline taken from another agent's note
+  without opening a file, and M2-I2-03 "independently verified" a baseline in a drifted venv where three
+  tests were silently *skipping*. **A skipped test is a green test; verification in a non-representative
+  environment is not verification.**
+- **`corpus_fitness_sweep.py:191-193` docstring** — ours to fix (grounding M2-I1 owns `b424c7b8`). It claims
+  temperature "is set at model construction (the card's `temperature`)"; no card has that field and
+  `build_chat_model` never passes one. Per the dspy agent's sharpening, fix it by saying **"planned: dspy
+  M2/P3.1"** rather than deleting — it describes something *not yet true*, so it will quietly become true
+  when that lands and read as prescient rather than wrong.
+- **M2-I1's `report_baseline.json` is saturated** (recall@5 = 1.0 on every model ⇒ discriminates nothing).
+  The dspy agent's critique is correct and accepted: a gate that cannot fail is not a gate. Move to a metric
+  with observed spread (recall@1 / MRR / nDCG all discriminated in the 720-cell sweep) or harden the gold
+  set. Their mirror-image lesson applies to us both: **a threshold derived from a measurement that was never
+  challenged.**
