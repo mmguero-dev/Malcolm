@@ -438,15 +438,46 @@ class TestArtifactIO:
         p = baseline_path("phi4-q4_K_M", baselines_dir=tmp_path)
         assert p == tmp_path / "phi4-q4_K_M.json"
 
-    def test_the_committed_provisional_artifact_is_honest(self):
-        """The artifact this issue ships must not claim a measurement it never made."""
+    def test_the_committed_calibrated_artifact_is_honest(self):
+        """The artifact this issue ships must not claim a measurement it never made.
+
+        Phase-3 calibrated it against a live model, so the honesty question flips
+        rather than disappears: it must now carry *real* numbers, with the
+        provenance needed to audit them. Every field asserted here is one an
+        invented baseline could not truthfully fill in — the FLOOR is checked to
+        sit strictly inside ``(0, 1)`` *and* at or below what was actually
+        observed, because a threshold above the measurement, a vacuously-green
+        ``0.0`` and an unmeetable ``1.0`` are the three shapes of a fake.
+
+        The provisional counterpart of this test is not lost: it moved to
+        ``TestProvisional``, which builds the artifact synthetically instead of
+        depending on what happens to be committed today.
+        """
         b = load_baseline(baseline_path("phi4-q4_K_M"))
-        assert b["status"] == STATUS_PROVISIONAL
-        assert b["floor"] is None
-        assert b["report"] is None
-        assert not is_populated(b)
-        with pytest.raises(BaselineNotPopulated):
-            floor_from_baseline(b)
+        assert b["status"] == STATUS_POPULATED
+        assert is_populated(b)
+        assert b["report"] is not None
+
+        prov = b["provenance"]
+        # Provenance is what makes a re-baseline auditable — never optional.
+        assert prov["git_sha"], "a calibrated artifact must name the tree it measured"
+        assert prov["model"] == "phi4-q4_K_M"
+        assert prov["created_at"]
+        assert prov["n_records"] > 0
+        # A FLOOR derived from a run that errored would be measuring the outage.
+        assert prov["n_errors"] == 0
+
+        for metric in METRICS:
+            floor = floor_from_baseline(b, metric)
+            assert 0.0 < floor < 1.0, f"{metric} floor {floor} is not a real threshold"
+            observed = prov["observed"][f"{metric}_score"]
+            assert floor <= observed, (
+                f"{metric} FLOOR {floor} exceeds the observed {observed} — a floor "
+                f"is a margin *below* the measurement, never above it"
+            )
+            assert b["floor"]["derivation"][metric]["observed"] == pytest.approx(
+                observed
+            )
 
 
 # --------------------------------------------------------------------------
@@ -674,11 +705,50 @@ class TestRenderDiff:
 
 
 class TestCli:
-    def test_show_on_the_committed_provisional_artifact(self, capsys):
+    def test_show_on_the_committed_calibrated_artifact(self, capsys):
+        """``--show --model`` resolves the committed path and renders its numbers.
+
+        Distinct from the ``--out`` test below: this is the invocation an operator
+        actually types, against the artifact actually shipped.
+        """
         assert main(["--show", "--model", "phi4-q4_K_M"]) == 0
+        out = capsys.readouterr().out
+        assert "observed (measurement):" in out
+        assert "FLOOR (policy," in out
+        assert "PROVISIONAL" not in out
+
+        # The rendered numbers are the artifact's own, not decoration.
+        b = load_baseline(baseline_path("phi4-q4_K_M"))
+        assert b["provenance"]["git_sha"] in out
+        for metric in METRICS:
+            assert f"{b['floor'][metric]:.4f}" in out
+
+    def test_show_on_a_provisional_artifact_says_it_carries_no_floor(
+        self, tmp_path, capsys
+    ):
+        """``--show``'s provisional branch, kept covered synthetically.
+
+        Until Phase-3 this was asserted against the committed artifact. That
+        artifact is calibrated now, so the property moves to a fixture rather
+        than leaving this branch of ``_summary`` untested — the renderer must
+        still tell an operator the truth about a placeholder.
+
+        ``notes`` is overridden to something inert on purpose. The default
+        provisional notes *themselves* contain "PROVISIONAL" and "carries no
+        FLOOR", so asserting those strings against a default artifact passes even
+        if ``_summary``'s provisional branch is gutted — it would be pinning
+        ``provisional_baseline``'s prose rather than the renderer. Neutral notes
+        mean only the headline can satisfy these assertions.
+        """
+        artifact = provisional_baseline(model="m", notes="see the runbook")
+        p = save_baseline(artifact, tmp_path / "m.json")
+        assert main(["--show", "--out", str(p)]) == 0
         out = capsys.readouterr().out
         assert "PROVISIONAL" in out
         assert "carries no FLOOR" in out
+        # The populated branch must not render for an artifact with no numbers.
+        assert "observed (measurement):" not in out
+        assert "FLOOR (policy," not in out
 
     def test_show_a_populated_baseline_prints_measurement_and_policy(
         self, tmp_path, capsys, committed

@@ -112,11 +112,13 @@ real, live regression landed.
 
 PHASE-3 OPERATOR PROCEDURE (the live accuracy run)
 ---------------------------------------------------
-The live gate cannot pass until a real baseline exists: the committed
-``eval/baselines/phi4-q4_K_M.json`` is ``status=provisional`` / ``floor=null``,
-so :func:`floor_from_baseline` raises and the live test **skips** (see
-:func:`test_committed_baseline_cannot_yield_a_floor_while_provisional` for why
-that is a deliberate safety property rather than an oversight).
+The live gate cannot pass until a real baseline exists. The committed
+``eval/baselines/phi4-q4_K_M.json`` was calibrated in Phase-3 and now carries a
+real FLOOR; while a baseline is still ``status=provisional`` / ``floor=null``,
+:func:`floor_from_baseline` raises and the live test **skips** (see
+:func:`test_a_provisional_baseline_cannot_yield_a_floor` for why that is a
+deliberate safety property rather than an oversight). Re-run this procedure for
+any *new* model, whose baseline starts out provisional.
 
 Run **in the api container on the stack host** — a host-side ``python -m`` cannot work
 (``api/project/__init__.py`` imports ``dateparser`` at line 1; the ``conftest.py``
@@ -173,12 +175,14 @@ from langgraph.checkpoint.memory import MemorySaver
 from project.ai.agent.graph import compile_graph
 from project.ai.agent.selections import ToolSelection
 from project.ai.tests.eval.baseline import (
+    BASELINE_SCHEMA,
     BaselineNotPopulated,
     baseline_path,
     build_baseline,
     floor_from_baseline,
     is_populated,
     load_baseline,
+    save_baseline,
 )
 from project.ai.tests.eval.gate import (
     DEFAULT_MODEL,
@@ -399,28 +403,54 @@ def test_gate_failure_names_the_records_that_moved():
 # ===========================================================================
 
 
-def test_committed_baseline_cannot_yield_a_floor_while_provisional():
-    """The committed artifact is provisional — it MUST refuse to produce a FLOOR.
+def _synthetic_provisional_baseline(model: str = DEFAULT_MODEL) -> dict:
+    """A hand-built provisional artifact.
+
+    Written out literally rather than delegating to
+    :func:`~project.ai.tests.eval.baseline.provisional_baseline`: these tests pin
+    the *shape* the consumer must refuse (``status: provisional`` / ``floor:
+    null``), so a producer bug that started emitting populated artifacts must not
+    be able to quietly empty them of meaning.
+    """
+    return {
+        "schema": BASELINE_SCHEMA,
+        "status": "provisional",
+        "floor": None,
+        "provenance": {"baseline_version": 0, "model": model, "notes": "synthetic"},
+        "report": None,
+    }
+
+
+def test_a_provisional_baseline_cannot_yield_a_floor(tmp_path):
+    """A provisional artifact MUST refuse to produce a FLOOR.
 
     This is the safety property M1-I2-03 built deliberately, asserted here from
-    the consumer side: as long as ``baselines/phi4-q4_K_M.json`` is a
-    placeholder, no gate can pass against it. If someone ever "fixes" the gate
-    by defaulting the FLOOR to 0.0, this test goes red.
+    the consumer side: no gate can pass against a placeholder. If someone ever
+    "fixes" the gate by defaulting the FLOOR to 0.0, this test goes red.
+
+    Built on ``tmp_path`` rather than read from the committed tree. It used to
+    assert that ``baselines/phi4-q4_K_M.json`` *was* provisional — but that
+    coupled a permanent property to a temporary fact, and Phase-3 calibrated the
+    file out from under it. The property is about provisional baselines, not
+    about whichever state today's artifact happens to be in; committed state is
+    pinned separately by ``test_the_committed_artifacts_are_calibrated_right_now``.
 
     Hermetic and always collected — the live test's *skip* on an uncalibrated
     baseline is only honest because this assertion exists.
     """
-    path = baseline_path(DEFAULT_MODEL)
-    assert path.exists(), f"committed baseline missing: {path}"
-    baseline = load_baseline(path)
+    baseline = load_baseline(
+        save_baseline(_synthetic_provisional_baseline(), tmp_path / "b.json")
+    )
     assert not is_populated(baseline)
     with pytest.raises(BaselineNotPopulated):
         floor_from_baseline(baseline, GATE_METRIC)
 
 
-def test_gate_refuses_to_pass_against_a_provisional_baseline():
+def test_gate_refuses_to_pass_against_a_provisional_baseline(tmp_path):
     """Even a perfect 1.0 score must not pass against a placeholder baseline."""
-    baseline = load_baseline(baseline_path(DEFAULT_MODEL))
+    baseline = load_baseline(
+        save_baseline(_synthetic_provisional_baseline(), tmp_path / "b.json")
+    )
 
     class _Perfect:
         route_score = 1.0
@@ -702,7 +732,7 @@ def test_routing_accuracy_meets_committed_floor_live(model_id):
     Skips (never fails) when the model is unconfigured/unreachable or when its
     baseline has not been calibrated yet — neither is a routing regression, and
     the honesty of the uncalibrated skip rests on
-    :func:`test_committed_baseline_cannot_yield_a_floor_while_provisional`,
+    :func:`test_a_provisional_baseline_cannot_yield_a_floor`,
     which is hermetic and always collected.
 
     Fails loudly, and distinguishably, on a dead endpoint mid-run

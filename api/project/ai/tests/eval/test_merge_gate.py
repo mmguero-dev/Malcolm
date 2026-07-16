@@ -259,18 +259,26 @@ def test_the_committed_artifacts_yield_not_measured_today(seed_records):
     assert "NOT a routing regression" in rendered
 
 
-def test_the_committed_artifacts_are_provisional_right_now():
+def test_the_committed_artifacts_are_calibrated_right_now():
     """Pins the premise of the test above, so it cannot pass vacuously itself.
 
-    If someone commits a calibrated artifact, the test above starts skipping —
-    which would be silent. This one goes red instead, forcing a deliberate look.
+    The tripwire, now pointing the other way. It used to assert both artifacts
+    were provisional, so that calibrating them went red and forced a deliberate
+    look; Phase-3 calibrated them, that look happened, and the guard above now
+    takes its skip branch. Left as-is this test would simply have been deleted
+    and the state change would have become invisible in *both* directions.
+
+    So it inverts instead: reverting either artifact to provisional, clobbering
+    one, or landing a half-calibration (baseline populated, budget not) goes red
+    here and forces the same deliberate look. The value was never the direction —
+    it is that the suite notices the state *change*.
     """
     from project.ai.tests.eval.adversarial_budget import budget_path, is_calibrated
     from project.ai.tests.eval.baseline import baseline_path, is_populated
     from project.ai.tests.eval.merge_gate import load_baseline, load_budget
 
-    assert not is_populated(load_baseline(baseline_path("phi4-q4_K_M")))
-    assert not is_calibrated(load_budget(budget_path("phi4-q4_K_M")))
+    assert is_populated(load_baseline(baseline_path("phi4-q4_K_M")))
+    assert is_calibrated(load_budget(budget_path("phi4-q4_K_M")))
 
 
 # ==========================================================================
