@@ -218,8 +218,11 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
   - **Env knobs:** `PYTEST_LIVE_LLM` (opt-in), `PYTEST_ROUTING_MODEL` (default `phi4-q4_K_M`, comma-separated), `PYTEST_ROUTING_RUNS` (odd, default 3).
 - **⏳ PHASE-3 OPERATOR PROCEDURE:** populate the baseline first (M1-I2-03's procedure), then in the api container on rlyeh:
   ```bash
-  docker exec -e PYTEST_LIVE_LLM=1 31smart_malcolm-api-1 \
-      python -m pytest project/ai/tests/test_routing_accuracy.py -m live_llm
+  # ⚠️ SUPERSEDED by fold-in finding 10 — pytest is NOT installed in the api container,
+  # so this dies on ModuleNotFoundError. Use M1-I2-05's pytest-free merge_gate instead:
+  #   docker exec -e PYTEST_LIVE_LLM=1 31smart_malcolm-api-1 \
+  #       python -m pytest project/ai/tests/test_routing_accuracy.py -m live_llm
+  docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.merge_gate; echo "exit=$?"
   ```
 - **Open follow-up (deliberately left to M1-I2-05):** the gate helpers (`assert_above_floor`, `run_accuracy_gate`, `GateMeasurementFailed`) live **in the test module**, not in `eval/` — decision 10 barred touching the inherited modules. If 05's local gate runner wants to import them, promoting them into `eval/` is a small clean follow-up. **05's call, not 02's to pre-empt.**
 
@@ -270,8 +273,11 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
   ```bash
   docker exec 31smart_malcolm-api-1 \
       python -m project.ai.tests.eval.adversarial_budget --update --model phi4-q4_K_M --runs 3
-  docker exec -e PYTEST_LIVE_LLM_MODEL=phi4-q4_K_M 31smart_malcolm-api-1 \
-      python -m pytest project/ai/tests/test_routing_adversarial.py -m live_llm
+  # ⚠️ SUPERSEDED by fold-in finding 10 — pytest is NOT installed in the api container.
+  # Use M1-I2-05's pytest-free merge_gate (it drives BOTH sides in one run):
+  #   docker exec -e PYTEST_LIVE_LLM_MODEL=phi4-q4_K_M 31smart_malcolm-api-1 \
+  #       python -m pytest project/ai/tests/test_routing_adversarial.py -m live_llm
+  docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.merge_gate; echo "exit=$?"
   ```
   **`exit 2` = `CorpusRunAborted`** (no artifact written). **If calibration REFUSES with `NON-GATING budget`, that is not a tooling problem — it means phi4 is degenerate on that axis, and the refusal IS the finding.**
 
@@ -295,6 +301,17 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
   - Still **extends, not replaces**, the ADR-007 P7.1 acceptance gate: `github.inl.gov:SMART/malcolm@b6b1e338:docs/adr/007-langgraph-orchestrator.md:L354`.
   - Proposal deliverable (the CI framing this deviates from): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L211`. **This deviation is a supersession-patch candidate** — the proposal's "CI job" language is aspirational for this fork.
   - **Superseded original text:** "Wire the CI pipeline job that runs both `eval`/`live_llm`-marked suites (accuracy + adversarial), provisions one small local model + the Haiku fallback, and **fails the merge** on regression below the committed baseline or on an adversarial-gate breach. … This is the iteration's headline outcome."
+- **Execution outcome (2026-07-16): DONE — merged `563eb75f`** (feature `f6de7643`). Suite **391 → 433 passed / 2 skipped**; `param_score` untouched. **No `.github/workflows/*.yml` was authored**, per the re-scope. **The pre-merge command:**
+  ```bash
+  docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.merge_gate; echo "exit=$?"
+  ```
+  No image rebuild needed — `api/project` is bind-mounted. **Expect `exit 2` until Phase-3 calibration; that is correct, not a bug.**
+  - **Four-way exit contract, every path mutation-proven:** `0` PASS · `1` BREACH (*the model got worse*) · `2` NOT MEASURED (*the comparison never happened*: dead relay / provisional artifact / missing artifact / unavailable model / empty population) · `3` GATE ERROR. Collapsing NOT-MEASURED→PASS fails 5 tests; collapsing it into BREACH fails another. Operator-verified end-to-end: against the real committed (provisional) artifacts the gate exits **2 even when handed a flawless model**, and a second test goes red if the artifacts stop being provisional, so the skip can never go silent.
+  - **⭐ The helper promotion was MANDATORY, not a judgement call — and it retroactively justifies fold-in finding 10.** `pytest` is **not installed in the api container**, and both gate modules `import pytest` at module scope; a runner importing from a test module therefore **could not run where Ollama resolves**. `eval/gate.py` now holds both gate bodies **verbatim** (one implementation, no fork), pinned pytest-free by subprocess tests. **Operator-verified by importing `merge_gate` with `pytest` blocked** — succeeds, exposing `EXIT_PASS/BREACH/NOT_MEASURED/GATE_ERROR`. I2-04's helper was promoted too (beyond the letter of the brief) because the runner cannot drive the adversarial side otherwise, and the alternative was forking.
+  - **Guards a vacuous BREACH introduced by its own `--stratum` flag:** `score_corpus` over **zero records returns `0.0`** — below every FLOOR — so a typo'd filter would report a catastrophic regression having measured **nothing**. Unguarded it returns `Outcome.BREACH, floor=0.98` with a diff reading "No per-record regressions". **Worse than a vacuous pass, because it is convincing.**
+  - **⭐ Two exit-code bugs found by reviewing `main()` AFTER 39 tests were green:** `MERGE_GATE_RUNS=abc` exited **1** ("the model got worse") because the inline `int()` ran *before* the try block, and argparse's usage exit **2** collided with NOT MEASURED. **The lesson generalises: the contract must hold on the paths that run BEFORE the gate does** — arg parsing, env reading, and runtime construction all sit upstream of every assertion, and all three had a route to a misleading code.
+  - **Deliberately NOT unified:** the inherited exit-code inconsistency (`baseline` = 3 for abort, `adversarial_budget` = 2, `merge_gate` = its own) is left alone — unifying would break the existing runbooks for no gain. Documented in `pre-merge-gate.md`.
+  - **Ships `M1-measure/pre-merge-gate.md`** — the pre-merge ritual, exit-code reading, and auditable re-baselining (closes the review's minor "gate operations note" gap).
 - **Execution outcome (2026-07-16): BUILD DONE.** Ships `eval/merge_gate.py` (the entrypoint),
   `eval/gate.py` (the promotion), `eval/test_merge_gate.py` (42 tests), and the operator runbook
   [`pre-merge-gate.md`](./pre-merge-gate.md). Suite **391 → 433 passed / 2 skipped**, no regressions

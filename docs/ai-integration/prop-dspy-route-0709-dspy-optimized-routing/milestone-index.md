@@ -119,7 +119,38 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
   taxonomy+labeling guideline, and a hermetic integrity gate. **Full eval suite: 50 passed
   (10 loader + 30 scorer + 10 integrity).** Reasons executed **ahead of Phase-8 export**: M1-I1
   is the shared linchpin — the sibling `prop-grounding-0709` M2 (corpus-fitness eval + model-fitness
-  matrix) **consumes** this corpus + scorer. Two ratified deviations: (i) **`param_score` wired
+  matrix) **consumes** this corpus + scorer.
+- **2026-07-16 (M1-I2 BUILD PHASE EXECUTED)** — Iteration **M1-I2 (CI floor gate + adversarial suite)**
+  executed via the multi-agent-execution SOP v1.3 on integration branch `prop-dspy-route-0709/M1-I2`
+  off `langchain-poc@b6b1e338`. All 5 issues landed as `--no-ff` merges across 3 rounds
+  (R1 `01` → R2 `03`∥`04` → R3 `02`∥`04` overlap → R4 `05`); worktree discipline held (operator
+  worktree accrued **0** commits, checked every round). **Suite: 433 passed / 2 skipped**
+  (2 skipped = the `live_llm` pair). Delivered: **`route_score`** in `eval/scorer.py` (the symbol the
+  sibling grounding M2-I2 was blocked on), `eval/runner.py` (N-run median / `failure_score` /
+  `max_errors`), `eval/baseline.py` + `baselines/` (FLOOR policy + diff renderer), `eval/adversarial_budget.py`
+  + `budgets/` (both-sided ASR / false-abstain budgets), `tests/test_routing_accuracy.py`,
+  `tests/test_routing_adversarial.py`, `eval/gate.py` + `eval/merge_gate.py` (the pytest-free
+  local gate), `pre-merge-gate.md`, and the `eval`/`live_llm` markers.
+  - **⚠️ The plan was WRONG ELEVEN TIMES** (anchors were 107 commits stale). Chief among them:
+    `route_score` didn't exist; **there is no CI to wire into** (M1-I2-05 re-scoped by rcooley to a
+    local exit-code gate — dead YAML would look like coverage while asserting nothing); **`pytest` is
+    not installed in the api container** (so every `docker exec … python -m pytest` procedure was
+    unrunnable — which is *why* 05's helper promotion into `eval/gate.py` was mandatory); the Haiku
+    two-model premise is false. **Two of the eleven were introduced by the operator while correcting
+    others**, one of them labelled "operator-verified". Full ledger: the iteration file's
+    "Execution fold-in" block.
+  - **⭐ The gate reproduces ADR-007 from first principles.** M1-I2-02's hermetic regression
+    demonstration plants a fault at the real `render_tool_prompt` and scores **0.2143 = exactly 3/14**
+    — ADR-007 §6's historical 10/14→3/14 incident. Verified mechanism: the seed stratum holds exactly
+    14 records of which exactly 3 are `expected=unknown`, which a catalogue-blind model still answers.
+    **ADR-007's "3" was never arbitrary — it is the floor of a model that has forgotten every tool.**
+  - **No numbers were fabricated.** Both artifacts ship `provisional` and **raise** (`BaselineNotPopulated` /
+    `BudgetNotCalibrated`) rather than defaulting, so no gate can pass vacuously against fiction.
+    An independent review caught a HIGH-severity hole in 04's first commit — a `1.0` budget asserts
+    nothing and was reachable **by calibration**, since the never-abstain degenerate the module exists
+    to catch scores exactly `asr = 1.0`. **Phase-3 live calibration is the remaining work.**
+  - Two supersession-patch candidates: **M1-I2-05's re-scope** (the proposal's "CI job" language is
+    aspirational for this fork) and **the pytest-absent runbook correction**. Two ratified deviations: (i) **`param_score` wired
   ADDITIVELY** into `benchmark_models.py` (not the spec's destructive "replace `has_params`") to
   preserve the post-plan `malcolm_ai_benchmarks-routing-*` index (ADR-008) — supersession-patch
   candidate; (ii) operator-side cross-cutting fix updating 4 M1-I1-01 loader tests that over-fit the
