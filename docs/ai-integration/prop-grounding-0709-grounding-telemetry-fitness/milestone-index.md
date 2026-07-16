@@ -5,7 +5,7 @@ permalink: prop-grounding-0709/planning/milestone-index
 sop-version: 1.3
 initiative: prop-grounding-0709-grounding-telemetry-fitness
 proposal: docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md
-last-updated: 2026-07-15b
+last-updated: 2026-07-16
 ---
 
 # Milestone Index — Grounding RAG, Telemetry & Model-Fitness (prop-grounding-0709)
@@ -30,6 +30,14 @@ mechanics already owned by `prop-dspy-route-0709`).
 
 **Total**: ~18–22d aggregate across M1–M3 (P1–P5). No stretch milestone (the proposal
 has no stretch phase; Initiative B is a separate future proposal).
+
+> **Execution progress (2026-07-16, `langchain-poc @ 16f70d9c`, pushed origin+rlyeh):** the
+> `Status` column above is the **planning** status (terminal `ready`). **Execution:** **M1
+> EXECUTED + live-verified** (M1-I1 + M1-I2 done; grounding live on rlyeh, 6331 docs; footgun
+> neutralized; `space_type→cosinesimil` fix). **M2-I1 EXECUTED + live-swept** (corpus-fitness
+> eval built + 720-cell live sweep → A1 answer: adopt the `verbose` Tier-1 shape). **Remaining:
+> M2-I2 (model-fitness matrix), M3 (observe).** Per-iteration detail in the Decision history below
+> and the iteration files' Execution-outcome bullets.
 
 ## Iteration breakdown (Phase 4 — 2026-07-09)
 
@@ -299,3 +307,31 @@ carries an open blocking OQ; no risk-acceptance override was needed.
   broader set** (phi4 q4/q8, llama3.1:8b, llama3.2:3b, mistral:7b, gemma3:4b, phi4-mini) over the
   now-populated `malcolm-ai-grounding` index. **Round plan:** R1 `01` → R2 `02∥03` → R3 `04` →
   R4 `05∥06`, then a live-sweep Phase-3. Milestone table planning Status stays `ready`.
+- **2026-07-15 (M2-I1 BUILD EXECUTED — all 6 issues merged)** — Iteration M2-I1 (corpus-fitness-eval)
+  build phase executed end-to-end on `prop-grounding-0709/M2-I1`, **fast-forwarded onto `langchain-poc`
+  (`86a0d0bd..a5d0033a`), pushed origin+rlyeh, rlyeh synced.** Rounds **R1** `M2-I1-01` (`0af19116`,
+  gold set: 24 queries→gold UUIDs, `tier_expected` enum `1|2|none`, bidirectional corpus∩catalog
+  reconciliation) → **R2** `M2-I1-02` (`f6e8d25a`, 6-format renderer — **reconciled a citation drift**:
+  the plan's `build_dashboard_topics_str` was removed by M1-I1, so the renderer targets the real
+  `ingest_grounding_corpus` Tier-1 doc shape) ∥ `M2-I1-03` (`1d6038a5`, judge-free recall@k/MRR/nDCG
+  + citation scorer, owns the OQ-007 tier join — 03 computes `tier_correct`, 05 emits) → **R3**
+  `M2-I1-04` (`4415c072`, N×M sweep, per-format temp index, injectable seams) → **R4** `M2-I1-05`
+  (`d7ef8e2b`, tier-emit → `malcolm_ai_benchmarks-corpus_fitness-*`, mirrors M3-I1-01 tier fields) ∥
+  `M2-I1-06` (`9b8c4e68`, best-format report + regression gate). **Consume-not-fork held** — `param_score`
+  and the sibling P1 harness untouched. Whole `tests/eval/` suite green (**156 passed / 1 skipped**).
+  Each issue has an inline Execution-outcome bullet + an independently-verified diff. No supersession
+  patches (all changes were review-rec fold-ins / operator reconciliations).
+- **2026-07-16 (M2-I1 Phase-3 LIVE SWEEP — done; produced the A1 answer; caught 2 more issues)** — Ran
+  the corpus-fitness sweep live on rlyeh against the populated `malcolm-ai-grounding` index: **6 formats
+  × 5 models × 24 gold queries = 720 cells, 0 errors.** **A1 RESULT: adopt the `verbose` Tier-1 corpus
+  shape** (verbose lead-paragraph text) — top retriever on recall@1/mrr/ndcg among the recall@5=1.000
+  ties, **beats today's `baseline`** (0.958→1.000); over-stuffing (`rich`) doesn't help; `no_fields`
+  also wins. Citation (model-dependent): gemma3-4b ≈ phi4-q4 (0.83) > mistral (0.77) > phi4-mini (0.62)
+  > llama-3.2-3b (0.48). **Two live fixes** the hermetic suite couldn't catch: (1) cite step
+  `chat_model.bind(temperature=0)` fails — ChatOllama forwards `temperature` into ollama's `chat()`
+  which rejects it → dropped the bind (`b424c7b8`); (2) **GPU CUDA-OOM** — the originally-chosen 7-model
+  set (phi4-q8_0 15 GB + phi4-q4 9 GB → ~24 GB) OOM'd; trimmed to a 5-model VRAM-safe set + `keep_alive`.
+  **720 tier docs shipped** to `malcolm_ai_benchmarks-corpus_fitness-000001`; temp `-fit-*` indices torn
+  down; grounding index intact (6331). Artifacts committed `16f70d9c`: `report_baseline.json` (first
+  regression-gate baseline) + `corpus_fitness/RESULTS-2026-07-16.md`. **M2-I1 FULLY COMPLETE. Next =
+  M2-I2 (model-fitness matrix); then M3 (observe).**
