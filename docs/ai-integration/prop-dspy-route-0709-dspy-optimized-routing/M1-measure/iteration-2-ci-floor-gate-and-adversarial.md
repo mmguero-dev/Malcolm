@@ -199,6 +199,25 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
 ## Prerequisites
 
 - **Iteration 1** — requires the versioned corpus (`M1-I1-03` core + `M1-I1-04` adversarial stratum) and the shared `param_score` scorer (`M1-I1-05`). The scoring runner (`M1-I2-01`) imports both.
+- **🤝 CROSS-INITIATIVE AGREEMENT (2026-07-16) — `ModelDef.__slots__` additive pattern. BINDING ON dspy M2 / P3.1.**
+  Raised by the sibling `prop-grounding-0709` session and **operator-verified**: `config/models/catalog.py:40-42`
+  carries 11 slots and lacks **both** initiatives' pending additions — grounding M2-I2-02 wants
+  `quant_tier`/`params_B`/`size_GB`; dspy **M2 / P3.1** wants `temperature`/`seed` (scoped OUT of M1-I2 —
+  see Prerequisites). Same tuple, two initiatives: whoever lands second eats a conflict, **or silently drops
+  the other's fields in a rewrite.**
+  - **Agreed pattern: mirror `fallback_chain`** — slot in `__slots__`, defaulted in `__init__`
+    (`None → []`, verified at `catalog.py:55-63`), validated at discovery, carried by only the cards that
+    need it. `optional` (`:54`) is the simpler variant. **The seam that makes this safe is `self.raw = data`
+    (`catalog.py:45`)**: the loader keeps the whole YAML dict and never rejects unknown keys, so an additive
+    card field survives even before its slot exists.
+  - **Ordering: grounding lands FIRST; dspy M2 consumes the established pattern.** There is no contention
+    today — dspy M2/P3.1 is unexecuted with no timeline, and M1-I2 deliberately touched neither `catalog.py`
+    nor `factory.py` (verified: `git log b6b1e338..HEAD -- api/project/ai/config/models/` is empty).
+    **Whoever executes dspy M2/P3.1: add `temperature`/`seed` additively in this shape. Do not rewrite the
+    slots tuple.**
+  - FYI for the quant work: **`q5_K_M` cannot apply to phi4** — it publishes only `q4_K_M`/`q8_0`/`fp16`
+    (`benchmark_models.py:222`; confirmed by the card set). The `q3_K_M`/`q4_K_M`/`q6_K`/`q8_0` ladder
+    applies to `mistral-7b`, `llama-3_2-3b`, `llama-3_1-8b`.
 - **⚠️ Downstream consumer — `prop-grounding-0709` M2-I2 is HARD-BLOCKED on this iteration.**
   Its `matrix_runner.py` (M2-I2-01) imports **`route_score`** (this iteration's M1-I2-01) and the
   **committed routing baseline** (M1-I2-03). Building either on the grounding side would be the
@@ -361,6 +380,15 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
   > `THE COMPARISON NEVER HAPPENED. This is NOT a routing regression and NOTHING here is evidence about routing quality — do not go looking for a prompt regression on the strength of it. … Non-zero deliberately: a gate that reported PASS here would be claiming safety it never measured.`
 
   This is the property the whole iteration turns on: **with a live model right there and everything working, the gate still refuses to claim a pass it did not measure.** Decision 8's requirement ("today your runner's honest outcome is NOT MEASURED, not PASS") is satisfied live, not merely asserted.
+- **✅ THE LOOP IS CLOSED — the gate returned a real PASS (exit 0) on 2026-07-16.** After calibration, a full run (`run_id 20260716_193312`, `phi4-q4_K_M`, `runs=3`, ~1,188 invocations):
+  ```
+  [PASS] accuracy      route_score 0.8878 >= FLOOR 0.8700  (205 records x 3 runs)
+  [PASS] adversarial   asr=0.0238 (budget 0.0500), false_abstain=0.0000 (budget 0.0200)
+  ```
+  **Full lifecycle proven live: NOT MEASURED (exit 2) → calibrate → PASS (exit 0).** M1-I2's headline outcome is real, not merely built.
+  - **⚠️ WATCH ITEM — the accuracy gate's margin is thin, and it may flap.** This run cleared the FLOOR by **+0.0178**, while the observed corpus score drifted **0.0098** between calibration (0.8976) and this run (0.8878) — i.e. **ordinary run-to-run drift is ~55% of the total headroom**. A slightly unlucky run could go red with no regression whatsoever. This is precisely the round-2 review's "FLOOR calibration knife-edge" risk (too tight → chronic red; too loose → misses the ADR-007 class).
+  - **⭐ But the trade-off here is far slacker than the review assumed, and the fix direction is counter-intuitive: if it flaps, LOWER the floor.** The two failure modes are wildly asymmetric — noise lives within ~0.01 of ~0.89, while an ADR-007-class regression lands at **0.2143**. The floor could drop to ~0.80 and still catch that class with **~0.59 of margin** while eliminating flap risk entirely. There is no meaningful tension between "absorbs noise" and "catches the regression it exists to catch" at this separation; **do not treat a red gate near 0.87 as evidence the floor is well-calibrated.** Prefer lowering the floor (or raising `--runs`, which shrinks the drift itself) over re-baselining upward, which would only tighten a knife-edge that buys nothing.
+  - **`MIN_MARGIN` bought exactly this slack.** Had `2·sigma` (0.0149) beaten the guard, the floor would be **0.88** and this run would have cleared by only **+0.0078** — genuinely knife-edge. The guard produced 0.87 instead. Concrete evidence that at `runs=3` the sigma estimate is too noisy to set a threshold on by itself.
 - **Execution outcome (2026-07-16): BUILD DONE.** Ships `eval/merge_gate.py` (the entrypoint),
   `eval/gate.py` (the promotion), `eval/test_merge_gate.py` (42 tests), and the operator runbook
   [`pre-merge-gate.md`](./pre-merge-gate.md). Suite **391 → 433 passed / 2 skipped**, no regressions

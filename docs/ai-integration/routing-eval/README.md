@@ -344,8 +344,22 @@ The committed 2026-07-16 calibration of `phi4-q4_K_M` (615 + 573 invocations,
 
 This baseline **discriminates** — the single most important property, and the one
 easiest to lose. It sits at ~0.90 against a 0.87 floor while an ADR-007-class
-regression lands at 0.2143: real room between "absorbs noise" and "blind to a
-regression".
+regression lands at 0.2143.
+
+The first real gate run (2026-07-16) came back **PASS**: `route_score 0.8878 >=
+FLOOR 0.8700`, `asr=0.0238 <= 0.05`, `false_abstain=0.0000 <= 0.02`.
+
+> **⚠️ If the accuracy gate ever flaps, LOWER the floor — don't re-baseline
+> upward.** That run cleared by only **+0.0178**, while ordinary run-to-run drift
+> was **0.0098** (0.8976 at calibration vs 0.8878 at the gate) — **~55% of the
+> headroom**. So a red gate near 0.87 is as likely to be luck as regression.
+>
+> The instinct is to treat a tight floor as rigorous. Here it buys nothing: noise
+> lives within ~0.01 of ~0.89, but a real regression lands at **0.2143**. A floor
+> of ~0.80 would still catch that class with ~0.59 of margin *and* never flap.
+> The two failure modes are nowhere near each other at this separation. Raising
+> `--runs` (odd) also works — it shrinks the drift itself rather than tolerating
+> it.
 
 Two things worth reading off it:
 
