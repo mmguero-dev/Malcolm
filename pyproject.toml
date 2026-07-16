@@ -7,6 +7,8 @@
 # Adding a marker here is paperwork — it does NOT change behaviour for tests that
 # don't use the marker. Keep this list alphabetised.
 markers = [
+    "eval: routing-evaluation tests that score the versioned corpus under api/project/ai/tests/eval/ through the graph's safety_single path (prop-dspy-route-0709 M1-I2). Hermetic by default — the LLM is stubbed behind the runner's select_fn seam; the subset that needs a real model additionally carries `live_llm`. Allows `-m eval` to run the gates alone.",
+    "live_llm: tests that require a live LLM endpoint (the rlyeh socat -> Ollama relay; unreachable from any hosted runner). Auto-skipped unless PYTEST_LIVE_LLM_MODEL names a model in the catalogue, following the PYTEST_OPENSEARCH_URL idiom. Operator-run in Phase-3 from inside the api container. See api/project/ai/tests/test_routing_adversarial.py.",
     "opensearch: integration tests that require a live OpenSearch instance reachable on OPENSEARCH_URL (see api/project/ai/tests/test_opensearch_saver.py).",
     "skip_if_no_external_mcp: tests that depend on external community MCP servers running on 127.0.0.1:8086 / 127.0.0.1:8087. Auto-skipped via the session-scoped TCP probe in api/project/ai/tests/conftest.py when those ports are not open. Per proposal P7.2, restoring the missing community MCPs is out of scope.",
     "slow: tests with long wall-clock runtime (≥ several seconds). Allows `-m 'not slow'` to skip during quick iteration.",
