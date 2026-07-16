@@ -150,7 +150,33 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
     nothing and was reachable **by calibration**, since the never-abstain degenerate the module exists
     to catch scores exactly `asr = 1.0`. **Phase-3 live calibration is the remaining work.**
   - Two supersession-patch candidates: **M1-I2-05's re-scope** (the proposal's "CI job" language is
-    aspirational for this fork) and **the pytest-absent runbook correction**. Two ratified deviations: (i) **`param_score` wired
+    aspirational for this fork) and **the pytest-absent runbook correction**.
+- **2026-07-16 (M1-I2 PHASE-3 LIVE — partially complete)** — Ran on rlyeh against the live stack
+  (api container → socat → host Ollama). Fast-forwarded to `langchain-poc@fc79eed5`, pushed to
+  origin + the rlyeh hub, rlyeh working tree synced.
+  - **⭐ The accuracy baseline is REAL and it DISCRIMINATES.** 205 records × 3 runs = 615
+    invocations, exit 0, **`n_errors=0`**: `route_score` **0.9024** (FLOOR **0.86**, sigma 0.0197),
+    `param_score` **0.7545** (FLOOR **0.70**, sigma 0.0229). It sits at 0.90 with a 0.86 floor while
+    an ADR-007-class regression lands at **0.2143** — real headroom between absorbing noise and going
+    blind. Contrast the sibling `corpus_fitness` baseline, saturated at 1.0 and discriminating
+    nothing. On both metrics the margin came from **observed sigma, not the `MIN_MARGIN` guard** — the
+    FLOOR policy is doing real work.
+  - **Signal for M2/M3:** `param_score` (0.75) trails `route_score` (0.90) markedly — the model picks
+    the right *tool* far more reliably than it fills the right *params*. **Param content is where the
+    optimization headroom is.**
+  - **⭐ The gate's three-way contract is proven live:** with the relay up, a healthy model available,
+    and artifacts still provisional, `merge_gate` returned **exit 2 / NOT MEASURED** and explicitly
+    warned against hunting a prompt regression. It refuses to claim a pass it did not measure.
+  - **⚠️ Phase-3 caught a real defect (fixed `9f2c5507`): `git_sha` provenance was silently empty**
+    in the api container — which has no git binary and no `.git` dir, and is the *only* place a
+    baseline can be produced. Every real baseline was unattributable; the hermetic tests could not
+    catch it because they inject the sha at the `build_baseline` seam. Both `_git_sha()` copies now
+    read `MALCOLM_EVAL_GIT_SHA` and the CLI warns when it lands empty. Direct analogue of the sibling
+    initiative's `cosine→cosinesimil` Phase-3 catch.
+  - **Remaining:** re-run the baseline with `MALCOLM_EVAL_GIT_SHA` set (the current artifact is
+    unattributable and must not be committed as-is); finish the adversarial-budget calibration
+    (573 invocations, in flight); commit both artifacts; then the gate flips from NOT MEASURED to a
+    real PASS/BREACH verdict. Two ratified deviations: (i) **`param_score` wired
   ADDITIVELY** into `benchmark_models.py` (not the spec's destructive "replace `has_params`") to
   preserve the post-plan `malcolm_ai_benchmarks-routing-*` index (ADR-008) — supersession-patch
   candidate; (ii) operator-side cross-cutting fix updating 4 M1-I1-01 loader tests that over-fit the

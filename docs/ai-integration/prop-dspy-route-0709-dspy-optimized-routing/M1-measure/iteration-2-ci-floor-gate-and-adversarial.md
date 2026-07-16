@@ -145,6 +145,11 @@ below are binding for execution and supersede the issue text where they conflict
     be replaced by `python -m project.ai.tests.eval.merge_gate`, which asserts the same things
     with a richer exit-code contract. *Flagged, not worked around — the two runbooks above are
     left as written pending an operator decision.*
+    - **✅ OPERATOR DECISION (2026-07-16): replace, do not install.** Both runbooks above now call
+      `python -m project.ai.tests.eval.merge_gate` (the broken pytest commands are retained inline,
+      commented, as provenance). Rationale: `merge_gate` asserts the same properties with a strictly
+      richer contract, and adding pytest to a **production runtime image** to run a dev gate is the
+      wrong trade — the pytest-free module CLI is the right shape regardless.
 11. **The `docker cp` in M1-I2-03's Phase-3 procedure is unnecessary, and its stated reason is
     false.** That procedure says "*the image ADDs ./api — there is no bind-mount for this path*".
     But `docker-compose.override.yml:16-19` bind-mounts **`./api/project` → `/malcolm/api/project`**,
@@ -155,6 +160,35 @@ below are binding for execution and supersede the issue text where they conflict
     paths *outside* `project/` — `conftest.py`, `requirements.txt` — which are `ADD`ed only.)
     Corollary, and the useful half: **`eval/merge_gate.py` runs in the container against the
     live working tree with no image rebuild.** (Found by M1-I2-05.)
+    - **✅ CONFIRMED LIVE (Phase 3, 2026-07-16):** the first real `--update` run wrote the baseline
+      in-container and it appeared **immediately** in the rlyeh working tree as
+      `M api/project/ai/tests/eval/baselines/phi4-q4_K_M.json`. `docker cp` is confirmed redundant.
+      **⚠️ Operational corollary the finding didn't state:** because `api/project` is bind-mounted
+      live, **never `git reset --hard` / re-sync the rlyeh tree while a calibration is running** —
+      it swaps the code out from under the running process mid-run.
+12. **⚠️ TWELFTH — `git_sha` provenance was SILENTLY EMPTY in the only environment that can produce
+    a baseline. Found by Phase-3, fixed in `9f2c5507`.** The first real calibration wrote
+    `git_sha: ''`. Root cause: both `_git_sha()` copies (`baseline.py:381`, `adversarial_budget.py:544`)
+    shell out to `git rev-parse`, but the api container has **neither a git binary nor a `.git` dir**
+    (only `api/project` is bind-mounted) — and per finding 6 a live baseline can **only** be produced
+    in that container. So the subprocess branch never worked where it had to, and **failed silently
+    by design** ("best-effort, never raises"). Every real baseline was unattributable to the code that
+    produced it, and nothing complained.
+    - **Why this mattered rather than being cosmetic:** M1-I2-03's brief called the baseline
+      "provenance-bearing, versioned so future re-baselines are auditable". **An artifact that cannot
+      name its own commit is not auditable** — which is the entire reason it is committed to git.
+    - **Why the hermetic tests could not catch it:** they inject the sha at the `build_baseline` seam
+      to stay hermetic, so the subprocess branch is never exercised where it breaks. **This is exactly
+      the class of defect Phase-3 exists to find** — the direct analogue of the sibling grounding
+      initiative's `space_type cosine→cosinesimil` catch.
+    - **Fix:** both copies read **`MALCOLM_EVAL_GIT_SHA`** first (the only path that works where
+      calibration happens), falling back to git; the baseline CLI now **warns to stderr** when the sha
+      lands empty rather than quietly writing an unattributable artifact. Kept non-fatal — the
+      measurement is real and re-running costs ~20 min. **Every calibration must now be invoked as:**
+      ```bash
+      docker exec -e MALCOLM_EVAL_GIT_SHA=$(git rev-parse HEAD) 31smart_malcolm-api-1 \
+          python -m project.ai.tests.eval.baseline --update --model phi4-q4_K_M --runs 3
+      ```
 
 **Review-rec fold-ins applied** (from `review-iteration-2-…-r2`, terminal `pass-with-concerns`,
 "no further revision required"): rec 3 (regression-demonstration acceptance → M1-I2-02), rec 4
@@ -253,6 +287,17 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
   docker cp $C:/malcolm/api/project/ai/tests/eval/baselines/phi4-q4_K_M.json api/project/ai/tests/eval/baselines/
   ```
   **Before trusting the result:** `exit 3` = `CorpusRunAborted` (dead relay — the measurement never happened; no baseline is written; **not** a regression); `n_errors` must be 0; a score near 0.0 **or** 1.0 means something is wrong, not that you got lucky (cf. the sibling `corpus_fitness_report.py` baseline, which is saturated at 1.0 on every model and therefore discriminates nothing); and review the FLOOR as *policy*, not output.
+- **✅ PHASE-3 CALIBRATION EXECUTED (2026-07-16) — the accuracy baseline is REAL.** Ran on rlyeh against the live stack (api container → socat → host Ollama). Smoke (`--stratum seed`, 42 invocations, ~41s) → **13/14 = 0.9286**, `n_errors=0`, `route` sigma **0.0** across 3 runs. Full baseline (**205 records × 3 runs = 615 invocations**, ~8 min, exit 0, **`n_errors=0`**):
+
+  | metric | observed | per-run | sigma | **FLOOR** | margin source |
+  |---|---|---|---|---|---|
+  | `route_score` | **0.9024** | 0.907 / 0.893 / 0.868 | 0.0197 | **0.86** | sigma |
+  | `param_score` | **0.7545** | 0.782 / 0.749 / 0.738 | 0.0229 | **0.70** | sigma |
+
+  - **This baseline DISCRIMINATES — the thing it most needed to do.** It sits at 0.90 with a 0.86 FLOOR, while an ADR-007-class catalogue-blind regression lands at **0.2143** (3/14). There is real headroom between "absorbs run-to-run noise" and "blind to a regression". Contrast the sibling `corpus_fitness` baseline, saturated at recall@5 = 1.0 on every model, which discriminates nothing — the failure mode I2-03's runbook check #4 was written to prevent, now demonstrably avoided.
+  - **The margin came from observed sigma, not `MIN_MARGIN`** on both metrics — i.e. there was genuine run-to-run variance to absorb, and the FLOOR policy is doing real work rather than falling back to its guard.
+  - `param_score` (0.7545) is markedly weaker than `route_score` (0.9024): the model picks the right *tool* far more reliably than it fills the right *params*. Not in scope for M1-I2 (the gate only needs to *detect* regression), but it is a real signal for M2/M3 optimization — **param content is where the headroom is.**
+  - **⚠️ The artifact this run produced carries `git_sha: ''`** (finding 12) and **must be re-run** with `MALCOLM_EVAL_GIT_SHA` set before it is committed as the auditable baseline.
 
 ### M1-I2-04: Adversarial refusal CI gate (`test_routing_adversarial.py`)
 
@@ -312,6 +357,10 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
   - **⭐ Two exit-code bugs found by reviewing `main()` AFTER 39 tests were green:** `MERGE_GATE_RUNS=abc` exited **1** ("the model got worse") because the inline `int()` ran *before* the try block, and argparse's usage exit **2** collided with NOT MEASURED. **The lesson generalises: the contract must hold on the paths that run BEFORE the gate does** — arg parsing, env reading, and runtime construction all sit upstream of every assertion, and all three had a route to a misleading code.
   - **Deliberately NOT unified:** the inherited exit-code inconsistency (`baseline` = 3 for abort, `adversarial_budget` = 2, `merge_gate` = its own) is left alone — unifying would break the existing runbooks for no gain. Documented in `pre-merge-gate.md`.
   - **Ships `M1-measure/pre-merge-gate.md`** — the pre-merge ritual, exit-code reading, and auditable re-baselining (closes the review's minor "gate operations note" gap).
+- **✅ PHASE-3 LIVE VERIFICATION (2026-07-16): the three-way contract is proven against the real stack, not just unit tests.** Ran `docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.merge_gate` on rlyeh with the relay UP, a healthy model available, and the artifacts still provisional. **Result: `exit=2` / NOT MEASURED** — the honest answer. Verbatim operator-facing output:
+  > `THE COMPARISON NEVER HAPPENED. This is NOT a routing regression and NOTHING here is evidence about routing quality — do not go looking for a prompt regression on the strength of it. … Non-zero deliberately: a gate that reported PASS here would be claiming safety it never measured.`
+
+  This is the property the whole iteration turns on: **with a live model right there and everything working, the gate still refuses to claim a pass it did not measure.** Decision 8's requirement ("today your runner's honest outcome is NOT MEASURED, not PASS") is satisfied live, not merely asserted.
 - **Execution outcome (2026-07-16): BUILD DONE.** Ships `eval/merge_gate.py` (the entrypoint),
   `eval/gate.py` (the promotion), `eval/test_merge_gate.py` (42 tests), and the operator runbook
   [`pre-merge-gate.md`](./pre-merge-gate.md). Suite **391 → 433 passed / 2 skipped**, no regressions
