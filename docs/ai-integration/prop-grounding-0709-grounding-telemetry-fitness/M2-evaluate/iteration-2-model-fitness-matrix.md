@@ -302,6 +302,37 @@ in the same pass.** An SOP amendment is agreed with the sibling session, to be d
 - **Blocks:** M2-I2-05
 - **Blocked by:** M2-I2-01
 - **Open Questions:** none
+- **Execution outcome (2026-07-16, commit `18eb0b98`, merged `1323cf33`):** `ModelDef.__slots__` extended
+  **additively** with `quant_tier: str|None` / `params_B: float|None` / `size_GB: float|None`, **appended
+  after `raw` so all 11 pre-existing slots keep their exact positions** — the fold-in §B cross-initiative
+  agreement is honored and dspy's `temperature`/`seed` append cleanly after ours (operator-verified in the
+  diff). Adds `ALLOWED_QUANT_TIERS` (16, closed), pure offline `quant_tier_from_tag`/`params_B_from_tag`,
+  `_validate_quant_metadata` called **before** construction, 3 new q5_K_M cards (mistral-7b, llama-3_2-3b,
+  llama-3_1-8b), `quant_tier`+`params_B` on the 18 ladder cards, `QUANT_MODELS` 15→18 (single hunk;
+  `benchmark_models.py` otherwise byte-intact), plus `tests/quant_metadata.py` (live authoring helper) and
+  100 hermetic tests. **25 cards declare nothing new — optionality genuinely exercised.**
+  **⚠️ FIFTH FALSE PREMISE (operator-verified, silent-failure class):** the plan treats Q5_K_M as a pure
+  `QUANT_MODELS` addition, but it is a **two-place vocabulary change**. `benchmark_report.py:29`'s
+  `QUANT_ORDER` lacked `q5_K_M`, and `quant_of()` (`:62-66`) **returns `"default"` for any absent tier** —
+  so every q5 cell would have silently reported `quant="default"`, colliding with its own base card in the
+  report axis **and** in `matrix_runner`'s `--quant` filter and `quant` column. The headline deliverable was
+  inert without this. **Ratified deviation:** one-line additive fix to `benchmark_report.py` (outside the
+  issue's declared ownership) + a mutation-verified regression test. The missing half failed **silently**,
+  not loudly — which is why it survived planning and review.
+  **Decisions downstream inherits:** (1) **`size_GB` is `None` on every card** — schema only; `/api/show`
+  does **not** report size (a spec inaccuracy — size comes from `/api/tags`), and Ollama was unreachable, so
+  values were **deferred rather than estimated** given the "wrong `size_GB` in a whitepaper" hazard →
+  **M2-I2-05 renders N/A, never 0**; (2) `params_B` is the tag's **advertised** figure (14.0 for phi4, not
+  14.7) — label the column accordingly; (3) decimal GB (`/1e9`), matching Ollama's own CLI — mixing
+  GB/GiB in a customer table is the hazard; (4) `quant` is already mapped in `TEMPLATE`, so q5 cells flow to
+  OpenSearch with no mapping change — **but `quant_tier`/`params_B`/`size_GB` are NOT mapped**, so M2-I2-05
+  must add them to `TEMPLATE` + bump `_meta.mapping_version` or `dynamic: strict` drops them silently.
+  **fp16 anchor — OPERATOR DECISION (rcooley, 2026-07-16): do NOT expand; disclose the gap.** Only phi4 has
+  an fp16 card, so per-family quantization cost is unmeasured. Adding mistral-7b/llama-3_2-3b/llama-3_1-8b
+  fp16 would cost 3 cards + ~37 GB of pulls and land mostly as "N/A — exceeds class budget" on the 8-16 GB
+  laptop class (7b/8b fp16 ≈ 14-16 GB), i.e. the anchor would not be deployable on either profiled class.
+  **M2-I2-05 must state plainly that per-family quantization cost is unmeasured** rather than imply the fp16
+  column is complete. P4.2's "anchor cells to fp16" is therefore **partially met (phi4 only), by decision.**
 - **Notes:** `QUANT_MODELS` sweep verified at `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L133-L142` (no Q5_K_M present). Quant metadata absent from `ModelDef.__slots__`: `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/models/catalog.py:L40-L42`. Additive/backward-compatible mandate (mirrors sibling `temperature`/`seed`): proposal cross-cutting model-card row `…grounding-telemetry-fitness-07-09-2026.md:L164`; P4.2 anchor `…grounding-telemetry-fitness-07-09-2026.md:L333-L346`.
 
 ### M2-I2-03: Hardware-class harness (tok/s, VRAM, cold/warm, percentiles) + fit-check
@@ -312,6 +343,41 @@ in the same pass.** An SOP amendment is agreed with the sibling session, to be d
 - **Blocks:** M2-I2-05
 - **Blocked by:** M2-I2-01
 - **Open Questions:** none
+- **Execution outcome (2026-07-16, commit `d0f608a9`, merged into `prop-grounding-0709/M2-I2`):** Shipped
+  `eval/hardware_telemetry.py` (884 LOC) + 53 hermetic tests. Fills M2-I2-01's seam via
+  `make_telemetry_fn(*, hardware_class, ollama_url=None, probes=9, prompt="hi", keep_alive="5m",
+  timeout=180.0, catalog=None, resolve_tag_fn=None, generate_fn=None, ps_fn=None, unload_fn=None,
+  rss_fn=None) -> Callable[[str, str], Awaitable[dict]]` — one factory per class; validates class id + odd
+  `probes` **at factory time, before `run_matrix` builds a catalog/graph/model**. Telemetry from Ollama only
+  (no NVML/`nvidia-smi`): `/api/generate` `eval_count`/`eval_duration` → tok/s; `load_duration` → cold-vs-warm
+  (the number `warmup_model:338-346` discards); `total_duration` → p50/p95 (not wall clock — free of
+  harness→server jitter); `/api/ps` `size`+`size_vram` → VRAM. **Field names verified against the vendored
+  `ollama` client (`_types.py:243-259`, `:582-592`), not from memory.** `benchmark_models.py` byte-intact;
+  `catalog.py`/cards/`QUANT_MODELS` untouched.
+  **Memory is TWO columns, never merged** (the OQ-005 labelling requirement): `mem_vram_bytes` (GPU) vs
+  `mem_rss_bytes`/`mem_rss_peak_bytes` (CPU-only), behind `mem_kind` (`"vram"`/`"rss"`) + `hardware_kind`
+  (`"gpu"`/`"cpu"`) — **M2-I2-05 must branch on `mem_kind`**. `mem_ps_size_bytes` exposes partial-offload
+  spill (`< mem_vram_bytes` ⇒ spilling). Also exports `FIT_EXCEEDS_RENDER == "N/A — exceeds class budget"`
+  (the literal, so 05 doesn't re-invent it), `HARDWARE_CLASSES`, `get_hardware_class`, `fit_check`,
+  `telemetry_keys()`. `fits_class` is `bool|None` where **`None` = unmeasured, NOT "doesn't fit"**.
+  **Ratified deviation:** exceeding budget yields `fit_status="exceeds_budget"` + the render literal, **not**
+  `status="skipped"` (a literal reading of "extend the fail-soft skip"). Correct: routing accuracy is
+  hardware-invariant, so an over-budget model's `route_score` is still real data — it just must not be
+  *recommended* for that class; and since the merge is a plain `cell.update()`, clobbering `status` would
+  destroy `matrix_runner`'s outage-vs-result signal.
+  **Also fixed** `test_matrix_runner::test_template_is_strict_and_versioned`, whose `== 1` pin contradicted
+  its own docstring and would have failed 04 identically (both issues hit it independently).
+  **⚠️ CPU-only RSS path: BUILT + unit-tested, NOT live-verified** (no CPU class per §C) — stated plainly,
+  not silently dropped nor silently claimed verified. **New constraint surfaced (amends §C, NOT implied by
+  OQ-005(c) as written): `psutil` only sees its own PID namespace**, so the RSS substitute is meaningful only
+  when the harness is **co-located with the Ollama server** — the natural CPU-only single-box shape, but
+  **not** the current containerised deployment. Returns `None` when no Ollama process is visible, never `0`.
+  **Verification beyond the brief:** drove the default `_http_generate`/`_http_ps` end-to-end against a real
+  HTTP server speaking Ollama's wire format (real `httpx`, real sockets — not just injected fakes): 120 tok/3s
+  → 40.0 tok/s; `load_duration` 7e9 ns → cold 7000 ms vs warm 0 ms; a 9 GiB model fits `rlyeh-gpu-24gb` and
+  exceeds `mythos-laptop-gpu-8gb`. Suite: eval 463→516/2.
+  **⚠️ Its `tests/` figure (897→950/21) is WRONG — see the R2 merge note; its venv drifted (21 skips vs the
+  true 18), so tests it believed verified were silently skipping.**
 - **Notes:** **OQ-005 resolved 2026-07-13 (rcooley), sub-decisions (b) + (c): telemetry source = Ollama `/api/generate` (`eval_count`/`eval_duration`) + `/api/ps`, no NVML/`nvidia-smi`; CPU-only substitute = peak RSS / RAM-delta.** Rationale carried forward: NVML would be more precise on VRAM but adds a host-level dependency that will not exist uniformly across the field hardware classes being profiled (and not at all on CPU-only ones) — precision the matrix's purpose (relative fitness per class) does not require. `OLLAMA_URL` parameterization: `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L580`. Warmup measured-then-discarded (source of cold/warm): `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L248-L263`. Fail-soft skip to extend into "N/A — exceeds class budget": `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L609-L639`. P4.2 anchor: `…grounding-telemetry-fitness-07-09-2026.md:L333-L346`.
 
 ### M2-I2-04: Confidence-interval upgrade to the `--runs` aggregation
@@ -322,6 +388,44 @@ in the same pass.** An SOP amendment is agreed with the sibling session, to be d
 - **Blocks:** M2-I2-05
 - **Blocked by:** M2-I2-01
 - **Open Questions:** none
+- **Execution outcome (2026-07-16, commit `b93d4774`, merged into `prop-grounding-0709/M2-I2`):** Shipped
+  `eval/matrix_stats.py` + 96 hermetic tests. **Stdlib-only** (`random`/`statistics`/`math`; numpy/scipy
+  confirmed absent from `api/requirements.txt` and **banned by a subprocess test**), import-light, mirroring
+  `scorer.py`/`baseline.py` discipline. `benchmark_models.py` untouched — its mean+range is byte-intact per
+  OQ-005(a); the "upgrade" is that the *matrix consumes* a CI.
+  **Both uncertainties shipped, as §C requires.** Marginal: `cell_ci(cell, *, metric="route",
+  confidence=0.95, resamples=10_000, seed=20260716) -> ConfidenceInterval`. Paired:
+  `cell_paired_ci(cell_a, cell_b, ..., tie_band=TIE_BAND) -> PairedDifference` with
+  `.verdict -> "a_better"|"b_better"|"tied"|"unmeasured"`, requiring **both** significances (paired CI
+  excludes zero **and** lead > `TIE_BAND`). Plus `TIE_BAND = 0.01` (docstring carries the measured-drift
+  provenance), `cell_run_spread(...) -> UnstableRunSpread`, `annotate_cell(...)`, `CI_COLUMNS`.
+  **§C's paired-tighter thesis is CONFIRMED empirically** (n=39, A=35/39 vs B=32/39): marginal A ±0.0897,
+  B ±0.1154, independent-arms ±0.1462, **paired ±0.0897 — 1.63× tighter than independent arms**;
+  model-vs-itself yields **exactly [0,0]** (the definitive pairing regression test; independent draws would
+  give ~±0.13). **The operator's ±0.09-at-n=39 estimate is confirmed: measured ±0.0897.**
+  **⚠️ NEW FINDING — reshapes §C's tie-band and binds M2-I2-05: at n=39 the paired bootstrap needs a ~4-record
+  (≈0.10) gap to exclude zero.** Measured: gaps of 1/2/3 records → `tied`; 4+ resolves. **So the 0.01 tie-band
+  is ~10× finer than the corpus can resolve — at this size it is NEVER the binding test; the paired
+  bootstrap's own resolution floor binds first.** The tie-band stays correct as a second line of defence and
+  becomes operative on a larger corpus. **M2-I2-05 must expect LARGE TIED SETS** — "these models are
+  indistinguishable on routing for this corpus" is the honest finding for most pairs, and the whitepaper must
+  say so rather than fill the gap with an argmax. Pinned by
+  `test_the_paired_test_cannot_resolve_gaps_under_four_records_at_n_39`.
+  **Statistical decisions:** percentile bootstrap, 10k resamples, 95%, `DEFAULT_SEED=20260716` on a local
+  `random.Random` (never the global stream — tested); **seed required** (`None` rejected) and recorded on
+  every interval, because a whitepaper number that moves between renders is not defensible. Degenerate
+  semantics: 0 records → `empty_population`/None; n=1 → `too_few_records`/None (every resample is the same
+  record ⇒ would read as infinite precision); all-identical scores → **real** zero-width bounds +
+  `zero_width=True`, status `ok` — distinguishable from failure at a glance; `status != "ok"` checked
+  **before** records are read (aborted cells carry seductive partials).
+  **Decisions M2-I2-05 inherits:** (1) **the CI is NOT symmetric** about the point estimate (percentile
+  method) — **render the bounds, never reconstruct `score ± half_width`**; (2) **`annotate_cell` is NOT wired
+  into `run_matrix`** (file ownership) — **05 or an integration step must call it** on cells read from JSONL
+  before re-shipping, or the CI columns never populate; (3) `run_spread` is **deliberately NOT indexed**
+  (JSONL only, dropped by `cell_to_doc`) — a dashboard column named `route_run_sigma` sitting next to
+  `route_ci_low`, stripped of its caveat, *is* the n=3-vs-n=39 confusion §C exists to prevent; (4) `run_mean`
+  is carried alongside: the legacy figure is the mean **over runs**, which is NOT the cell's mean-of-per-record
+  **medians** — they differ on a flapping record (1.0 vs 0.667); both retained, trap documented and tested.
 - **Notes:** Existing `--runs` mean+range to upgrade: `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L760-L770`. "Upgrade the existing `--runs` mean+range to a confidence interval — the credibility backbone" per proposal P4.3: `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L347-L356`. Split from M2-I2-05 because the statistical method (CI over runs) is a distinct, independently-testable seam from the rendering/recommendation logic.
 
 ### M2-I2-05: Rendered CI-annotated matrix + per-class recommendation
@@ -337,3 +441,41 @@ in the same pass.** An SOP amendment is agreed with the sibling session, to be d
 ## Sizing note
 
 Five issues (target 6–10; slightly under, justified per frontmatter `sizing-rationale` — the P4 deliverable set is four items, decomposed to five clean vertical seams by splitting the P4.3 statistical-method seam from the rendering seam). All S/M under the initiative-wide sub-8h convention. Iteration name is an outcome (a published fitness matrix), not an architectural layer — vertical-slice compliant. Issue names are outcomes (runner, quant metadata, hardware harness, CI aggregation, rendered matrix) — noun-test compliant. 100%-rule coverage of P4: runner (01) + quant (02) + hardware (03) + CI (04) + rendered matrix (05), matching all four P4 deliverables (P4.3 split across 04+05) with no gaps or overlaps.
+
+## R2 merge note (operator, 2026-07-16)
+
+**`TEMPLATE` union resolved at `mapping_version: 2`, not 3.** M2-I2-03 and M2-I2-04 each independently
+bumped `1 -> 2` and each flagged an expected conflict. `matrix_runner.py` in fact **auto-merged cleanly** —
+both property sets landed (03's 17 telemetry columns, 04's 11 CI columns) and both wrote the identical
+version line, so git saw one change. **Version 2 is correct as the union**: the two column sets ship
+together in M2-I2 and no mapping ever existed in the wild carrying only one of them, so numbering the union
+3 would imply a phantom version 2 that was never released. Operator-verified both sets survive in the merged
+dict. The only real conflict was `test_matrix_runner::test_template_is_strict_and_versioned`, which **both
+issues had independently relaxed** from `== 1` (its own docstring mandated a bump the pin then broke);
+resolved to a `>= 2` floor with a merged docstring.
+
+**⚠️ Suite-baseline dispute RESOLVED — and the resolution is a lesson, not bookkeeping.**
+M2-I2-03 reported the `tests/` tree as 897→950 / **21 skipped** and said it had "independently re-verified"
+the 897/21 baseline. M2-I2-04 reported **922 / 18 skipped** at the same base commit and overturned the
+figure. **04 is right.** Operator ran the whole tree at the integration tip in a clean venv installed from
+`api/requirements.txt` (production pins):
+
+| scope | authoritative (production venv) |
+|---|---|
+| `tests/eval/` at `0a07ca7b` | **402 / 2** |
+| `tests/eval/` after M2-I2 R1+R2 | **612 / 2** (= 402 + 61 + 53 + 96) |
+| `tests/` at `3e76460a` (04's base) | **922 / 18** |
+| `tests/` after M2-I2 R1+R2 | **1183 / 18** (= 922 + 112 + 53 + 96 — closes exactly) |
+
+**Root cause: venv drift, not arithmetic.** 03's environment reported **21** skips against the true **18** —
+three tests it believed it had verified were silently *skipping* on a missing dependency. The pass count
+followed. This is [[feedback_python_env_conventions]] and the multi-agent SOP's full-production-pin-set rule
+firing exactly as predicted, and it sharpens the "verified label" rule from fold-in §F: **verification in a
+non-representative environment is not verification** — 03 did check, honestly, and was still wrong, because
+a skipped test is a *green* test. **Only `tests/eval/` is venv-stable** (it has few optional deps and both
+subagents plus the operator agree on it exactly); **the wider `tests/` count is venv-sensitive and must only
+be quoted from a production-pinned venv.**
+
+**Whole `tests/eval/` suite verified GREEN post-union: 612 passed / 2 skipped**, and `tests/` at
+**1183 passed / 18 skipped** — neither subagent tested the union of the two `TEMPLATE` edits; the operator
+did.
