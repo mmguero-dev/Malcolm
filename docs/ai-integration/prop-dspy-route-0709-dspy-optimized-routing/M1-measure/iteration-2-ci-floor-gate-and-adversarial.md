@@ -106,11 +106,55 @@ below are binding for execution and supersede the issue text where they conflict
    correcting someone else's false premises. Lesson for every future subagent prompt here: a citation
    marked "verified" in a prompt is still worth checking — this iteration is now at **nine** false
    premises, and one of them came from the person warning about false premises.
+   - **Update (M1-I2-05, 2026-07-16): the count is now ELEVEN** — see findings 10 and 11 below.
+     Both were found by the *last* issue in the iteration, in code paths that four prior issues,
+     two reviews and a hand-verified fold-in had all read past. Finding 10 in particular
+     invalidates a command printed in **three** places (the I2-02 and I2-04 Phase-3 runbooks and a
+     module docstring), each written by an issue that had already been warned about false
+     premises. The lesson generalises past citations: **a procedure nobody has executed is a
+     hypothesis, not a fact** — every `docker exec … python -m pytest` line here was written by an
+     agent that could not run it, and Phase-3 deferral is exactly what let the error survive.
 9. **The rendered safety prompt is SURFACE-DEPENDENT.** `_render_safety_system_prompt` passes
    `surface_tools`/`ui_context` when a record carries a surface, which swaps the flat
    `Available tools:` catalogue for surface-scoped routing rules. A guard asserting
    `"Available tools:" in prompt` fails on the very first seed record. Assert on the routing
    **shortcuts** instead — they survive both prompt shapes. (Found by M1-I2-02's own guard test.)
+
+10. **⚠️ TENTH FALSE PREMISE — `pytest` IS NOT INSTALLED IN THE API CONTAINER, so every
+    `docker exec … python -m pytest` procedure in this iteration cannot work.** Found by
+    M1-I2-05. The Phase-3 runbooks on **M1-I2-02** (above) and **M1-I2-04** (above), and the
+    docstring of `test_routing_accuracy.py`, all instruct the operator to run
+    `docker exec 31smart_malcolm-api-1 python -m pytest …`. That command dies on
+    `ModuleNotFoundError: No module named 'pytest'`. Verified statically at `ef58a6e7`, three
+    independent ways:
+    - `Dockerfiles/api.Dockerfile` builds wheels from `api/requirements.txt` only
+      (`pip wheel --no-deps -r requirements.txt` → `pip install /wheels/*`), and
+      `requirements.txt` has **no pytest**. `flake8` is installed in the **builder stage
+      alone** and never reaches the runtime image.
+    - `docker-compose.override.yml`'s runtime `pip install` adds the langchain + otel stack —
+      **not pytest**.
+    - An exhaustive grep for `install.*pytest` / `pytest==` / `pytest>=` across every
+      Dockerfile, requirements file, compose file and entrypoint returns **zero hits**.
+
+    **This is why M1-I2-03's baseline CLI works in the container and the pytest gates do not**:
+    `python -m project.ai.tests.eval.baseline` imports no pytest, which is exactly why I2-03
+    could "drive its CLI" live (finding 6) while nothing has yet driven a *pytest* gate there.
+    → **M1-I2-05's runner is a pytest-free module CLI**, and this forced the M1-I2-02 helper
+    promotion into `eval/gate.py` (see 05's execution outcome). **Phase-3 impact:** the I2-02 /
+    I2-04 live-test commands need `pip install pytest` in the container first, or should simply
+    be replaced by `python -m project.ai.tests.eval.merge_gate`, which asserts the same things
+    with a richer exit-code contract. *Flagged, not worked around — the two runbooks above are
+    left as written pending an operator decision.*
+11. **The `docker cp` in M1-I2-03's Phase-3 procedure is unnecessary, and its stated reason is
+    false.** That procedure says "*the image ADDs ./api — there is no bind-mount for this path*".
+    But `docker-compose.override.yml:16-19` bind-mounts **`./api/project` → `/malcolm/api/project`**,
+    and `baselines/` + `budgets/` live under `api/project/…`. An artifact written by
+    `--update` in the container therefore **already appears in the host worktree**; the
+    `docker cp` copies a file onto itself. Harmless in effect, but the rationale is wrong and
+    would mislead anyone reasoning about where artifacts live. (The claim is true for `./api`
+    paths *outside* `project/` — `conftest.py`, `requirements.txt` — which are `ADD`ed only.)
+    Corollary, and the useful half: **`eval/merge_gate.py` runs in the container against the
+    live working tree with no image rebuild.** (Found by M1-I2-05.)
 
 **Review-rec fold-ins applied** (from `review-iteration-2-…-r2`, terminal `pass-with-concerns`,
 "no further revision required"): rec 3 (regression-demonstration acceptance → M1-I2-02), rec 4
@@ -251,3 +295,67 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
   - Still **extends, not replaces**, the ADR-007 P7.1 acceptance gate: `github.inl.gov:SMART/malcolm@b6b1e338:docs/adr/007-langgraph-orchestrator.md:L354`.
   - Proposal deliverable (the CI framing this deviates from): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L211`. **This deviation is a supersession-patch candidate** — the proposal's "CI job" language is aspirational for this fork.
   - **Superseded original text:** "Wire the CI pipeline job that runs both `eval`/`live_llm`-marked suites (accuracy + adversarial), provisions one small local model + the Haiku fallback, and **fails the merge** on regression below the committed baseline or on an adversarial-gate breach. … This is the iteration's headline outcome."
+- **Execution outcome (2026-07-16): BUILD DONE.** Ships `eval/merge_gate.py` (the entrypoint),
+  `eval/gate.py` (the promotion), `eval/test_merge_gate.py` (42 tests), and the operator runbook
+  [`pre-merge-gate.md`](./pre-merge-gate.md). Suite **391 → 433 passed / 2 skipped**, no regressions
+  (the 110 sibling `corpus_fitness` tests included). `param_score` untouched. **No `.github/workflows/*.yml`
+  was authored**, per the re-scope. Live run deferred to Phase-3.
+  - **The three-way contract:** `0` PASS / `1` BREACH / `2` NOT MEASURED / `3` GATE ERROR.
+    **Exit 1 is the only code that means the model regressed**; 2 and 3 both mean the run is not
+    evidence about routing quality. `NOT MEASURED` is non-zero (a vacuous pass is worse than a red
+    gate) but **not 1** (an outage reported as a regression sends someone hunting a nonexistent
+    prompt bug). `GATE ERROR` is 3 because **Python exits 1 on an uncaught exception** — without a
+    broad catch in `main`, a crash in the gate would be indistinguishable from a regression.
+    Precedence **BREACH > NOT MEASURED > PASS**; the report always enumerates every gate's own
+    outcome so a headline cannot hide a gate that never ran. All four mutation-verified.
+  - **⭐ Decision 8 proved, not asserted:** against today's provisional artifacts the gate exits
+    **2 / NOT MEASURED even when handed a FLAWLESS model** — the exact shape of a vacuous pass, and
+    it refuses on both sides. Pinned by `test_the_committed_artifacts_yield_not_measured_today`
+    against the **real committed tree** (skips if calibrated), plus a second test that goes red if
+    the artifacts stop being provisional, so the skip can never be silent.
+  - **⭐ Helper promotion: DONE, and it was forced rather than tidy** (M1-I2-02's deferred call).
+    **pytest is not installed in the api container** (fold-in finding 10), and both gate modules
+    `import pytest` at module scope — so a runner importing the gate from a *test* module could not
+    run in the only place Ollama resolves. `eval/gate.py` now holds both gates' assertion logic,
+    bodies moved **verbatim**; the test modules import them, so there is still exactly ONE
+    implementation and the regression demonstration remains evidence about the live gate *and* the
+    merge gate. Pinned by two subprocess tests that make `import pytest` raise (mutation-verified:
+    adding `import pytest` to `gate.py` fails both), plus a third asserting `eval/__init__.py` still
+    imports neither `gate` nor `merge_gate` (the import-light contract survives).
+  - **⚠️ A vacuous BREACH found and guarded — the mirror of I2-04's vacuous pass, and worse.**
+    `score_corpus` over **zero** records returns `route_score == 0.0` (the mean of an empty list),
+    which is below **every** FLOOR. So a typo'd `--stratum` renders as a *catastrophic routing
+    regression*: a red gate, a plausible number, and nothing measured. Worse than a vacuous pass
+    because it is **actively convincing** — someone would go read a prompt diff for a collapse that
+    never happened. Verified by mutation: with the guard removed the gate returns
+    `Outcome.BREACH, floor=0.98` and a diff reading "No per-record regressions". Reachable only
+    because this entrypoint adds the `--stratum` knob, which is why the guard lives here.
+  - **Population guard:** `baseline.py`'s docstring says "a FLOOR derived on one split is not
+    comparable to one derived on another" but **nothing enforced it** — I2-02's live gate always
+    scores the whole corpus, so the hazard was unreachable until `--stratum` existed. Now checked
+    against `provenance.split`/`stratum` → NOT MEASURED on mismatch. Mirrors I2-04's
+    `benign_stratum` guard.
+  - **⚠️ Two exit-code bugs found in THIS issue's own CLI, by reviewing `main()` after the tests
+    were green — record these.** Both are the iteration's signature failure arriving from inside
+    the thing built to prevent it, and **39 passing tests did not catch either**:
+    1. **A typo'd env var reported a routing regression.** `MERGE_GATE_RUNS` was parsed by an
+       inline `int()` in an argparse `default=`, evaluated **before** `main`'s try block — so
+       `MERGE_GATE_RUNS=abc` raised `ValueError` and **Python's uncaught-exception exit is 1**,
+       which in this contract means *the model got worse*. Verified live before the fix.
+    2. **`argparse` exits 2 on a usage error** — the Unix convention — which collides with **NOT
+       MEASURED**. A mistyped flag told the operator to go check the socat relay. Fixed with
+       `_GateArgumentParser`, which remaps usage errors to 3 while `--help` still exits 0.
+    Lesson: **the exit-code contract has to hold on the paths that run before the gate does.**
+    Argument parsing, env reading and runtime construction all sit upstream of every assertion,
+    and all three had a route to a misleading code. Pinned by three new tests.
+  - **Inherited exit-code inconsistency left alone (deliberate):** `baseline` CLI uses exit **3**
+    for `CorpusRunAborted`, `adversarial_budget` uses exit **2**, and neither matches this gate's
+    contract. Unifying them would break the I2-03/I2-04 Phase-3 runbooks for no gain; the divergence
+    is documented in `pre-merge-gate.md` instead.
+- **⏳ PHASE-3 OPERATOR PROCEDURE:** calibrate both artifacts first (see `pre-merge-gate.md` §
+  Calibrating), then the ritual is one line:
+  ```bash
+  docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.merge_gate; echo "exit=$?"
+  ```
+  `api/project` is bind-mounted (fold-in finding 11), so **no image rebuild is needed**. Expect
+  **exit 2 / NOT MEASURED** until calibration — that is correct, not a bug.

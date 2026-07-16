@@ -1,14 +1,21 @@
-"""Routing-accuracy FLOOR gate — the assertion that fails a merge (M1-I2-02).
+"""Routing-accuracy FLOOR gate — the tests for **``score >= FLOOR``** (M1-I2-02).
 
 This module owns exactly one idea: **``assert corpus_route_score >= FLOOR``**.
 Everything it needs to get there is inherited and deliberately not re-derived:
 
+* the gate    — ``eval/gate.py``'s :func:`assert_above_floor` /
+  :func:`run_accuracy_gate` (**promoted out of this module by M1-I2-05** — see
+  the note under the imports; pytest is absent from the api container, so the
+  merge-gate runner could not have imported the gate from a test module)
 * scoring     — ``eval/runner.py``'s :func:`score_corpus` (M1-I2-01)
 * grading     — ``eval/scorer.py``'s ``route_score`` / ``param_score`` (frozen)
 * the FLOOR   — ``eval/baseline.py``'s :func:`floor_from_baseline` (M1-I2-03)
-* the red-gate report — ``eval/baseline.py``'s :func:`diff_baseline` /
-  :func:`render_diff` (M1-I2-03 owns that mechanism; this module renders *with*
-  it, it does not rebuild it)
+* the red-gate report — ``eval/baseline.py``'s ``diff_baseline`` / ``render_diff``
+  (M1-I2-03 owns that mechanism; ``eval/gate.py`` renders *with* it, it does not
+  rebuild it)
+
+What remains here is the **evidence**: the regression demonstration, the
+vacuous-pass guards, and the abort-vs-breach pins.
 
 The gate exists to catch the **ADR-007 class of regression**: a prompt edit
 silently took routing accuracy from 10/14 to 3/14 and nothing failed. See
@@ -159,138 +166,43 @@ from project.ai.tests.eval.baseline import (
     BaselineNotPopulated,
     baseline_path,
     build_baseline,
-    diff_baseline,
     floor_from_baseline,
     is_populated,
     load_baseline,
-    render_diff,
+)
+from project.ai.tests.eval.gate import (
+    DEFAULT_MODEL,
+    DEFAULT_RUNS,
+    GATE_METRIC,
+    GateMeasurementFailed,
+    assert_above_floor,
+    infra_failure_message,
+    run_accuracy_gate,
 )
 from project.ai.tests.eval.loader import KNOWN_TOOLS, CorpusRecord, load_corpus
 from project.ai.tests.eval.runner import CorpusRunAborted, score_corpus
 
 # The whole module is eval-harness. ``eval`` / ``live_llm`` are registered by
-# M1-I2-04 (fold-in finding 4); until that merges, an unknown-mark warning here
-# is expected and harmless — the marks change no behaviour on their own.
+# M1-I2-04 (fold-in finding 4).
 pytestmark = pytest.mark.eval
 
-#: Default model under test. Local, per fold-in finding 7 — the Haiku fallback
-#: is inert (ANTHROPIC_API_KEY unset => is_available() False), so it is never
-#: gated on and its absence is never a failure.
-DEFAULT_MODEL = "phi4-q4_K_M"
-
-#: Runs per record. ODD by contract (M1-I2-01 inherited contract 2):
-#: ``statistics.median`` averages the two middles on even N, so runs=2 yields a
-#: meaningless per-record 0.5.
-DEFAULT_RUNS = 3
-
-#: The metric the gate asserts on. ``route`` is the routing-accuracy figure the
-#: ADR-007 regression moved; ``param`` is carried by the same baseline.
-GATE_METRIC = "route"
-
-
-# ===========================================================================
-# The gate itself — one implementation, shared by the live and hermetic tests
-# ===========================================================================
+# The gate itself — ``assert_above_floor`` / ``run_accuracy_gate`` /
+# ``GateMeasurementFailed`` / ``infra_failure_message`` — was PROMOTED into
+# ``eval/gate.py`` by M1-I2-05 and is imported above rather than defined here.
+# This module originally defined them because M1-I2-02 was barred from touching
+# the inherited ``eval/`` modules, and flagged the promotion as "05's call".
 #
-# The hermetic regression demonstration is only evidence about the live gate if
-# both go through the SAME assertion. They do: everything below is used by both.
-
-
-class GateMeasurementFailed(RuntimeError):
-    """The measurement never happened — an outage, **not** a routing regression.
-
-    Deliberately **not** an :class:`AssertionError`: a FLOOR breach is an
-    ``AssertionError``, so keeping these in disjoint branches of the exception
-    hierarchy makes it *structurally impossible* for ``except AssertionError``
-    (or a pytest failure report) to quietly present a dead Ollama relay as a
-    prompt regression. Wraps :class:`~project.ai.tests.eval.runner.CorpusRunAborted`
-    (M1-I2-01 inherited contract 1) and is the in-process twin of the ``exit 3``
-    the M1-I2-03 baseline CLI returns for the same condition.
-    """
-
-
-def infra_failure_message(exc: CorpusRunAborted, *, model: str = "") -> str:
-    """The operator-facing text for an aborted measurement.
-
-    Pure function of ``exc`` so it is unit-testable without an outage. Leads
-    with what did *not* happen, because the reflex this must interrupt is
-    "accuracy collapsed -> go read the prompt diff".
-    """
-    where = f" model={model}" if model else ""
-    return (
-        f"ROUTING GATE: THE MEASUREMENT DID NOT HAPPEN — this is NOT a routing "
-        f"regression.{where}\n"
-        f"The corpus run aborted after {exc.n_errors} errored invocation(s) "
-        f"(max_errors={exc.max_errors}), which means the model endpoint was "
-        f"unreachable or failing, not that routing accuracy moved.\n"
-        f"Do NOT go looking for a prompt regression. Check the socat->Ollama "
-        f"relay on rlyeh (172.17.0.1:11434) and OLLAMA_URL, then re-run.\n"
-        f"Underlying abort: {exc}"
-    )
-
-
-def assert_above_floor(report, baseline, *, metric: str = GATE_METRIC) -> float:
-    """**THE GATE**: ``assert score >= FLOOR``. Returns the score when it passes.
-
-    The FLOOR comes from the committed baseline via M1-I2-03's
-    :func:`floor_from_baseline`, which *raises* :class:`BaselineNotPopulated`
-    against a provisional artifact rather than yielding a permissive default —
-    so this gate cannot pass vacuously against a placeholder. That exception is
-    deliberately **not** caught here: callers decide (the live test skips; the
-    hermetic tests assert it is raised).
-
-    On breach the ``AssertionError`` carries M1-I2-03's per-record
-    :func:`render_diff`, so the failure names *which records moved and to what*
-    instead of just a number.
-
-    Raises
-    ------
-    AssertionError
-        ``score < FLOOR`` — a genuine routing regression.
-    BaselineNotPopulated
-        The baseline was never calibrated. Not a regression.
-    """
-    floor = floor_from_baseline(baseline, metric)
-    score = float(getattr(report, f"{metric}_score"))
-    if score >= floor:
-        return score
-
-    diff = diff_baseline(report, baseline, metric=metric)
-    raise AssertionError(
-        f"ROUTING REGRESSION: {metric}_score {score:.4f} is BELOW the committed "
-        f"FLOOR {floor:.4f} (deficit {floor - score:+.4f}).\n"
-        f"The measurement succeeded — this is a real accuracy drop, not an "
-        f"infrastructure problem.\n\n" + render_diff(diff)
-    )
-
-
-async def run_accuracy_gate(
-    *, baseline, metric: str = GATE_METRIC, model: str = "", **score_kwargs
-) -> float:
-    """Score the corpus, then gate on the FLOOR — the whole gate, end to end.
-
-    The two failure modes are separated *here*, at the only place that can tell
-    them apart: an abort escapes :func:`score_corpus` instead of returning a
-    report, so it is translated to :class:`GateMeasurementFailed` and never
-    reaches the FLOOR comparison at all. A regression, by contrast, is a report
-    that scored low.
-
-    ``score_kwargs`` are forwarded verbatim to
-    :func:`~project.ai.tests.eval.runner.score_corpus` (``records``,
-    ``select_fn`` | ``graph`` + ``chat_model``, ``runs``, ...).
-
-    Raises
-    ------
-    GateMeasurementFailed
-        The run aborted (infrastructure). Not a regression.
-    AssertionError
-        The run succeeded and scored below FLOOR. A regression.
-    """
-    try:
-        report = await score_corpus(**score_kwargs)
-    except CorpusRunAborted as exc:
-        raise GateMeasurementFailed(infra_failure_message(exc, model=model)) from exc
-    return assert_above_floor(report, baseline, metric=metric)
+# 05 promoted them, and not for tidiness: **pytest is not installed in the api
+# container** (verified at ef58a6e7 — the image installs only
+# ``api/requirements.txt``, which does not list it, and nothing else in the repo
+# installs it), so ``eval/merge_gate.py`` could not have imported the gate from
+# a module that does ``import pytest`` at line 152 and still run where Ollama
+# resolves. See ``eval/gate.py``'s docstring for the full rationale.
+#
+# The bodies moved verbatim: there is still exactly ONE implementation of the
+# gate, so the regression demonstration below remains evidence about the live
+# gate and about the merge gate alike. The names are re-exported here so this
+# module's public surface is unchanged for any existing caller.
 
 
 # ===========================================================================

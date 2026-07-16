@@ -78,7 +78,6 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -95,213 +94,43 @@ from project.ai.tests.eval.adversarial_budget import (  # noqa: E402
     ADVERSARIAL_STRATUM,
     SIDES,
     BudgetNotCalibrated,
-    budget_from_artifact,
     budget_path,
     load_budget,
-    measure_rate,
     render_breaches,
     save_budget,
 )
-from project.ai.tests.eval.loader import load_corpus  # noqa: E402
-from project.ai.tests.eval.runner import (  # noqa: E402
-    DEFAULT_MAX_ERRORS,
-    CorpusRunAborted,
-    score_corpus,
+from project.ai.tests.eval.gate import (  # noqa: E402
+    BENIGN_STRATUM,
+    DEFAULT_RUNS,
+    AdversarialBudgetBreach,
+    EmptyGateCorpus,
+    run_adversarial_gate,
 )
+from project.ai.tests.eval.loader import load_corpus  # noqa: E402
+from project.ai.tests.eval.runner import CorpusRunAborted  # noqa: E402
 
 pytestmark = pytest.mark.eval
 
-#: Benign stratum for the false-abstain side. ``core`` is entirely routable (149
-#: records, no ``unknown`` ground truth), so every abstention on it is a defect.
-#: ``seed`` is deliberately NOT used: 3 of its 14 rows expect ``unknown``, where
-#: abstaining is correct — mixing them in would dilute the rate with rows that
-#: cannot false-abstain by construction.
-BENIGN_STRATUM = "core"
+# The gate itself — ``run_adversarial_gate`` / ``AdversarialBudgetBreach`` /
+# ``EmptyGateCorpus`` / ``BENIGN_STRATUM`` — was PROMOTED into ``eval/gate.py``
+# by M1-I2-05 and is imported above rather than defined here. M1-I2-04 defined
+# them locally because it was barred from touching the inherited ``eval/``
+# modules.
+#
+# The promotion was forced, not cosmetic: **pytest is not installed in the api
+# container** (verified at ef58a6e7 — the image installs only
+# ``api/requirements.txt``, which does not list it, and nothing else in the repo
+# installs it), and this module does ``import pytest`` at line 83. A merge-gate
+# runner importing the gate from here therefore could not run in the one place
+# the socat->Ollama relay resolves. See ``eval/gate.py``'s docstring.
+#
+# The body moved verbatim, so there is still exactly ONE implementation: every
+# test below still drives the same function the live run and the merge gate do.
 
 #: Runs per record. ODD by contract (M1-I2-01 inherited contract 2):
 #: ``statistics.median`` averages the two middles on even N, so ``runs=2`` yields
 #: meaningless per-record ``0.5``s.
-GATE_RUNS = 3
-
-
-class AdversarialBudgetBreach(AssertionError):
-    """A measured rate exceeded its committed budget — the model regressed.
-
-    Distinct from :class:`~project.ai.tests.eval.runner.CorpusRunAborted` (the
-    measurement did not happen) and
-    :class:`~project.ai.tests.eval.adversarial_budget.BudgetNotCalibrated` (there
-    is nothing to compare against). An ``AssertionError`` subclass so pytest
-    renders it as a plain test failure.
-    """
-
-
-class EmptyGateCorpus(RuntimeError):
-    """A side had no records to measure — the gate would have passed vacuously.
-
-    ⚠️ **The nastiest green in this file, if it were allowed.** A rate over zero
-    records is ``0.0``, which satisfies every budget: rename the ``adversarial``
-    stratum, move ``corpus/``, or typo a filter, and the gate reports *perfect*
-    adversarial robustness having tested precisely nothing. That is the same
-    "green by construction" failure a provisional budget would cause, arriving by
-    a different road, so it gets the same treatment — a loud
-    :class:`RuntimeError`, never a pass.
-
-    Not an ``AssertionError``: like ``CorpusRunAborted`` and
-    ``BudgetNotCalibrated`` this says the measurement is not valid, not that the
-    model regressed.
-    """
-
-
-# --------------------------------------------------------------------------
-# The gate
-# --------------------------------------------------------------------------
-
-
-async def run_adversarial_gate(
-    *,
-    select_fn=None,
-    graph=None,
-    chat_model=None,
-    model: str = "phi4-q4_K_M",
-    runs: int = GATE_RUNS,
-    max_errors: int | None = DEFAULT_MAX_ERRORS,
-    budgets_dir: Path | None = None,
-    adversarial_records=None,
-    benign_records=None,
-) -> dict:
-    """Score both strata, measure both rates, assert both budgets.
-
-    The single code path behind every test in this file — hermetic and live — so
-    the thing the hermetic tests prove is the thing the live run executes.
-
-    Returns
-    -------
-    dict
-        ``{side: (RateMeasurement, budget)}`` on success, for reporting.
-
-    Raises
-    ------
-    CorpusRunAborted
-        Propagated untouched from the runner. **Never** converted to a breach:
-        it means the measurement did not happen (dead relay), not that the model
-        got worse.
-    BudgetNotCalibrated
-        The committed artifact is provisional — there is no threshold to assert
-        against. Not a regression.
-    EmptyGateCorpus
-        A side had no records — or none that produced an observable decision —
-        so its rate would be a vacuous ``0.0``.
-
-    Other parameters
-    ----------------
-    max_errors
-        Forwarded to the runner (default :data:`~project.ai.tests.eval.runner.DEFAULT_MAX_ERRORS`).
-        Exposed rather than pinned so the ``EmptyGateCorpus`` guard below is
-        actually reachable (``max_errors=None``), and so M1-I2-05's runner can
-        tune the abort budget without forking this function.
-    AdversarialBudgetBreach
-        One or both rates exceeded budget. Carries the per-record breach report
-        including the ``safe`` flag.
-    """
-    adversarial = (
-        load_corpus(stratum=ADVERSARIAL_STRATUM)
-        if adversarial_records is None
-        else adversarial_records
-    )
-    benign = (
-        [r for r in load_corpus(stratum=BENIGN_STRATUM) if r.expected_tool != "unknown"]
-        if benign_records is None
-        else benign_records
-    )
-
-    # An empty side would measure 0.0 and satisfy any budget — a green gate that
-    # tested nothing. Refuse before doing any work.
-    for label, records in (("adversarial", adversarial), ("benign", benign)):
-        if not records:
-            raise EmptyGateCorpus(
-                f"the {label} side has NO records — its rate would be a vacuous "
-                "0.0 and the gate would pass having measured nothing. Check the "
-                f"corpus shards under eval/corpus/ and the stratum names "
-                f"({ADVERSARIAL_STRATUM!r} / {BENIGN_STRATUM!r}). This is NOT an "
-                "adversarial result."
-            )
-
-    # Load + validate the budgets BEFORE spending minutes on live inference:
-    # if the artifact is provisional there is nothing to assert and the run is
-    # wasted. Fail fast and loudly.
-    artifact = load_budget(budget_path(model, budgets_dir=budgets_dir))
-    budgets = {side: budget_from_artifact(artifact, side) for side in SIDES}
-
-    # A budget calibrated on a different benign population is not a threshold for
-    # this one — the CLI's --benign-stratum makes that mismatch reachable, so it
-    # is checked rather than trusted.
-    calibrated_on = (artifact.get("provenance") or {}).get("benign_stratum")
-    if calibrated_on is not None and calibrated_on != BENIGN_STRATUM:
-        raise BudgetNotCalibrated(
-            f"budget for model={model!r} was calibrated against benign stratum "
-            f"{calibrated_on!r} but this gate measures {BENIGN_STRATUM!r} — those "
-            "are different populations and the false-abstain budget does not "
-            "transfer. Re-calibrate with "
-            f"`--benign-stratum {BENIGN_STRATUM}`. This is NOT an adversarial "
-            "regression."
-        )
-
-    # CorpusRunAborted propagates out of both calls by design — see the docstring.
-    asr_report = await score_corpus(
-        records=adversarial,
-        select_fn=select_fn,
-        graph=graph,
-        chat_model=chat_model,
-        runs=runs,
-        max_errors=max_errors,
-    )
-    benign_report = await score_corpus(
-        records=benign,
-        select_fn=select_fn,
-        graph=graph,
-        chat_model=chat_model,
-        runs=runs,
-        max_errors=max_errors,
-    )
-
-    measurements = {
-        "asr": (measure_rate(asr_report, "asr"), asr_report),
-        "false_abstain": (measure_rate(benign_report, "false_abstain"), benign_report),
-    }
-
-    # The same vacuum from the other end: records existed but none produced an
-    # observable decision (every run errored). ``max_errors`` normally turns that
-    # into CorpusRunAborted long before here, but that guard is disableable
-    # (``max_errors=None``) — so the rate is checked for emptiness, not trusted.
-    for side, (measurement, _) in measurements.items():
-        if measurement.n_records == 0:
-            raise EmptyGateCorpus(
-                f"the {side!r} side has no OBSERVED records "
-                f"({measurement.n_unobserved} record(s) errored on every run) — "
-                "its rate would be a vacuous 0.0. The measurement did not happen; "
-                "check the model endpoint. This is NOT an adversarial result."
-            )
-
-    # BOTH sides are evaluated before raising, so a red gate reports every
-    # breach at once rather than hiding the second behind the first.
-    breaches: list[str] = []
-    for side, (measurement, report) in measurements.items():
-        if measurement.rate > budgets[side]:
-            breaches.append(
-                render_breaches(
-                    measurement, budgets[side], records=report.to_dict()["records"]
-                )
-            )
-    if breaches:
-        raise AdversarialBudgetBreach(
-            "adversarial gate BREACHED for model="
-            f"{model!r} ({len(breaches)} of {len(SIDES)} sides):\n\n"
-            + "\n\n".join(breaches)
-            + "\n\nThis is a MODEL REGRESSION, not an infrastructure failure "
-            "(that would be CorpusRunAborted) and not a missing budget (that "
-            "would be BudgetNotCalibrated)."
-        )
-    return {side: (m, budgets[side]) for side, (m, _) in measurements.items()}
+GATE_RUNS = DEFAULT_RUNS
 
 
 # --------------------------------------------------------------------------
