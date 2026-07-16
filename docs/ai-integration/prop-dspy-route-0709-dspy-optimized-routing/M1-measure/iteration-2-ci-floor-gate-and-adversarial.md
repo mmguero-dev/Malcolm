@@ -68,6 +68,23 @@ below are binding for execution and supersede the issue text where they conflict
    02 inherits them. **No other issue may touch `pyproject.toml`** — that keeps the R2 parallel pair
    (03 ∥ 04) on disjoint files.
 
+5. **The venv pin set must include the otel pins** — `opentelemetry-sdk>=1.27,<2.0` +
+   `opentelemetry-exporter-otlp>=1.27,<2.0` (`api/requirements.txt:23-24`). Without them
+   **`benchmark_models.py` cannot be imported at all.** (Found by M1-I2-01.)
+6. **Nothing live can run from the host via `python -m …`.** `api/project/__init__.py` imports
+   `dateparser` at line 1; the `api/conftest.py` stub that bypasses it exists **only under pytest**.
+   All live runs go through `docker exec` in the api container on rlyeh (the house pattern per
+   `session-handoff-2026-07-14`). (Found by M1-I2-03 by actually driving its CLI.)
+7. **⚠️ The Haiku fallback is INERT — M1-I2-02's two-model premise is FALSE.** The plan has the
+   accuracy gate running against "one small local model **+ the Haiku fallback**". `ANTHROPIC_API_KEY`
+   is unset in the api container, so `anthropic-claude-haiku`'s client can never construct and
+   `is_available()` returns False. **Operator-verified independently** at
+   `api/project/ai/config/models/cards/phi4-q4_K_M.yml`, whose own comment states the Haiku fallback
+   "was inert" and was **already replaced** by a local, deliberately-decorrelated
+   `fallback_chain: [llama-3_2-3b-q3_K_M]`. → **M1-I2-02 targets local models only**; the second
+   model, if any, is `llama-3_2-3b-q3_K_M`. Do not gate on Haiku; do not treat its absence as a
+   failure. (Found by M1-I2-03.)
+
 **Review-rec fold-ins applied** (from `review-iteration-2-…-r2`, terminal `pass-with-concerns`,
 "no further revision required"): rec 3 (regression-demonstration acceptance → M1-I2-02), rec 4
 (adversarial budgets committed inside M1-I2-04), rec 5 (M-band normalised to 4–8h). Rec 2
@@ -131,6 +148,24 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
 - **Blocked by:** M1-I2-01
 - **Open Questions:** none
 - **Notes:** FLOOR must absorb LLM nondeterminism (commit a baseline JSON and diff): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L505`. Baseline is the reference the ADR-007 10/14→3/14 class of regression is measured against.
+- **Execution outcome (2026-07-16): BUILD DONE — merged `f5113c33`** (feature `a8e6afe4`). Live calibration deferred to Phase 3 (see below). Ships `eval/baseline.py` + `eval/baselines/` + `test_baseline.py`; `scorer.py`/`runner.py`/`pyproject.toml` untouched. Eval suite **223 → 298 passed**; 110 sibling `corpus_fitness` tests unregressed.
+  - **`routing_baseline/1.0` schema separates measurement from policy:** `provenance` + `report` = what was observed (changes when models re-run); `floor` = what is tolerable (changes when *policy* changes, with no model having regressed). `report` embeds `report.to_dict()` verbatim (M1-I2-01's contract — no parallel schema). Per-run scores retained → the FLOOR is re-derivable via `--derive-floor` **without re-running any model**. Provenance: schema, status, `baseline_version`, model id + card (never the api key), `corpus_version` + n_records + split/stratum, safety_mode, runs, n_errors, run-score spread/sigma, git sha, UTC timestamp.
+  - **FLOOR policy:** `quantize_down(observed − max(z*sigma_run, MIN_MARGIN))`, `z=2.0`, `MIN_MARGIN=0.02`. **`sigma_run` = stdev of the per-run CORPUS scores** (run-to-run flakiness) — deliberately **NOT** the across-record stdev: the corpus is fixed and re-scored in full each run, so record-to-record spread is *reproducible signal, not noise*, and folding it in would inflate slack until the gate stopped catching regressions. `MIN_MARGIN` guards the `runs=3`/`sigma=0` case (three agreeing samples ≠ deterministic).
+  - **⚠️ Safety property (operator-verified live, not merely reported):** the committed `baselines/phi4-q4_K_M.json` is `status: provisional` / `floor: null`, and **`floor_from_baseline()` RAISES `BaselineNotPopulated`** rather than returning a permissive default → **M1-I2-02 cannot pass vacuously against a placeholder.** `build_baseline()` also rejects errored reports and even `runs`. **No numbers were fabricated** — a fabricated baseline is worse than none, because the gate would validate against fiction.
+  - **Two real defects found by driving the diff on realistic data** (both fixed + tested): flapping records rendered the *expected* tool in the "got" column; and refusals were invisible even though `route_score` credits them on `expected=unknown` rows — i.e. most of the 42-record adversarial stratum, where **the selected tool alone cannot explain the score**. Any red-gate output must surface the `safe` flag or it is unreadable.
+- **⏳ PHASE-3 OPERATOR PROCEDURE (deferred — populates the real baseline):** run **in the api container on rlyeh** (host `python -m …` cannot work — fold-in finding 6). Full runbook: `eval/baselines/README.md`.
+  ```bash
+  C=31smart_malcolm-api-1
+  # 1. smoke first: 14 seed records x 3 runs = 42 invocations, ~1-2 min
+  docker exec $C python -m project.ai.tests.eval.baseline --update \
+      --model phi4-q4_K_M --stratum seed --runs 3 --out /tmp/smoke.json
+  # 2. real baseline: 205 records x 3 runs = 615 invocations, ~15-25 min
+  docker exec $C python -m project.ai.tests.eval.baseline --update --model phi4-q4_K_M --runs 3
+  # 3. inspect, then copy out (the image ADDs ./api — there is no bind-mount for this path)
+  docker exec $C python -m project.ai.tests.eval.baseline --show --model phi4-q4_K_M
+  docker cp $C:/malcolm/api/project/ai/tests/eval/baselines/phi4-q4_K_M.json api/project/ai/tests/eval/baselines/
+  ```
+  **Before trusting the result:** `exit 3` = `CorpusRunAborted` (dead relay — the measurement never happened; no baseline is written; **not** a regression); `n_errors` must be 0; a score near 0.0 **or** 1.0 means something is wrong, not that you got lucky (cf. the sibling `corpus_fitness_report.py` baseline, which is saturated at 1.0 on every model and therefore discriminates nothing); and review the FLOOR as *policy*, not output.
 
 ### M1-I2-04: Adversarial refusal CI gate (`test_routing_adversarial.py`)
 
