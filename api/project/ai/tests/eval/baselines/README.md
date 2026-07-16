@@ -115,15 +115,28 @@ docker exec $C python -m project.ai.tests.eval.baseline --update \
 docker exec $C python -m project.ai.tests.eval.baseline --show --model phi4-q4_K_M
 ```
 
-The container's `APP_HOME` is `/malcolm/api` (`Dockerfiles/api.Dockerfile`), and
-the image `ADD`s `./api` there rather than bind-mounting it — so the artifact is
-written **inside the container** and must be copied out before committing:
+**No `docker cp` is needed — the artifact is already in your working tree.**
+`docker-compose.override.yml:16-19` bind-mounts `./api/project` →
+`/malcolm/api/project`, and `baselines/` lives under it, so a file written by
+`--update` in the container appears on the host immediately. Just commit it:
 
 ```bash
-docker cp $C:/malcolm/api/project/ai/tests/eval/baselines/phi4-q4_K_M.json \
-    api/project/ai/tests/eval/baselines/
 git add api/project/ai/tests/eval/baselines/phi4-q4_K_M.json
 ```
+
+> **Corrected 2026-07-16 (Phase-3).** This section previously claimed the image
+> `ADD`s `./api` "rather than bind-mounting it", and prescribed a `docker cp`.
+> The `ADD ./api "${APP_HOME}"` at `Dockerfiles/api.Dockerfile:62` is real, but
+> the override's bind mount **shadows** `/malcolm/api/project` at runtime, so the
+> `docker cp` copied the file onto itself. Harmless in effect, but the reasoning
+> would mislead anyone working out where artifacts live. Confirmed live: the
+> first real calibration run showed up instantly as a modified file in the rlyeh
+> working tree. (The old claim *is* true for `./api` paths **outside** `project/`
+> — `conftest.py`, `requirements.txt` — which are `ADD`ed only.)
+>
+> **⚠️ The dangerous corollary:** because the mount is live, **never
+> `git reset --hard` or re-sync the rlyeh tree while a calibration is running** —
+> it swaps the code out from under the running process mid-run.
 
 **Model:** `phi4-q4_K_M` (the current default; card at
 `project/ai/config/models/phi4-q4_K_M.yml`). Add others by re-running with

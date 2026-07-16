@@ -132,20 +132,30 @@ stub that bypasses it exists only under pytest)::
     #    NOT a regression). n_errors must be 0. A score near 0.0 OR 1.0 means
     #    something is wrong, not that you got lucky.
 
-    # 2. Copy the artifact out and commit it (the image ADDs ./api; no bind-mount).
-    docker cp $C:/malcolm/api/project/ai/tests/eval/baselines/phi4-q4_K_M.json \
-        api/project/ai/tests/eval/baselines/
+    # 2. Commit the artifact. No `docker cp` needed: docker-compose.override.yml
+    #    bind-mounts ./api/project, so it is ALREADY in your working tree.
+    git add api/project/ai/tests/eval/baselines/phi4-q4_K_M.json
 
     # 3. Run THIS gate live against the now-populated baseline.
-    docker exec -e PYTEST_LIVE_LLM=1 $C \
-        python -m pytest project/ai/tests/test_routing_accuracy.py -v -m live_llm
+    #    NOT `python -m pytest` — pytest is NOT installed in the api container
+    #    (Phase-3 finding 10), so that dies on ModuleNotFoundError. This module's
+    #    assertions live in eval/gate.py precisely so merge_gate can drive them
+    #    there without pytest:
+    docker exec $C python -m project.ai.tests.eval.merge_gate --gate accuracy; echo "exit=$?"
 
     # Optional: a second, decorrelated local model (NOT Haiku — it is inert).
-    docker exec -e PYTEST_LIVE_LLM=1 -e PYTEST_ROUTING_MODEL=llama-3_2-3b-q3_K_M $C \
-        python -m pytest project/ai/tests/test_routing_accuracy.py -v -m live_llm
+    docker exec -e MERGE_GATE_MODEL=llama-3_2-3b-q3_K_M $C \
+        python -m project.ai.tests.eval.merge_gate --gate accuracy
+
+    # As pytest (host only, needs the relay reachable — e.g. via an ssh tunnel):
+    PYTEST_LIVE_LLM_MODEL=phi4-q4_K_M pytest project/ai/tests/test_routing_accuracy.py -m live_llm
 
 Env knobs (all optional; the model is configurable, never hard-coded):
-``PYTEST_LIVE_LLM``      — set to opt into the live gate (absent => skip).
+``PYTEST_LIVE_LLM_MODEL`` — names the model AND opts in (the contract registered
+                        against the ``live_llm`` marker in pyproject.toml, and
+                        what test_routing_adversarial.py gates on).
+``PYTEST_LIVE_LLM``      — legacy opt-in flag; still honoured. Either var opts in
+                        (absent => skip).
 ``PYTEST_ROUTING_MODEL`` — comma-separated catalog model id(s); default
 ``phi4-q4_K_M``. Each needs its own committed baseline.
 ``PYTEST_ROUTING_RUNS``  — runs per record; default 3. MUST be odd.
@@ -635,12 +645,23 @@ def test_regression_demonstration_runs_through_the_real_safety_single_path():
 # PYTEST_OPENSEARCH_URL idiom from test_grounding_retrieval.py. Absent it, the
 # live gate skips cleanly: a host/CI run must never go red merely because the
 # socat->Ollama relay is unreachable.
-_LIVE_LLM = os.environ.get("PYTEST_LIVE_LLM")
+# Accept EITHER opt-in var. `PYTEST_LIVE_LLM_MODEL` is the contract registered
+# against the `live_llm` marker in pyproject.toml and is what the sibling
+# test_routing_adversarial.py gates on; `PYTEST_LIVE_LLM` is this module's
+# original flag, kept working so existing runbooks don't break.
+#
+# Phase-3 finding 13 (2026-07-16): these two files gated on DIFFERENT vars while
+# pyproject.toml documented only `PYTEST_LIVE_LLM_MODEL`. An operator following
+# the registered marker contract set that var, watched the adversarial gate run,
+# and never learned THIS gate had SILENTLY SKIPPED — reading "1 passed" as "both
+# gates ran". A skip that looks like coverage is the same family of lie as a
+# vacuous pass, so honour both rather than making one canonical.
+_LIVE_LLM = os.environ.get("PYTEST_LIVE_LLM") or os.environ.get("PYTEST_LIVE_LLM_MODEL")
 _requires_live_llm = pytest.mark.skipif(
     not _LIVE_LLM,
     reason=(
-        "live LLM required (set PYTEST_LIVE_LLM=1, in the api container on "
-        "rlyeh) — Phase-3"
+        "live LLM required (set PYTEST_LIVE_LLM_MODEL=<model> — or the legacy "
+        "PYTEST_LIVE_LLM=1 — in the api container on rlyeh) — Phase-3"
     ),
 )
 
@@ -651,7 +672,14 @@ def _live_models() -> list[str]:
     Defaults to the single local :data:`DEFAULT_MODEL`. Local only: the Haiku
     fallback is inert (see the module docstring).
     """
-    raw = os.environ.get("PYTEST_ROUTING_MODEL", DEFAULT_MODEL)
+    # Precedence: PYTEST_ROUTING_MODEL (this module's explicit, comma-separated
+    # knob) > PYTEST_LIVE_LLM_MODEL (the marker-registered contract, which names
+    # a model rather than being a bare flag) > DEFAULT_MODEL.
+    raw = (
+        os.environ.get("PYTEST_ROUTING_MODEL")
+        or os.environ.get("PYTEST_LIVE_LLM_MODEL")
+        or DEFAULT_MODEL
+    )
     return [m.strip() for m in raw.split(",") if m.strip()]
 
 

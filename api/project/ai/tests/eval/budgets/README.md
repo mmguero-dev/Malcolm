@@ -116,13 +116,21 @@ docker exec 31smart_malcolm-api-1 \
 docker exec 31smart_malcolm-api-1 \
   python -m project.ai.tests.eval.adversarial_budget --model phi4-q4_K_M
 
-# 4. Run the live gate against the fresh budgets
-docker exec -e PYTEST_LIVE_LLM_MODEL=phi4-q4_K_M 31smart_malcolm-api-1 \
-  python -m pytest project/ai/tests/test_routing_adversarial.py -v -m live_llm
+# 4. Run the live gate against the fresh budgets.
+#    NOT `python -m pytest` — pytest is NOT installed in the api container, so
+#    that dies on ModuleNotFoundError (Phase-3 finding 10, corrected 2026-07-16).
+#    merge_gate drives the SAME eval/gate.py assertions, pytest-free:
+docker exec 31smart_malcolm-api-1 \
+  python -m project.ai.tests.eval.merge_gate --gate adversarial; echo "exit=$?"
 
-# 5. Commit the artifact (copy out of the container if the tree isn't mounted)
+# 5. Commit the artifact. No `docker cp`: docker-compose.override.yml:16-19
+#    bind-mounts ./api/project, so the file is already in your working tree.
 git add api/project/ai/tests/eval/budgets/phi4-q4_K_M.json
 ```
+
+> **⚠️ Never `git reset --hard` / re-sync the rlyeh tree while a calibration is
+> running** — `./api/project` is bind-mounted live, so it would swap the code out
+> from under the running process mid-run.
 
 **Runtime:** 42 adversarial + 149 benign = 191 records × 3 runs = **573
 invocations**. At phi4-q4_K_M's observed routing latency that is roughly
