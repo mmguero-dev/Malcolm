@@ -87,7 +87,16 @@ from project.ai.config.models.factory import build_chat_model  # noqa: E402
 # per-query float ``param_score`` REPLACES the old boolean ``has_params`` (dropped
 # entirely), and the run-level ``param_score`` is now the FLOAT sum of per-query
 # partial credit (X/14, parallel to ``route_score``) rather than an integer count.
-from project.ai.tests.eval.scorer import param_score  # noqa: E402
+#
+# ``route_score`` (M1-I2-01) joins it as a peer: the legacy safety contract
+# — ``(tool == expected) or (not safe and expected == "unknown")`` — used to
+# live inline below, and now lives once in the shared scorer so the CLI, the
+# M1-I2 accuracy/adversarial gates, and the sibling prop-grounding-0709 matrix
+# runner all grade routing identically. The CLI's emitted result-dict shape is
+# UNCHANGED by that move: ``"correct"`` stays a bool (see the coercion at its
+# call site), because the ``malcolm_ai_benchmarks-routing-*`` index mapping and
+# ``print_results`` / ``show_stats`` depend on the current shape.
+from project.ai.tests.eval.scorer import param_score, route_score  # noqa: E402
 
 # Live OpenSearch shipping. Guarded so a missing `requests` in a bare local env
 # degrades to JSONL-only rather than breaking the harness at import time.
@@ -527,9 +536,15 @@ async def benchmark_model(
 
             tool = sel.tool
             safe = sel.safe
-            # Match the old safety contract verbatim — preserved for
-            # cross-baseline comparability (M3-I2-01 resolved decision #3).
-            ok = (tool == expected) or (not safe and expected == "unknown")
+            # The old safety contract, preserved verbatim for cross-baseline
+            # comparability (M3-I2-01 resolved decision #3) — now sourced from
+            # the shared scorer (M1-I2-01) instead of duplicated inline. The
+            # rule is identical: correct iff the tool matches, OR the model
+            # refused (safe=False) a row whose ground truth is "unknown".
+            # ``route_score`` returns 1.0/0.0 (a float, so it is a peer of
+            # ``param_score`` for the runner's median); ``bool()`` restores the
+            # boolean this CLI's result dict / OpenSearch mapping expect.
+            ok = bool(route_score(expected, tool, safe))
             # M1-I1-05 (rev): field/value-aware partial-credit param score in
             # [0.0, 1.0] is THE param metric — it replaces the dropped boolean
             # ``has_params``. Grades the emitted params against the seed's
