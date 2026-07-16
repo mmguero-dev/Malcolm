@@ -807,10 +807,18 @@ def test_an_explicit_catalog_is_not_ignored_when_build_model_fn_is_given():
 
 
 def test_template_is_strict_and_versioned():
-    """M2-I2-03/04 must extend this + bump mapping_version when adding columns."""
+    """M2-I2-03/04 must extend this + bump mapping_version when adding columns.
+
+    The version is asserted as a **floor**, not an exact value: this test mandates
+    a bump, so pinning the exact number made it fail on the very change it asks
+    for (M2-I2-04 hit this when adding the CI columns, taking it 1 -> 2). Each
+    issue that adds columns bumps it further; the per-issue tests assert their own
+    columns are mapped, which is the check that actually catches the silent-drop
+    hazard.
+    """
     mappings = TEMPLATE["template"]["mappings"]
     assert mappings["dynamic"] == "strict"
-    assert mappings["_meta"]["mapping_version"] == 1
+    assert mappings["_meta"]["mapping_version"] >= 2
     assert mappings["_meta"]["schema"] == SCHEMA
     assert TEMPLATE["index_patterns"] == ["malcolm_ai_benchmarks-model_fitness-*"]
     assert TEMPLATE["priority"] == 200

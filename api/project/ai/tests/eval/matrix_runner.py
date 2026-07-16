@@ -228,7 +228,7 @@ TEMPLATE = {
             # strict: a column added by M2-I2-03/04 without a TEMPLATE update
             # fails loudly in the ship log rather than going silently unindexed.
             "dynamic": "strict",
-            "_meta": {"mapping_version": 1, "schema": SCHEMA},
+            "_meta": {"mapping_version": 2, "schema": SCHEMA},
             "properties": {
                 "@timestamp": {"type": "date"},
                 # keyword discriminator so a malcolm_ai_benchmarks-* query can
@@ -244,6 +244,22 @@ TEMPLATE = {
                 # --- what was measured ---
                 "route_score": {"type": "float"},
                 "param_score": {"type": "float"},
+                # --- M2-I2-04: the disclosed bootstrap CI (``matrix_stats``
+                # writes these via ``annotate_cell``; ``matrix_stats.CI_COLUMNS``
+                # is the authoritative list and a test pins it against this
+                # mapping). The n=3 ``run_spread`` block is deliberately NOT
+                # mapped — see ``matrix_stats.annotate_cell``.
+                "route_ci_low": {"type": "float"},
+                "route_ci_high": {"type": "float"},
+                "route_ci_half_width": {"type": "float"},
+                "param_ci_low": {"type": "float"},
+                "param_ci_high": {"type": "float"},
+                "param_ci_half_width": {"type": "float"},
+                "ci_method": {"type": "keyword"},
+                "ci_confidence": {"type": "float"},
+                "ci_resamples": {"type": "integer"},
+                "ci_seed": {"type": "long"},
+                "ci_status": {"type": "keyword"},
                 "runs": {"type": "integer"},
                 "n_records": {"type": "integer"},
                 "n_errors": {"type": "integer"},
