@@ -5,7 +5,7 @@ permalink: prop-grounding-0709/planning/milestone-index
 sop-version: 1.3
 initiative: prop-grounding-0709-grounding-telemetry-fitness
 proposal: docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md
-last-updated: 2026-07-15
+last-updated: 2026-07-15b
 ---
 
 # Milestone Index — Grounding RAG, Telemetry & Model-Fitness (prop-grounding-0709)
@@ -276,3 +276,26 @@ carries an open blocking OQ; no risk-acceptance override was needed.
   survival, tier isolation) — gated behind `PYTEST_OPENSEARCH_URL`. No supersession patches.
   **Next: M1 milestone complete (M1-I1 + M1-I2 both executed); M2 (evaluate) is the next
   milestone — it consumes `prop-dspy-route-0709/P1` (already shipped).**
+- **2026-07-15 (M1-I2 Phase-3 LIVE VERIFICATION — done, caught+fixed a real defect)** — Live
+  Phase-3 run on rlyeh (OpenSearch 3.5.0, api container, host Ollama). **Caught a real bug the
+  hermetic suite structurally could not: `space_type: "cosine"` is invalid for the lucene k-NN
+  engine → OpenSearch 400; the correct identifier is `cosinesimil`.** Fixed in `86a0d0bd`
+  (`rag._grounding_index_body` + the hermetic assertion), pushed origin+rlyeh. After the fix: all
+  3 `*_live` tests PASS (46 green on the live cluster). Full real end-to-end (in the api container,
+  production config): `nomic-embed-text` 768-d ✓; real `ingest_grounding_corpus` = 85 dashboards →
+  85 `tier:1` + 795 `tier:2` ✓; real hybrid query "dns" → DNS dashboard (0.896) ✓; footgun proven
+  dead on real data (`build_knowledge_base` preserved 85/795) ✓; `search_fields` tier isolation ✓.
+  **Dev stack left production-ready: `malcolm-ai-grounding` = 6331 docs + `grounding-hybrid-pipeline`
+  registered.** Minor nuance noted: `build_knowledge_base` auto-id ingest duplicates `tier:field`
+  on repeat calls (future refinement, out of M1-I2 scope; dashboard corpus untouched).
+- **2026-07-15 (M2-I1 execution kickoff)** — Execution of **M2-I1** (corpus-fitness-eval) started
+  under the `multi-agent-iteration-execution` SOP v1.3; integration branch `prop-grounding-0709/M2-I1`
+  created off `langchain-poc @ 86a0d0bd`. Pre-flight: the `prop-dspy-route-0709/P1` consume-surfaces
+  verified present in-tree — `tests/eval/loader.py` (`CorpusRecord`/`load_corpus`), `tests/eval/scorer.py`
+  (`param_score` **frozen for M2/M3**), `benchmark_models.py` runner, `benchmark_dashboards.py`
+  saved-object viz. Round-2 review recs 1+2 were already folded 2026-07-14; recs 3 (`tier_expected`
+  allowed-value enum `1|2|none`) + 5 (record the curated N-format axis budget) are baked into the
+  M2-I1-01/02 subagent prompts. **Decisions (rcooley): full build + LIVE sweep**; sweep **M-axis =
+  broader set** (phi4 q4/q8, llama3.1:8b, llama3.2:3b, mistral:7b, gemma3:4b, phi4-mini) over the
+  now-populated `malcolm-ai-grounding` index. **Round plan:** R1 `01` → R2 `02∥03` → R3 `04` →
+  R4 `05∥06`, then a live-sweep Phase-3. Milestone table planning Status stays `ready`.
