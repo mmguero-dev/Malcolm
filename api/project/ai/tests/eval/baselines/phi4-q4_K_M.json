@@ -1,0 +1,11 @@
+{
+  "floor": null,
+  "provenance": {
+    "baseline_version": 0,
+    "model": "phi4-q4_K_M",
+    "notes": "PROVISIONAL \u2014 never measured against a live model, so it carries no FLOOR and no gate may pass against it. Populate with a live run in the api container (see baselines/README.md): `docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.baseline --update --model phi4-q4_K_M --runs 3`."
+  },
+  "report": null,
+  "schema": "routing_baseline/1.0",
+  "status": "provisional"
+}
