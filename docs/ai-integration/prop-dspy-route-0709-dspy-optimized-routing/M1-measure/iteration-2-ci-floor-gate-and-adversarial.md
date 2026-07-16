@@ -78,12 +78,31 @@ below are binding for execution and supersede the issue text where they conflict
 7. **⚠️ The Haiku fallback is INERT — M1-I2-02's two-model premise is FALSE.** The plan has the
    accuracy gate running against "one small local model **+ the Haiku fallback**". `ANTHROPIC_API_KEY`
    is unset in the api container, so `anthropic-claude-haiku`'s client can never construct and
-   `is_available()` returns False. **Operator-verified independently** at
-   `api/project/ai/config/models/cards/phi4-q4_K_M.yml`, whose own comment states the Haiku fallback
+   `is_available()` returns False. Confirmed **twice independently**, ending in the live container
+   `31smart_malcolm-api-1`: `anthropic-claude-haiku available=False api_key=''` vs
+   `phi4-q4_K_M available=True fallback=['llama-3_2-3b-q3_K_M']`. Mechanism traced in `catalog.py`:
+   `is_available()` returns `bool(self.api_key and self.model)` for the `anthropic` provider, and
+   `api_key` resolves `os.environ.get('ANTHROPIC_API_KEY', '')`. The card at
+   `api/project/ai/config/models/phi4-q4_K_M.yml` states in its own comment that the Haiku fallback
    "was inert" and was **already replaced** by a local, deliberately-decorrelated
    `fallback_chain: [llama-3_2-3b-q3_K_M]`. → **M1-I2-02 targets local models only**; the second
    model, if any, is `llama-3_2-3b-q3_K_M`. Do not gate on Haiku; do not treat its absence as a
    failure. (Found by M1-I2-03.)
+8. **⚠️ CITATION ERROR IN THIS VERY FOLD-IN, caught by M1-I2-02 — `api/project/ai/config/models/cards/`
+   DOES NOT EXIST.** Finding 7 above originally cited `config/models/cards/phi4-q4_K_M.yml` and labelled
+   it "operator-verified". **There is no `cards/` subdirectory** — all 40 cards live directly in
+   `api/project/ai/config/models/*.yml`. The *conclusion* (Haiku inert) was true and independently
+   re-confirmed; the **anchor supporting it was fabricated**. Now corrected above. Recorded rather than
+   silently fixed because it is the most instructive failure in this iteration: **a false premise
+   hitched a ride on a true conclusion, wearing a "verified" label.** The operator introduced it while
+   correcting someone else's false premises. Lesson for every future subagent prompt here: a citation
+   marked "verified" in a prompt is still worth checking — this iteration is now at **nine** false
+   premises, and one of them came from the person warning about false premises.
+9. **The rendered safety prompt is SURFACE-DEPENDENT.** `_render_safety_system_prompt` passes
+   `surface_tools`/`ui_context` when a record carries a surface, which swaps the flat
+   `Available tools:` catalogue for surface-scoped routing rules. A guard asserting
+   `"Available tools:" in prompt` fails on the very first seed record. Assert on the routing
+   **shortcuts** instead — they survive both prompt shapes. (Found by M1-I2-02's own guard test.)
 
 **Review-rec fold-ins applied** (from `review-iteration-2-…-r2`, terminal `pass-with-concerns`,
 "no further revision required"): rec 3 (regression-demonstration acceptance → M1-I2-02), rec 4
@@ -138,6 +157,19 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
 - **Notes:** Extends, does not replace, the ADR-007 P7.1 gate (`github.inl.gov:SMART/malcolm@4290f3e9:docs/adr/007-langgraph-orchestrator.md:L354`). Success criterion 1 (a deliberately-introduced prompt regression fails this gate): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L511`.
 - **Acceptance (review rec 3 fold-in, 2026-07-16):** carry an explicit step that **demonstrates the gate turning red** on a deliberately-introduced prompt regression (proposal L511 requires it *demonstrated*, and no issue previously owned that). Implement hermetically — perturb the prompt/selection via a fixture or monkeypatch and assert the gate raises/exits non-zero — so the demonstration is a *permanent collected test*, not a one-off manual ritual. This is the test that proves the ADR-007 10/14→3/14 class of regression would have been caught.
 - **Marker registration:** the `eval` + `live_llm` markers are registered by **M1-I2-04** (which lands a round earlier); this issue **inherits and uses** them. Do NOT touch `pyproject.toml` here — see Execution fold-in finding 4.
+- **Execution outcome (2026-07-16): BUILD DONE — merged `7a3cd219`** (feature `2556e5e0`). Single new file `tests/test_routing_accuracy.py` (820 LOC); inherited modules untouched. **12 passed + 1 live-skipped**; eval suite unregressed at **298**. Live accuracy run deferred to Phase 3.
+  - **⭐ The regression demonstration is the iteration's highest-value artifact** (review rec 3 / proposal L511). It plants the fault at the **real** renderer `llm.prompts.render_tool_prompt` — *the exact function ADR-007 §6 rewired `_safety_single_impl` through* — so the whole production chain runs and only prompt text is perturbed (`_SAFETY_SUFFIX` still appended). The fake router (`_PromptSensitiveRouter`) routes **only to tools the prompt advertises**, deliberately not a canned-answer stub.
+  - **It is provably not vacuous:** removing the perturbation makes the test **FAIL** at its own built-in guard (`assert "arkime:open" not in degraded_prompt`) before reaching `pytest.raises`; an otherwise-identical unperturbed control passes at 1.0. Rendered red output: `route_score 0.2143 BELOW FLOOR 0.9800` + a per-record diff naming 11 regressed records.
+  - **⭐ The 0.2143 = exactly 3/14 is not a coincidence — it mechanistically explains ADR-007.** ADR-007 §6 (`:454-467`) records the real incident: the prompt advertised raw MCP registry names instead of the routing-shortcut catalogue and "regressed from 10/14 to 3/14". **Operator-verified:** the seed stratum holds **exactly 14 records, of which exactly 3 are `expected_tool == "unknown"`** — which a catalogue-blind model still answers correctly. **ADR-007's "3" was never arbitrary: it is the floor of a model that has forgotten every tool but can still say "I don't know."** This gate reproduces the historical regression exactly, from first principles.
+  - **Abort vs breach:** `GateMeasurementFailed(RuntimeError)` is deliberately **NOT** an `AssertionError`, so the two live in disjoint branches of the exception hierarchy and `except AssertionError` **structurally cannot** swallow an infra outage. In-process twin of I2-03's `exit 3`. Tested with a dead-endpoint `select_fn`.
+  - **Uncalibrated-baseline semantic — live test SKIPS, hermetic tests ASSERT.** Failing live would leave the suite permanently red until Phase 3 and train people to ignore it (and the absent-relay case must skip anyway). The skip is only honest because two **always-collected hermetic** tests assert the committed artifact can never yield a FLOOR and that **even a perfect 1.0 cannot pass** against it; a third asserts `BaselineNotPopulated` is not an `AssertionError`. No silent pass, no `FLOOR = 0.0` path.
+  - **Env knobs:** `PYTEST_LIVE_LLM` (opt-in), `PYTEST_ROUTING_MODEL` (default `phi4-q4_K_M`, comma-separated), `PYTEST_ROUTING_RUNS` (odd, default 3).
+- **⏳ PHASE-3 OPERATOR PROCEDURE:** populate the baseline first (M1-I2-03's procedure), then in the api container on rlyeh:
+  ```bash
+  docker exec -e PYTEST_LIVE_LLM=1 31smart_malcolm-api-1 \
+      python -m pytest project/ai/tests/test_routing_accuracy.py -m live_llm
+  ```
+- **Open follow-up (deliberately left to M1-I2-05):** the gate helpers (`assert_above_floor`, `run_accuracy_gate`, `GateMeasurementFailed`) live **in the test module**, not in `eval/` — decision 10 barred touching the inherited modules. If 05's local gate runner wants to import them, promoting them into `eval/` is a small clean follow-up. **05's call, not 02's to pre-empt.**
 
 ### M1-I2-03: Committed accuracy baseline and FLOOR calibration
 
