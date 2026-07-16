@@ -110,8 +110,38 @@ addressed to whoever executes dspy M2/P3.1.
 ### C. Decisions pinned 2026-07-16 (rcooley) — do not re-litigate
 
 - **CI method (closes review rec 2):** **percentile bootstrap over per-record scores** — resample the
-  205 test-split records (n = records, *not* the 3 runs), 10k resamples, 95% CI. Uniform across every
-  matrix cell. Report the across-run range **separately** as a disclosed sampling-noise figure.
+  **39** held-out test records (n = records, *not* the 3 runs), 10k resamples, 95% CI. Uniform across
+  every matrix cell. Report the across-run range **separately** as a disclosed sampling-noise figure.
+
+  > **⚠️ CORRECTION (2026-07-16, post-M2-I2-01 — this section originally said "205 test-split
+  > records" and was WRONG).** The corpus is **205 TOTAL: train 83 / dev 83 / test 39.** M2-I2-01
+  > verified this against `eval/corpus/*.jsonl` and overturned the claim; the error was the operator's,
+  > conflating corpus size with split size. **The bootstrap n is 39.** Test split composition: core 28
+  > / adversarial 8 / seed 3; expected_tool near-balanced (unknown 9, each real tool 6). Pinned by
+  > `test_the_real_test_split_is_non_empty_and_held_out`.
+  >
+  > **This is not cosmetic — it resizes the whole statistical claim.** At n=39 with route_score ≈ 0.90,
+  > a 95% per-cell CI is **≈ ±0.09** — roughly **9× the ~0.01 tie-band** below. Marginal per-cell CIs
+  > therefore **overlap for essentially every pair of models**, and a naive `argmax route_score` has
+  > no statistical support whatsoever.
+  >
+  > **Resolution (rcooley, 2026-07-16): test-only + PAIRED bootstrap for ranking.** Two distinct,
+  > separately-disclosed uncertainties — do not conflate them:
+  > 1. **Per-cell marginal CI (≈ ±0.09 at n=39)** — the honest *generalization* figure ("how well does
+  >    this score predict real-world queries?"). Disclose it per cell. It is wide, and saying so is
+  >    the point.
+  > 2. **Paired bootstrap on the model-vs-model difference** — resample records, compute
+  >    `score_A − score_B` **on the same resampled records**, take the interval of the difference. The
+  >    corpus draw is **common to both models and cancels**, so comparisons are far tighter than the
+  >    marginal CIs imply. **This — not the marginal CI — is what the ranking and the tie-band read.**
+  >
+  > The held-out discipline is retained deliberately (proposal P4.1, "for defensibility"). Scoring the
+  > full 205 would buy ≈ ±0.04 and is arguably sound *today* (the routing prompt is hand-written and
+  > nothing is fit to this corpus), but it goes contaminated the moment `prop-dspy-route-0709/P6`'s
+  > DSPy-baked prompt compiles against train/dev — so the defensible split is the one that survives
+  > that. **M2-I2-05 must state plainly where models are statistically indistinguishable rather than
+  > manufacture an order.** "These models are indistinguishable on routing for this corpus" is a
+  > legitimate and useful whitepaper finding; a fabricated ranking is not.
 - **Where the CI lives (plan ambiguity):** in `matrix_runner.py` / a shared stats helper — **not**
   `benchmark_models.py`, which stays byte-intact for CLI-baseline comparability per OQ-005(a).
   M2-I2-04's "upgrade" means *the matrix consumes a CI instead of a range*; it is **not** an edit to
@@ -222,6 +252,45 @@ in the same pass.** An SOP amendment is agreed with the sibling session, to be d
 - **Effort:** M (4-6h)
 - **Blocks:** M2-I2-02, M2-I2-03, M2-I2-04
 - **Blocked by:** `prop-dspy-route-0709/P1` (external, cross-proposal — see Notes)
+- **Execution outcome (2026-07-16, commit `ea2bc6bc` on `prop-grounding-0709/M2-I2-01`, merged `51ddcb57`):**
+  Shipped `api/project/ai/tests/eval/matrix_runner.py` (994 LOC) + `test_matrix_runner.py` (61 hermetic
+  tests via the `select_fn_factory` seam). **`benchmark_models.py` verified byte-intact vs `0a07ca7b`**
+  (`git diff --exit-code`), so OQ-005(a)'s CLI-baseline comparability holds. Suite: `tests/eval/`
+  **402→463 passed / 2 skipped**; whole `tests/` tree 897/21. **Public surface downstream inherits:**
+  `async run_matrix(*, models, hardware_class, quant=None, split="test", stratum=None, runs=3,
+  ollama_url=None, safety_mode="single", max_errors=10, timeout=60.0, results_path=None, records=None,
+  git_sha=None, run_id=None, catalog=None, graph=None, build_model_fn=None, select_fn_factory=None,
+  lifecycle_fn=None, telemetry_fn=None, ship_fn=None) -> list[dict]`; plus `resolve_git_sha`,
+  `cell_to_doc` (pure projection), `ship_matrix_cells` (never raises), `main(argv)`,
+  `EmptyPopulationError`, `SCHEMA="model_fitness/1.0"`, `TEMPLATE`, `STATUS_OK/ABORTED/SKIPPED`.
+  Cell shape: `schema, run_id, timestamp, model, family, quant, hardware_class, split, stratum,
+  corpus_version, git_sha, runs, n_records, n_errors, status, route_score, param_score, records[], error?`.
+  **Decisions downstream issues inherit:** (1) **`route_score`/`param_score` are `None` whenever
+  `status != "ok"`** → M2-I2-05 must render "N/A — measurement failed", never a number; (2) M2-I2-04's
+  CI inputs are retained as `cell["records"][i]["route_score"]` (median-of-runs) + `["route_scores"]`/
+  `["param_scores"]` (per-run lists); (3) M2-I2-03's seam is declared-not-implemented:
+  `telemetry_fn(model_id, hardware_class) -> Awaitable[dict]`, merged into the cell; (4) **`TEMPLATE` is
+  `dynamic: strict` and `cell_to_doc` projects to mapped keys only** ⇒ **03/04 MUST add their new column
+  to `TEMPLATE` and bump `_meta.mapping_version`, or the column is silently dropped from the index**
+  (JSONL unaffected); (5) even `runs` hard-rejected on both API and CLI paths.
+  **Ratified deviation:** imports the private `baseline._git_sha` (fold-in decision 2 said not to import
+  `baseline.py`; decision 11 said not to write a third naive `_git_sha`). Operator-verified: `baseline.
+  _git_sha` **already reads `MALCOLM_EVAL_GIT_SHA` first** (the sibling's finding-12 fix), `baseline.py`
+  is stdlib-only at module level, **zero floor concept enters** `matrix_runner`, and
+  `corpus_fitness_tier_emit.py` sets precedent for importing private cross-module symbols. Decision 2's
+  *substance* (no FLOOR/gate concept) is honored. `resolve_git_sha` adds the missing loud stderr warn.
+  **Own JSONL sink** `benchmark_results/model_fitness.jsonl` (not routing `results.jsonl`); claims the
+  **ADR-008-reserved `malcolm_ai_benchmarks-model_fitness-*`** index rather than reusing the
+  routing-shaped `run_to_docs`. Aborted cells fail soft **per-cell, not per-matrix** (`status="aborted"`
+  + null scores + loud `LOG.error`) so one dead model can't kill a multi-hour sweep and an outage stays
+  unrenderable as a result. Self-review caught and fixed two defects (explicit `catalog` silently
+  ignored when `build_model_fn` was also passed; graph recompiled per model → now compiled once).
+  **Live run DEFERRED to Phase 3** — verified directly that host-side `python -m …` dies on
+  `ModuleNotFoundError: dateparser`.
+  **⚠️ Overturned two operator claims (both confirmed):** (a) the fold-in's "205 test-split records" —
+  the split is **39** (see the correction in fold-in §C); (b) the "433 passed / 2 skipped at `0a07ca7b`"
+  baseline — actual is **402/2** (the operator took 433 from the sibling agent's note without verifying
+  it, which is exactly the failure mode fold-in §F warns about).
 - **Open Questions:** none
 - **Notes:** **OQ-005 resolved 2026-07-13 (rcooley), sub-decision (a) "runner home": a thin `matrix_runner.py` importing P1's loader + `route_metric` + the existing Ollama lifecycle helpers; `benchmark_models.py` is NOT extended in place** — mutating it would break comparability with the CLI-baseline results already collected. The remaining external dependency is `prop-dspy-route-0709/P1` itself (the loader/`route_metric`/CI-floor it imports), so sequence after the sibling's M1 lands. Held-out-split + no-fork requirement: `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L324-L332`. Lifecycle helpers + append pattern to reuse: `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L145-L263` and `:L672-L689`.
 
