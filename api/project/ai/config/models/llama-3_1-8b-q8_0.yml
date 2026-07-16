@@ -8,3 +8,13 @@ connection:
 model: llama3.1:8b-instruct-q8_0
 max_tokens: 512
 structured_output: json
+
+# M2-I2-02 (prop-grounding-0709/P4.2): additive, optional quant metadata.
+# quant_tier/params_B are derived offline from the `model:` tag above
+# (catalog.quant_tier_from_tag / params_B_from_tag) — no network at load time.
+# params_B is the tag's ADVERTISED figure, not the exact weight count.
+# size_GB is deliberately NOT declared: it is the real on-disk footprint and is
+# only knowable from a live Ollama (/api/show + /api/tags). Populate it via
+# project.ai.tests.quant_metadata once the sweep host is reachable.
+quant_tier: q8_0
+params_B: 8.0

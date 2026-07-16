@@ -1,0 +1,16 @@
+name: llama-3_1-8b-q5_K_M
+description: llama-3_1-8b @ q5_K_M — quant-fitness sweep (Q4->Q5 structured-output recovery step)
+provider: ollama
+langchain_provider: langchain_ollama
+connection:
+  url: ${OLLAMA_URL:-http://ollama:11434}
+  timeout: 30
+model: llama3.1:8b-instruct-q5_K_M
+max_tokens: 512
+structured_output: json
+
+# M2-I2-02 (prop-grounding-0709/P4.2): additive, optional quant metadata.
+# See mistral-7b-q5_K_M.yml for the full rationale; size_GB is deferred to a
+# live /api/show + /api/tags read rather than estimated.
+quant_tier: q5_K_M
+params_B: 8.0
