@@ -1,1 +1,22 @@
-{}
+{
+  "gemma3-4b": {
+    "format": "no_fields",
+    "recall@5": 1.0
+  },
+  "llama-3_2-3b-q4_K_M": {
+    "format": "no_fields",
+    "recall@5": 1.0
+  },
+  "mistral-7b-q4_K_M": {
+    "format": "viz_keywords",
+    "recall@5": 1.0
+  },
+  "phi4-mini": {
+    "format": "verbose",
+    "recall@5": 1.0
+  },
+  "phi4-q4_K_M": {
+    "format": "no_fields",
+    "recall@5": 1.0
+  }
+}
