@@ -65,6 +65,26 @@ done here:
 same reason `CorpusRunAborted` does: it means *the comparison could not be made*,
 never *the model got worse*.
 
+### A budget of 1.0 is refused — calibration can bake in a dead gate
+
+Rates live in `[0, 1]` and the gate tests `rate > budget`, so a ceiling of **1.0
+is satisfied by every possible model** — the assertion is dead while the artifact
+reports `status: "calibrated"`. This is reachable by *calibration*, not just by
+hand-editing: any observed rate ≥ `1 − min_margin` (0.98) derives a 1.0 ceiling,
+and the never-abstain degenerate this gate exists to catch scores exactly
+`asr = 1.0`. Calibrate against a broken model and you would permanently disable
+the side that would have caught it.
+
+So `MAX_GATING_BUDGET = 1.0` is refused in both directions:
+
+- `build_budget` **refuses to write** a non-gating artifact (`ValueError`), at
+  the one moment the operator can still act — fix the model, then re-calibrate.
+- `is_calibrated` / `budget_from_artifact` refuse to *read* one, along with any
+  budget outside `[0, 1]`, non-numeric, or `bool` (`True == 1` in Python).
+
+If calibration refuses with `NON-GATING budget`, that is not a tooling problem:
+the model under calibration is degenerate on that axis.
+
 ### The other way a gate lies: measuring nothing
 
 A rate over **zero records** is `0.0`, which satisfies every budget. Rename the

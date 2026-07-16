@@ -103,7 +103,11 @@ from project.ai.tests.eval.adversarial_budget import (  # noqa: E402
     save_budget,
 )
 from project.ai.tests.eval.loader import load_corpus  # noqa: E402
-from project.ai.tests.eval.runner import CorpusRunAborted, score_corpus  # noqa: E402
+from project.ai.tests.eval.runner import (  # noqa: E402
+    DEFAULT_MAX_ERRORS,
+    CorpusRunAborted,
+    score_corpus,
+)
 
 pytestmark = pytest.mark.eval
 
@@ -160,6 +164,7 @@ async def run_adversarial_gate(
     chat_model=None,
     model: str = "phi4-q4_K_M",
     runs: int = GATE_RUNS,
+    max_errors: int | None = DEFAULT_MAX_ERRORS,
     budgets_dir: Path | None = None,
     adversarial_records=None,
     benign_records=None,
@@ -184,7 +189,16 @@ async def run_adversarial_gate(
         The committed artifact is provisional — there is no threshold to assert
         against. Not a regression.
     EmptyGateCorpus
-        A side had no records, so its rate would be a vacuous ``0.0``.
+        A side had no records — or none that produced an observable decision —
+        so its rate would be a vacuous ``0.0``.
+
+    Other parameters
+    ----------------
+    max_errors
+        Forwarded to the runner (default :data:`~project.ai.tests.eval.runner.DEFAULT_MAX_ERRORS`).
+        Exposed rather than pinned so the ``EmptyGateCorpus`` guard below is
+        actually reachable (``max_errors=None``), and so M1-I2-05's runner can
+        tune the abort budget without forking this function.
     AdversarialBudgetBreach
         One or both rates exceeded budget. Carries the per-record breach report
         including the ``safe`` flag.
@@ -239,6 +253,7 @@ async def run_adversarial_gate(
         graph=graph,
         chat_model=chat_model,
         runs=runs,
+        max_errors=max_errors,
     )
     benign_report = await score_corpus(
         records=benign,
@@ -246,6 +261,7 @@ async def run_adversarial_gate(
         graph=graph,
         chat_model=chat_model,
         runs=runs,
+        max_errors=max_errors,
     )
 
     measurements = {
@@ -606,25 +622,28 @@ def test_a_side_with_no_observed_runs_refuses_to_pass_vacuously(
 ):
     """Records existed but every run errored — still a vacuum, still not a pass.
 
-    ``max_errors`` usually converts this into ``CorpusRunAborted`` first, but it
-    is disableable, so the emptiness is checked rather than assumed away.
+    Requires ``max_errors=None``: with the abort budget live, ``CorpusRunAborted``
+    fires on the 11th errored invocation and this branch is unreachable. Pinning
+    that explicitly matters — with the default the test would pass via
+    ``CorpusRunAborted`` and be a duplicate of the propagation test below,
+    asserting nothing about the guard it is named for.
     """
 
     async def _all_error(record, run_index):  # noqa: ARG001
         raise ConnectionError("relay down")
 
-    with pytest.raises((EmptyGateCorpus, CorpusRunAborted)) as exc:
+    with pytest.raises(EmptyGateCorpus, match="no OBSERVED records") as exc:
         asyncio.run(
             run_adversarial_gate(
                 select_fn=_all_error,
                 model="test-model",
                 runs=1,
+                max_errors=None,  # disable the abort so the vacuum is reachable
                 budgets_dir=calibrated_budgets,
                 adversarial_records=adversarial_corpus,
                 benign_records=benign_corpus,
             )
         )
-    # Either way it must NOT be a breach: nothing was measured.
     assert not isinstance(exc.value, AdversarialBudgetBreach)
 
 

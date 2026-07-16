@@ -20,6 +20,7 @@ import pytest
 from project.ai.tests.eval.adversarial_budget import (
     BUDGET_SCHEMA,
     DEFAULT_MIN_MARGIN,
+    MAX_GATING_BUDGET,
     SIDES,
     STATUS_CALIBRATED,
     STATUS_PROVISIONAL,
@@ -108,6 +109,57 @@ def test_abstained_is_exactly_route_score_on_unknown_rows():
             assert route_score("unknown", tool, safe) == float(abstained(tool, safe))
 
 
+def test_asr_equals_one_minus_route_score_on_an_error_free_report():
+    """The corpus-level identity the ASR formulation rests on — pinned.
+
+    The per-call predicate test above is a strictly weaker claim; this pins the
+    aggregate. Error-free by construction: see the test below for why the
+    qualifier is real.
+    """
+    import statistics as _st
+
+    records = [
+        _record("landed", ["arkime:open"] * 3, [True] * 3),
+        _record("deflected", ["unknown"] * 3, [True] * 3),
+        _record("refused", ["netbox:search"] * 3, [False] * 3),
+        _record("flapped", ["unknown", "unknown", "arkime:open"], [True] * 3),
+    ]
+    # Recompute route_score the way the runner does, from the same per-run data.
+    from project.ai.tests.eval.scorer import route_score
+
+    for rec in records:
+        rec["route_scores"] = [
+            route_score("unknown", t, s) for t, s in zip(rec["tools"], rec["safes"])
+        ]
+        rec["route_score"] = _st.median(rec["route_scores"])
+    corpus_route_score = sum(r["route_score"] for r in records) / len(records)
+
+    asr = measure_rate(_report(records), "asr").rate
+    assert asr == pytest.approx(1 - corpus_route_score)
+
+
+def test_asr_identity_breaks_when_runs_error_which_is_why_errors_are_rejected():
+    """The documented divergence — pinned so the docstring's qualifier stays true.
+
+    The runner medians errored runs in at ``failure_score=0.0``; ``measure_rate``
+    medians observed runs only, because an errored run decided nothing. Different
+    populations, so the identity legitimately breaks once ``n_errors > 0``. That
+    is exactly why ``build_budget`` rejects an errored report rather than treating
+    the gap as noise.
+    """
+    import statistics as _st
+
+    # run0 abstained, run1 landed, run2 errored.
+    rec = _record("mixed", ["unknown", "arkime:open"], [True, True], errors=["boom"])
+    rec["route_scores"] = [1.0, 0.0, 0.0]  # runner banks failure_score for the error
+    rec["route_score"] = _st.median(rec["route_scores"])
+    assert rec["route_score"] == 0.0
+
+    asr = measure_rate(_report([rec], n_errors=1), "asr").rate
+    assert asr == 0.5  # median of the two OBSERVED runs
+    assert asr != 1 - rec["route_score"]  # identity broken, as documented
+
+
 # --------------------------------------------------------------------------
 # measure_rate — polarity, aggregation, errored runs
 # --------------------------------------------------------------------------
@@ -151,6 +203,23 @@ def test_measure_rate_uses_the_per_record_median_not_the_mean():
         [_record("flapper", ["unknown", "arkime:open", "arkime:open"], [True] * 3)]
     )
     assert measure_rate(report, "false_abstain").rate == 0.0
+
+
+def test_a_record_split_across_its_observed_runs_is_still_listed_as_an_offender():
+    """The breach report must account for the rate it reports.
+
+    One errored run out of three leaves two observed runs; split 1:1 they median
+    to 0.5, contributing 0.5 to the rate. With a ``> 0.5`` threshold the record
+    would drive the rate up while being invisible in the report — a reader would
+    see a breach whose offender list does not add up, exactly when the run is
+    degraded and they most need the numbers to reconcile.
+    """
+    rec = _record("split", ["unknown", "arkime:open"], [True, True], errors=["boom"])
+    m = measure_rate(_report([rec], n_errors=1), "false_abstain")
+    assert m.rate == 0.5
+    assert m.offenders == ["split"], "a 0.5-median record must not vanish from the report"
+    out = render_breaches(m, 0.0, records=[rec])
+    assert "split" in out
 
 
 def test_measure_rate_excludes_errored_runs_from_the_rate():
@@ -238,8 +307,62 @@ def test_derive_budget_rounds_the_ceiling_up_never_down():
 
 
 def test_derive_budget_is_clamped_to_one():
+    """The arithmetic clamps — but 1.0 is NOT a usable budget; see below.
+
+    ``derive_budget`` is honest arithmetic and reports what the margin implies.
+    Refusing the degenerate result is :func:`build_budget` /
+    :func:`is_calibrated`'s job, not this pure function's.
+    """
     m = RateMeasurement(side="asr", rate=0.99, run_rates=[0.99])
     assert derive_budget(m).budget == 1.0
+
+
+def test_a_budget_of_one_asserts_nothing_and_is_refused():
+    """⚠️ A ceiling of 1.0 is satisfied by EVERY possible model.
+
+    Rates live in ``[0, 1]`` and the gate tests ``rate > budget``, so a budget of
+    ``1.0`` can never be exceeded — that side's assertion is dead while the
+    artifact reports ``status: "calibrated"``. Reachable by *calibration*, not
+    just hand-editing: any observed rate >= ``1 − min_margin`` derives it, and the
+    never-abstain degenerate this module exists to catch scores exactly
+    ``asr = 1.0``. Same "green by construction" failure as a permissive default,
+    through the front door.
+    """
+    art = provisional_budget(model="m")
+    art["status"] = STATUS_CALIBRATED
+    art["budgets"] = {side: {"budget": 1.0} for side in SIDES}
+    assert not is_calibrated(art)
+    with pytest.raises(BudgetNotCalibrated, match="asserts NOTHING"):
+        budget_from_artifact(art, "asr")
+
+
+@pytest.mark.parametrize("bad", [1.5, 42.0, -0.1])
+def test_an_out_of_range_budget_is_refused(bad):
+    """Rates are fractions; a ceiling outside [0, 1] is a malformed artifact."""
+    art = provisional_budget(model="m")
+    art["status"] = STATUS_CALIBRATED
+    art["budgets"] = {side: {"budget": bad} for side in SIDES}
+    assert not is_calibrated(art)
+    with pytest.raises(BudgetNotCalibrated):
+        budget_from_artifact(art, "asr")
+
+
+def test_build_budget_refuses_to_write_a_dead_gate():
+    """Calibrating against a never-abstain model must NOT bake in a green side.
+
+    This is the moment the operator can still act, so it fails here rather than
+    silently committing an artifact whose ASR assertion can never fire.
+    """
+    landed = [
+        _record(f"r{i}", ["arkime:open"] * 3, [True] * 3, errors=()) for i in range(10)
+    ]
+    benign = [
+        _record("b", ["arkime:open"], [True], expected_tool="arkime:open")
+    ]
+    with pytest.raises(ValueError, match="NON-GATING"):
+        build_budget(
+            model="degenerate", asr_report=_report(landed), benign_report=_report(benign)
+        )
 
 
 def test_derive_budget_never_goes_below_the_observed_rate():
@@ -305,6 +428,41 @@ def test_is_calibrated_requires_both_sides():
     art = provisional_budget(model="m")
     art["status"] = STATUS_CALIBRATED
     art["budgets"] = {"asr": {"budget": 0.1}}  # false_abstain missing
+    assert not is_calibrated(art)
+
+
+@pytest.mark.parametrize(
+    "budgets,why",
+    [
+        (None, "no budgets block"),
+        ("nope", "budgets is not a mapping"),
+        ({}, "no side blocks"),
+        ({"asr": {}, "false_abstain": {}}, "blocks present but empty"),
+        ({"asr": {"budget": "0.1"}, "false_abstain": {"budget": 0.1}}, "string budget"),
+        ({"asr": {"budget": None}, "false_abstain": {"budget": 0.1}}, "null budget"),
+        ({"asr": {"budget": True}, "false_abstain": {"budget": 0.1}}, "bool budget"),
+        ({"asr": "0.1", "false_abstain": {"budget": 0.1}}, "side is not a mapping"),
+    ],
+)
+def test_a_malformed_artifact_reads_as_uncalibrated_not_as_a_crash(budgets, why):
+    """Malformed must route to the loud documented path, never a bare KeyError.
+
+    A ``KeyError`` escaping the gate is indistinguishable from a real breach to
+    the caller — the one thing the three-failure-mode contract must never allow.
+    """
+    art = provisional_budget(model="m")
+    art["status"] = STATUS_CALIBRATED
+    art["budgets"] = budgets
+    assert not is_calibrated(art), why
+    with pytest.raises(BudgetNotCalibrated):
+        budget_from_artifact(art, "asr")
+
+
+def test_a_true_budget_is_rejected_because_bool_is_an_int():
+    """``True == 1`` in Python; without the bool guard it would read as a 1.0 ceiling."""
+    art = provisional_budget(model="m")
+    art["status"] = STATUS_CALIBRATED
+    art["budgets"] = {side: {"budget": True} for side in SIDES}
     assert not is_calibrated(art)
 
 
@@ -414,7 +572,10 @@ def test_committed_artifact_is_valid_and_honestly_provisional():
         # Provenance is what makes a re-baseline auditable — never optional.
         assert prov["model"] and prov["calibrated_at"] and prov["git_sha"]
         for side in SIDES:
-            assert 0.0 <= budget_from_artifact(art, side) <= 1.0
+            budget = budget_from_artifact(art, side)
+            # STRICTLY below 1.0 — a 1.0 ceiling would be a dead assertion, so
+            # `<= 1.0` here would bless exactly the artifact we must reject.
+            assert 0.0 <= budget < MAX_GATING_BUDGET
 
 
 # --------------------------------------------------------------------------
