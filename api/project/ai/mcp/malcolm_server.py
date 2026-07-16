@@ -24,7 +24,7 @@ from ..agent.state import AgentState, WorkflowContext
 from ..agent.workflows import WorkflowRegistry
 from ..audit import AuditLogger
 from ..rag import (
-    search_knowledge, create_knowledge_index, ingest_field_descriptions,
+    search_knowledge, create_grounding_index, ingest_field_descriptions,
     index_exists as rag_index_exists,
 )
 from ..config import load_config
@@ -739,25 +739,37 @@ async def search_fields(query: str, k: int = 5) -> list[dict]:
     if not await rag_index_exists():
         return [{"error": "Knowledge base not built. Run build_knowledge_base first."}]
 
-    results = await search_knowledge(query, k=k)
+    # Rec 1 residual (M1-I2-03): post-fold-in the grounding index also holds
+    # dashboard Tier-1/Tier-2 docs, so constrain field-search to the folded-in
+    # `tier:field` docs — otherwise `search_fields` would leak dashboard docs.
+    results = await search_knowledge(query, k=k, tier="field")
     return results
 
 
 async def build_knowledge_base() -> dict:
-    """Build the Malcolm knowledge base for semantic field search.
+    """(Re)ingest Malcolm field descriptions into the grounding index.
 
-    Ingests field descriptions from Malcolm's /mapi/fields endpoint
-    into a k-NN vector index in OpenSearch. Uses Ollama for embeddings.
-    This is a one-time operation (or re-run when field schema changes).
+    Ingests field descriptions from Malcolm's /mapi/fields endpoint as
+    ``tier:field`` docs in the unified ``malcolm-ai-grounding`` index.
+
+    Footgun neutralized (M1-I2-03): this used to call the destructive legacy
+    knowledge-index creator (a DELETE-then-PUT) before ingesting — which,
+    once ``_RAG_INDEX`` aliases the grounding index, would silently drop the
+    entire Tier-1/Tier-2 grounding corpus on every "rebuild". It now calls the
+    idempotent, create-if-absent ``create_grounding_index()`` (which NEVER
+    issues a DELETE), making this a ``tier:field``-scoped **partial re-ingest**
+    that leaves the dashboard grounding corpus untouched. The dashboard
+    Tier-1/Tier-2 corpus is (re)ingested separately by
+    ``rag.ingest_grounding_corpus``.
     """
     _init()
-    await create_knowledge_index()
+    await create_grounding_index()
     count = await ingest_field_descriptions(MALCOLM_API_URL, MALCOLM_API_AUTH)
 
     return {
         "status": "built",
         "fields_ingested": count,
-        "index": "malcolm_knowledge",
+        "index": "malcolm-ai-grounding",
     }
 
 
