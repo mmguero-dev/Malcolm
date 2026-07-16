@@ -62,8 +62,11 @@ below are binding for execution and supersede the issue text where they conflict
    hereby answered: **it does not, and the gap is wider than a lane.** → **M1-I2-05 RE-SCOPED**,
    see its issue text. Decision by rcooley 2026-07-16. Record as a supersession patch.
 4. **`eval` / `live_llm` markers do not exist.** `pyproject.toml:9` registers only `opensearch`,
-   `skip_if_no_external_mcp`, `slow`, `unit`. M1-I2-02/04 must register the two new markers there
-   (alphabetised — the file says adding a marker is paperwork, not behaviour).
+   `skip_if_no_external_mcp`, `slow`, `unit`. **Registration is owned by M1-I2-04** (alphabetised —
+   the file says adding a marker is paperwork, not behaviour). Ownership assigned to 04 rather than
+   02 because 04 lands a round earlier (R2 vs R3) and is the first test file to need the markers;
+   02 inherits them. **No other issue may touch `pyproject.toml`** — that keeps the R2 parallel pair
+   (03 ∥ 04) on disjoint files.
 
 **Review-rec fold-ins applied** (from `review-iteration-2-…-r2`, terminal `pass-with-concerns`,
 "no further revision required"): rec 3 (regression-demonstration acceptance → M1-I2-02), rec 4
@@ -117,7 +120,7 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
 - **Open Questions:** none
 - **Notes:** Extends, does not replace, the ADR-007 P7.1 gate (`github.inl.gov:SMART/malcolm@4290f3e9:docs/adr/007-langgraph-orchestrator.md:L354`). Success criterion 1 (a deliberately-introduced prompt regression fails this gate): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L511`.
 - **Acceptance (review rec 3 fold-in, 2026-07-16):** carry an explicit step that **demonstrates the gate turning red** on a deliberately-introduced prompt regression (proposal L511 requires it *demonstrated*, and no issue previously owned that). Implement hermetically — perturb the prompt/selection via a fixture or monkeypatch and assert the gate raises/exits non-zero — so the demonstration is a *permanent collected test*, not a one-off manual ritual. This is the test that proves the ADR-007 10/14→3/14 class of regression would have been caught.
-- **Marker registration:** this issue adds the `eval` + `live_llm` markers to `pyproject.toml:9` (alphabetised). They do not exist yet — see Execution fold-in finding 4.
+- **Marker registration:** the `eval` + `live_llm` markers are registered by **M1-I2-04** (which lands a round earlier); this issue **inherits and uses** them. Do NOT touch `pyproject.toml` here — see Execution fold-in finding 4.
 
 ### M1-I2-03: Committed accuracy baseline and FLOOR calibration
 
