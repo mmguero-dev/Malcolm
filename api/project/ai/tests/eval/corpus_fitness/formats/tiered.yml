@@ -1,0 +1,13 @@
+# Corpus-fitness format variant (M2-I1-02). See formats/README.md.
+#
+# tiered: baseline with the tier-scope axis widened to T1+T2 — also emits the
+# per-panel Tier-2 docs. Tests whether panel-level docs recover the gold
+# queries whose tier_expected == "2".
+id: tiered
+description: >-
+  Baseline with tier_scope=t1_t2: also emits per-panel Tier-2 docs
+  (mirroring ingest_grounding_corpus's Tier-2 shape). Isolates the tier-scope axis.
+verbosity: terse
+fields_of_interest: true
+viz_panels_in_keywords: false
+tier_scope: t1_t2

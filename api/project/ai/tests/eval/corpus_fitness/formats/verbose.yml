@@ -1,0 +1,13 @@
+# Corpus-fitness format variant (M2-I1-02). See formats/README.md.
+#
+# verbose: baseline with the verbosity axis flipped — text is the full lead
+# paragraph instead of the first sentence. Tests whether a richer embedded
+# text improves recall at the cost of a noisier vector.
+id: verbose
+description: >-
+  Baseline with verbosity=verbose: Tier-1 text is the full lead paragraph
+  (not just the first sentence). Isolates the verbosity axis.
+verbosity: verbose
+fields_of_interest: true
+viz_panels_in_keywords: false
+tier_scope: t1

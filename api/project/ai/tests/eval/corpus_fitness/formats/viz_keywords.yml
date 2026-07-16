@@ -1,0 +1,13 @@
+# Corpus-fitness format variant (M2-I1-02). See formats/README.md.
+#
+# viz_keywords: baseline with the viz-panels axis flipped ON — the
+# #### Visualizations panel names are folded into keywords (term expansion).
+# Realizes the "chunk granularity" axis for Tier-1 without touching text.
+id: viz_keywords
+description: >-
+  Baseline with viz_panels_in_keywords=true: the Visualizations panel names are
+  appended into Tier-1 keywords (after the fields). Isolates the viz-in-doc axis.
+verbosity: terse
+fields_of_interest: true
+viz_panels_in_keywords: true
+tier_scope: t1
