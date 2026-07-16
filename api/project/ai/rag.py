@@ -22,6 +22,13 @@ _EMBED_DIM = 4096
 
 _RAG_INDEX = 'malcolm_knowledge'
 
+# Unified grounding index (OQ-002): a single tier-filtered index that replaces
+# the standalone `malcolm_knowledge`. Tier-1 = hybrid query filtered `tier:1`;
+# Tier-2 = `term uuid:X` against this SAME index (no cross-index join); the
+# `/mapi/fields` field-defs are folded in as `tier:field` docs. Introduced
+# additively here (M1-I2-01); the live paths are migrated onto it by M1-I2-03.
+_GROUNDING_INDEX = 'malcolm-ai-grounding'
+
 
 async def get_embedding(text, client=None):
     """Get embedding vector from Ollama."""
@@ -80,6 +87,85 @@ async def create_knowledge_index():
         )
         resp.raise_for_status()
         logger.info("Created knowledge index: %s", _RAG_INDEX)
+        return resp.json()
+
+
+def _grounding_index_body():
+    """Build the index-creation body for the unified `malcolm-ai-grounding` index.
+
+    Pure / side-effect-free so the mapping+settings can be asserted offline
+    (no live OpenSearch). Mirrors `create_knowledge_index`'s settings and HNSW
+    method structure, with two deliberate changes for the grounding contract:
+    `space_type` is `cosine` (OQ-001) and `tier`/`uuid` keyword fields plus a
+    `title`/`keywords` text pair are added for the single-index topology
+    (OQ-002). The folded-in `tier:field` docs' own `field_name`/`category`/
+    `source` fields are retained (see below).
+    """
+    return {
+        "settings": {
+            "index": {
+                "knn": True,
+                "knn.algo_param.ef_search": 100,
+            },
+            "number_of_shards": 1,
+            "number_of_replicas": 0,
+        },
+        "mappings": {
+            "properties": {
+                "tier": {"type": "keyword"},
+                "uuid": {"type": "keyword"},
+                "title": {"type": "text"},
+                "text": {"type": "text"},
+                # array-friendly + BM25-searchable
+                "keywords": {"type": "text"},
+                # Retained from the folded-in `tier:field` docs: `field_name`
+                # carries the ×3 BM25 boost in search_knowledge (the highest in
+                # the query, above `text`'s ×2), so dropping it would silently
+                # break the search_fields path the fold-in exists to preserve.
+                "field_name": {"type": "keyword"},
+                "category": {"type": "keyword"},
+                "source": {"type": "keyword"},
+                "embedding": {
+                    "type": "knn_vector",
+                    # space_type=cosine, dimension=_EMBED_DIM (768 after
+                    # M1-I2-02's nomic-embed-text swap). `tier:field` docs are
+                    # folded in without embeddings and may omit this field —
+                    # a knn_vector mapping does not force every doc to carry it.
+                    "dimension": _EMBED_DIM,
+                    "method": {
+                        "name": "hnsw",
+                        "space_type": "cosine",
+                        "engine": "lucene",
+                    },
+                },
+            },
+        },
+    }
+
+
+async def create_grounding_index():
+    """Create the unified `malcolm-ai-grounding` k-NN index if absent.
+
+    Idempotent / non-destructive (Rec 1): probes with HEAD and only PUTs the
+    mapping when the index does not exist (404). NEVER issues a DELETE, so it
+    refuses to clobber a populated grounding index. Purely additive alongside
+    `create_knowledge_index`; the live retrieval/ingest paths are repointed at
+    this index by M1-I2-03 (which also neutralizes the destructive
+    delete-then-put footgun in `create_knowledge_index`).
+    """
+    body = _grounding_index_body()
+    async with httpx.AsyncClient(verify=_OS_VERIFY, auth=_OS_AUTH, timeout=15.0) as client:
+        head = await client.head(f"{_OS_URL}/{_GROUNDING_INDEX}")
+        if head.status_code == 200:
+            logger.info("Grounding index already exists: %s (no-op)", _GROUNDING_INDEX)
+            return {"acknowledged": True, "already_exists": True, "index": _GROUNDING_INDEX}
+        resp = await client.put(
+            f"{_OS_URL}/{_GROUNDING_INDEX}",
+            json=body,
+            headers={"Content-Type": "application/json"},
+        )
+        resp.raise_for_status()
+        logger.info("Created grounding index: %s", _GROUNDING_INDEX)
         return resp.json()
 
 
