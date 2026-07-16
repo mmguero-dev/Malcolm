@@ -17,7 +17,16 @@ from pathlib import Path
 RESULTS = Path(__file__).parent / "benchmark_results" / "results.jsonl"
 
 # Ordinal — a quant tier's position in this list is its position on the x-axis.
-QUANT_ORDER = ["q3_K_M", "q4_K_M", "q6_K", "q8_0", "fp16"]
+#
+# M2-I2-02: q5_K_M added (prop-grounding-0709/P4.2). This list is not merely
+# cosmetic ordering — `quant_of` matches against it and returns "default" for
+# anything absent, so a tier missing here is silently mislabelled rather than
+# rejected: `mistral-7b-q5_K_M` would report quant="default" and collide with
+# the base `mistral-7b` card in both the report x-axis and matrix_runner's
+# `--quant` filter / `quant` cell column. Keep in sync with
+# `catalog.ALLOWED_QUANT_TIERS` (this list must stay a subset; pinned by
+# test_model_card_schema.py).
+QUANT_ORDER = ["q3_K_M", "q4_K_M", "q5_K_M", "q6_K", "q8_0", "fp16"]
 
 # Families carry the categorical hue slots; order here is the slot order, which is
 # the CVD-safety mechanism (validated light + dark, all-pairs). Do not reorder.

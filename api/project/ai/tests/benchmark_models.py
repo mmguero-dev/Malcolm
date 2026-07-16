@@ -221,14 +221,18 @@ SPECTRUM_MODELS = [
 # Invoke with ``--quant``. q4_K_M is the Ollama default (== the size-sweep base
 # result for that model); phi4 only publishes q4_K_M/q8_0/fp16.
 QUANT_MODELS = [
-    # phi4 (14B) — size-sweep winner (12/14)
+    # phi4 (14B) — size-sweep winner (12/14). No q5_K_M: phi4 publishes only
+    # q4_K_M/q8_0/fp16, so a phi4-q5_K_M cell would be a permanent failed pull.
     "phi4-q4_K_M", "phi4-q8_0", "phi4-fp16",
     # mistral-7b (7B, 10/14)
-    "mistral-7b-q3_K_M", "mistral-7b-q4_K_M", "mistral-7b-q6_K", "mistral-7b-q8_0",
+    "mistral-7b-q3_K_M", "mistral-7b-q4_K_M", "mistral-7b-q5_K_M", "mistral-7b-q6_K",
+    "mistral-7b-q8_0",
     # llama-3_2-3b (3B, 9/14)
-    "llama-3_2-3b-q3_K_M", "llama-3_2-3b-q4_K_M", "llama-3_2-3b-q6_K", "llama-3_2-3b-q8_0",
+    "llama-3_2-3b-q3_K_M", "llama-3_2-3b-q4_K_M", "llama-3_2-3b-q5_K_M",
+    "llama-3_2-3b-q6_K", "llama-3_2-3b-q8_0",
     # llama-3_1-8b (8B, current primary, 9/14)
-    "llama-3_1-8b-q3_K_M", "llama-3_1-8b-q4_K_M", "llama-3_1-8b-q6_K", "llama-3_1-8b-q8_0",
+    "llama-3_1-8b-q3_K_M", "llama-3_1-8b-q4_K_M", "llama-3_1-8b-q5_K_M",
+    "llama-3_1-8b-q6_K", "llama-3_1-8b-q8_0",
 ]
 
 
