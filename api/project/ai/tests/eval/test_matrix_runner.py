@@ -809,16 +809,29 @@ def test_an_explicit_catalog_is_not_ignored_when_build_model_fn_is_given():
 def test_template_is_strict_and_versioned():
     """M2-I2-03/04 must extend this + bump mapping_version when adding columns.
 
-    The version assertion is deliberately **monotonic, not exact**: an exact
-    ``== 1`` contradicted this test's own stated purpose, failing the instant
-    03/04 did the bump it demands. What is invariant here is that the mapping is
-    strict and *carries a version*; which version is current belongs to whichever
-    issue last added columns (M2-I2-03 bumped 1 -> 2 for the hardware-telemetry
-    columns and pins that in ``test_hardware_telemetry.py``).
+    The version is asserted as a **floor**, not an exact value. M2-I2-03 and
+    M2-I2-04 independently hit the same defect here: the original ``== 1`` pin
+    contradicted this test's own docstring, which *mandates* a bump, so it failed
+    on the very change it demands. Both relaxed it; this is the merged form.
+
+    **Why the union of both column sets is version 2, not 3.** 03 (hardware
+    telemetry) and 04 (confidence intervals) each took the mapping 1 -> 2, and the
+    two property sets merged cleanly into a single dict. They ship together in
+    M2-I2, so no mapping ever existed in the wild carrying only one of them —
+    numbering their union 3 would imply a phantom version 2 that was never
+    released. Version 2 *is* "M2-I2's mapping: base + telemetry + CI".
+
+    The floor, not the exact value, is what belongs here: whether the current
+    version is 2 or 20 is the business of whichever issue last added columns. What
+    this test protects is that the mapping stays ``strict`` and *carries* a
+    version at all. The check that actually catches the silent-drop hazard is
+    per-issue — each column set asserts its own survival through ``cell_to_doc``
+    (``test_hardware_telemetry.py`` for 03's columns, ``test_matrix_stats.py`` for
+    04's).
     """
     mappings = TEMPLATE["template"]["mappings"]
     assert mappings["dynamic"] == "strict"
-    assert mappings["_meta"]["mapping_version"] >= 1
+    assert mappings["_meta"]["mapping_version"] >= 2
     assert mappings["_meta"]["schema"] == SCHEMA
     assert TEMPLATE["index_patterns"] == ["malcolm_ai_benchmarks-model_fitness-*"]
     assert TEMPLATE["priority"] == 200
