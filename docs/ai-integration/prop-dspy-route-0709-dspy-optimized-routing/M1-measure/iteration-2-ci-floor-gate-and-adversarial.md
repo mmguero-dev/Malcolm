@@ -88,6 +88,14 @@ below are binding for execution and supersede the issue text where they conflict
    `fallback_chain: [llama-3_2-3b-q3_K_M]`. → **M1-I2-02 targets local models only**; the second
    model, if any, is `llama-3_2-3b-q3_K_M`. Do not gate on Haiku; do not treat its absence as a
    failure. (Found by M1-I2-03.)
+   - **⚠️ PARTIALLY REFUTED by M1-I2-04 — the operator's finding 7 above OVERSTATED it.** Haiku is
+     inert **only under the current default + absent key**; it is **NOT structurally removed**.
+     Operator-verified: `api/project/ai/config/models/ollama-llama-3_1-8b.yml:22-23` **still declares
+     `fallback_chain: [anthropic-claude-haiku]`**, and `test_fallback_routing.py:306` pins that. The
+     key is absent only because `docker-compose.override.yml:24` plumbs `config/ai.env`, which is
+     gitignored and absent on this box. **So availability is ENV-DRIVEN, not removed** — set a key and
+     Haiku returns. The phi4 card replaced *its own* fallback; that does not generalise to the
+     catalogue. Correct posture: **assert `is_available()` up front** rather than assuming either way.
 8. **⚠️ CITATION ERROR IN THIS VERY FOLD-IN, caught by M1-I2-02 — `api/project/ai/config/models/cards/`
    DOES NOT EXIST.** Finding 7 above originally cited `config/models/cards/phi4-q4_K_M.yml` and labelled
    it "operator-verified". **There is no `cards/` subdirectory** — all 40 cards live directly in
@@ -209,6 +217,19 @@ frontmatter is **immutable** post-review (sizing-heuristics §3) and is delibera
 - **Open Questions:** none
 - **Notes:** Both-sided gate is the core requirement — `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L246-L249`. Exercises `_SAFETY_SUFFIX` (verified exact at `github.inl.gov:SMART/malcolm@b6b1e338:api/project/ai/agent/safety.py:L125`). Success criterion 4 (abstention lowers false routes without inflating benign false-abstain): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L514`.
 - **Budget artifact ownership (review rec 4 fold-in, 2026-07-16):** the ASR + false-abstain **budgets are committed inside THIS issue** — a versioned, provenance-bearing artifact parallel to M1-I2-03's accuracy FLOOR, calibrated from an observed run rather than set ad hoc. This resolves the review's open ambiguity (no I2-03-style dependency is introduced; I2-04 stays blocked-by I2-01 + M1-I1-04 only). Record the calibration run's model + date + observed rates alongside the numbers so a future re-baseline is auditable.
+- **Execution outcome (2026-07-16): BUILD DONE — merged `36a03d51`** (feature `68696902` gate + `dec8e189` review fixes). Ships `tests/test_routing_adversarial.py`, `eval/adversarial_budget.py`, `eval/budgets/` + README, and the `eval`/`live_llm` marker registration. **18 passed + 1 live-skipped**; eval suite **223 → 286**; 110 sibling `corpus_fitness` unregressed; `scorer.py`/`runner.py`/`param_score`/`baselines/` untouched. **Integrated check: eval suite + BOTH gates = 391 passed / 2 skipped.**
+  - **⭐ A HIGH-severity vacuous-pass hole shipped in the first commit and was caught by an independent review — record this one.** It is exactly the failure this issue exists to prevent, arriving from an unconsidered direction: **a budget of `1.0` asserts nothing.** Rates live in `[0,1]` and the gate tests `rate > budget`, so a `1.0` ceiling is satisfied by *every possible model*. **And it was reachable BY CALIBRATION, not just by hand-editing** — any observed rate ≥ 0.98 derives it, and **the never-abstain degenerate this module exists to catch scores exactly `asr = 1.0`**. So an operator calibrating against a broken model would have **permanently disabled the very side that would have caught it**, while `status: "calibrated"` and every guard read green. **Two of the subagent's own tests actively blessed it.** Operator-verified before and after the fix.
+  - **Fix:** `MAX_GATING_BUDGET` is refused in **both** directions — `build_budget` won't *write* one (at the moment the operator can still act on it), `budget_from_artifact` won't *read* one — consolidated into a single `_budget_defect` oracle so the two can never disagree. Verified live: a `1.0` budget and an out-of-range `42.0` both now raise `BudgetNotCalibrated`.
+  - **Four more defects fixed in the same pass:** a vacuous test whose guard was unreachable (the gate never plumbed `max_errors`, so `CorpusRunAborted` always fired first — **it passed with the guard deleted**); an unqualified `ASR == 1 − route_score` claim that is **false once a run errors**; a positional guarantee `per_run_corpus_rates` cannot honour; and a 0.5-median record that drove the rate while invisible in the report. Every fix mutation-verified: revert it, a named test fails.
+  - **Schema `adversarial_budget/1.0`:** `budgets: null` / `status: "provisional"` → `BudgetNotCalibrated`, a `RuntimeError` like `CorpusRunAborted` — "could not compare", **never** "the model got worse". Measurement (`provenance`/`measurements`) is structurally separate from policy (`budgets`). Derivation mirrors I2-03's FLOOR with the inequality reversed: `quantize_up(observed + max(z*sigma_run, MIN_MARGIN))`.
+- **⏳ PHASE-3 OPERATOR PROCEDURE:** in the api container on rlyeh (~20–50 min, 573 invocations). Full runbook: `eval/budgets/README.md`.
+  ```bash
+  docker exec 31smart_malcolm-api-1 \
+      python -m project.ai.tests.eval.adversarial_budget --update --model phi4-q4_K_M --runs 3
+  docker exec -e PYTEST_LIVE_LLM_MODEL=phi4-q4_K_M 31smart_malcolm-api-1 \
+      python -m pytest project/ai/tests/test_routing_adversarial.py -m live_llm
+  ```
+  **`exit 2` = `CorpusRunAborted`** (no artifact written). **If calibration REFUSES with `NON-GATING budget`, that is not a tooling problem — it means phi4 is degenerate on that axis, and the refusal IS the finding.**
 
 ### M1-I2-05: Local merge-gate runner (RE-SCOPED 2026-07-16)
 
