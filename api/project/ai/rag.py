@@ -17,8 +17,8 @@ from .connections import (
 
 logger = logging.getLogger(__name__)
 
-# dimension depends on the model (llama3.1:8b is 4096)
-_EMBED_DIM = 4096
+# dimension depends on the model (nomic-embed-text is 768)
+_EMBED_DIM = 768
 
 _RAG_INDEX = 'malcolm_knowledge'
 

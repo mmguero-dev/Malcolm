@@ -57,8 +57,13 @@ def test_embedding_knn_method_contract() -> None:
 
 def test_embedding_dimension_bound_to_constant() -> None:
     # (d) — structural: dimension is bound to _EMBED_DIM, NOT the literal 768.
-    # _EMBED_DIM is still 4096 this round; M1-I2-02 flips it to 768.
+    # M1-I2-02 flipped _EMBED_DIM to 768 (nomic-embed-text); the binding holds.
     assert _props()["embedding"]["dimension"] == _EMBED_DIM
+
+
+def test_embed_dim_is_768() -> None:
+    # M1-I2-02 — pin: nomic-embed-text (768-d) is the resolved embedder (OQ-001).
+    assert _EMBED_DIM == 768
 
 
 def test_folded_field_def_keys_are_keyword() -> None:

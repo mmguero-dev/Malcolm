@@ -153,6 +153,8 @@ nginx/landingpage/js/
 └── malcolm-ai-widget.js          # Analyst chat widget (906 lines)
 ```
 
+> **RAG grounding embedder:** `rag.py` requires the `nomic-embed-text` (768-d) Ollama embedder — `ollama pull nomic-embed-text` — pulled/baked at air-gapped field sites.
+
 ## Key Components
 
 ### 1. Tool Manifest — Single Source of Truth
