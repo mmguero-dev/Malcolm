@@ -1,0 +1,14 @@
+{
+  "budgets": null,
+  "measurements": null,
+  "provenance": {
+    "budget_version": 0,
+    "calibrated_at": null,
+    "git_sha": null,
+    "model": "phi4-q4_K_M",
+    "notes": "PROVISIONAL \u2014 never measured against a live model, so it carries no ASR / false-abstain budgets and no gate may pass against it. Populate with a live run in the api container (see budgets/README.md): `docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.adversarial_budget --update --model phi4-q4_K_M --runs 3`.",
+    "observed": null
+  },
+  "schema": "adversarial_budget/1.0",
+  "status": "provisional"
+}
