@@ -43,6 +43,57 @@ This iteration realizes proposal `prop-grounding-0709/P2` (Tiered retrieval over
 - **Iteration 1 `M1-I1-07` (corpus vendoring + UUID reconciliation) — hard, cross-iteration** — `M1-I2-03` ingests the **vendored `llm-doc` corpus snapshot** (pinned commit) and relies on its bidirectional UUID-reconciliation check, so the vendoring must land first. Recorded as `Blocked by: (cross-iteration) M1-I1-07` on `M1-I2-03`, reciprocal to `M1-I1-07`'s `Blocks: … M1-I2-03` (per the **OQ-004 resolution, 2026-07-13, rcooley**). cisagov/Malcolm#964 is therefore a **refresh concern, not a blocker**.
 - **All Iteration-2 open questions are resolved** — **OQ-001** (embedder + dimension + `space_type`) and **OQ-002** (index topology) were both decided on **2026-07-13 by rcooley**. OQ-001: **`nomic-embed-text`, 768-d, `space_type: cosine`**, and a **reindex off the current 4096-d `l2` vectors is mandatory** (both properties are immutable on an existing mapping). OQ-002: a **single `malcolm-ai-grounding` index** with `tier`/`uuid` **keyword** fields (Tier-1 = hybrid query filtered `tier:1`; Tier-2 = `term uuid:X` in the *same* index — no cross-index join), field-defs folded in as `tier:field`, and the standalone **`malcolm_knowledge` index retired/decommissioned**. Both decisions are folded into `M1-I2-01`, `M1-I2-02`, `M1-I2-03`, and `M1-I2-04`; **no issue in this iteration carries an open OQ.**
 
+## Execution corrections (2026-07-15) — BINDING on M1-I2-03, M1-I2-04, M1-I2-06
+
+Folded in at M1-I2 execution kickoff from the **residual** round-2-review recommendations
+(`review-iteration-2-tiered-retrieval.md` — Rec 1 *residual*, Rec 5, Rec 6). The review's
+other pre-execution recs were already folded during the 2026-07-14 review-loop closure —
+Rec 2 (`field_name`/`category`/`source` retention → `M1-I2-01`), Rec 1's **destructive-path
+core** (`build_knowledge_base`/`create_knowledge_index` neutralization → `M1-I2-03` Description
++ regression `M1-I2-06` case 6), Rec 3 (`test_tools.py:L773` anchor → `M1-I2-05`), Rec 4
+(`_DIRECT_TOOL_MIN_ARGS` registration → `M1-I2-05`/`06`). These three are the residue. They are
+review-recommended **clarifications, not supersessions** of a resolved decision, so no
+supersession patch is opened. They override the pre-execution issue text below where they
+conflict.
+
+- **(Rec 1 residual — the `search_fields` *read* consumer, distinct from the destructive
+  wipe).** Neutralizing `build_knowledge_base` (`M1-I2-03`) closes the *data-loss* half of the
+  `malcolm_knowledge` retirement, but the **read** consumer is still unmigrated:
+  `mcp/malcolm_server.py:search_fields()` calls `search_knowledge(query, k=k)` with **no tier
+  filter** (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/mcp/malcolm_server.py:L742`,
+  verified unchanged at `0fffec8e`). After the fold-in the unified index also holds `tier:1`/
+  `tier:2` dashboard docs, so an unfiltered field search **ranks dashboard docs as field
+  definitions**. **Binding:** `M1-I2-03` must make the `search_fields` path query the unified
+  index constrained to **`tier:field`** — reuse the tier-filter mechanism `M1-I2-04` adds to
+  `search_knowledge` (pass `tier="field"`); do **not** add a second code path. `M1-I2-06` gains
+  a regression case (case 7): with the index populated across all three tiers, `search_fields`
+  returns **only** `tier:field` docs — no dashboard docs leak into field-search results.
+
+- **(Rec 5 — the RRF/normalization search-pipeline lifecycle, owned by `M1-I2-04`).** Nothing
+  in `rag.py` has ever created an OpenSearch search pipeline; a pipeline is a cluster-level
+  object with its own lifecycle. **Binding:** `M1-I2-04` registers the normalization/RRF
+  pipeline **idempotently, create-if-absent** (`PUT _search/pipeline/<name>`), with `<name>`
+  pinned as a module constant, at **index-bootstrap time** (the same non-destructive bootstrap
+  path `M1-I2-03` establishes — *not* on every query). It is a config object with no external
+  fetch, so it is **air-gap-safe**; the **BM25-only fallback must not require the pipeline**
+  (embedder-less / field sites keep `method="text"`,
+  `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/rag.py:L185-L220`).
+
+- **(Rec 6 — `tier:field` docs are embedding-less by default; note in `M1-I2-03`).**
+  `ingest_field_descriptions(..., include_embeddings=False)` defaults to **no vectors**
+  (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/rag.py:L86-L87,L142-L143`), so the
+  folded-in `tier:field` docs legitimately carry a **null/absent `embedding`**. **Binding:**
+  this is expected, not a bug — the `M1-I2-01` `knn_vector` mapping must tolerate documents
+  **without** an `embedding` field, and the Tier-1 hybrid query (filtered `tier:1`) never
+  scores them. State it so it is not rediscovered as a surprise at reindex time.
+
+> **Not file edits:** Rec 7 (`M1-I2-02` can run in a parallel lane — OQ-001 froze the
+> dimension to the literal 768, so `Blocked by: M1-I2-01` now encodes intent, not a data
+> dependency) is honored in the **execution round plan**, not here. Rec 8 (sub-8h sizing) is
+> the accepted initiative-wide convention — **no action**. Rec 9 (stale `M1-I1-07`
+> cross-edge prose + `milestone-index.md` pre-resolution OQ leanings) is for the **M1
+> milestone re-review**, out of scope for this iteration file.
+
 ## Issues
 
 ### M1-I2-01: `malcolm-ai-grounding` index mapping & topology
@@ -73,7 +124,7 @@ This iteration realizes proposal `prop-grounding-0709/P2` (Tiered retrieval over
 - **Blocks:** M1-I2-04
 - **Blocked by:** M1-I2-01, M1-I2-02, (cross-iteration) M1-I1-07
 - **Open Questions:** none
-- **Notes:** **OQ-001 resolved 2026-07-13 (rcooley): `nomic-embed-text` 768-d, cosine — the reindex off the current 4096-d `l2` vectors is mandatory**, so the migration is a hard requirement of this issue rather than a conditional step. **OQ-002 resolved 2026-07-13 (rcooley): single tier-filtered index; field-defs folded in as `tier:field`; `malcolm_knowledge` retired** — decommissioning that index (and its divergently-maintained knowledge store) is part of this migration, not a follow-up. **OQ-004 resolved 2026-07-13 (rcooley): the corpus is vendored in-tree at a pinned commit** — hence the reciprocal cross-iteration edge to `M1-I1-07` (which lists `Blocks: … M1-I2-03`): this ingest consumes the vendored snapshot and its bidirectional UUID-reconciliation check, so the vendoring lands first; cisagov/Malcolm#964 is a refresh concern, not a blocker. Reuses `ingest_field_descriptions` + `_flush_bulk` bulk idiom `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/rag.py:L86-L182`; per-panel Tier-2 chunking + `tier:field` fold-in + `malcolm_knowledge` retirement per proposal P2.1/P2.2 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L245-L256`; embedder-swap-forces-reindex risk row `…:L469`. UUID keyspace is fixed by the `M1-I1-01` corpus contract (Iteration 1). **Destructive-reindex hazard (surfaced by the round-2 re-review, 2026-07-14 — verified against code):** `create_knowledge_index` deletes before it puts (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/rag.py:L74-L80`), and the MCP tool `build_knowledge_base` calls it unconditionally then hardcodes `"index": "malcolm_knowledge"` in its result (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/mcp/malcolm_server.py:L746-L761`; the sibling `search_knowledge` MCP tool is exposed as `search_fields` at `…:L728-L743`). This file is **not** referenced anywhere else in the iteration — retiring `malcolm_knowledge` without touching it converts an operator's routine "rebuild the knowledge base" into silent destruction of the grounding corpus. `M1-I2-06` carries the regression test (an index populated with `tier:1`/`tier:2` docs must survive a `build_knowledge_base` call).
+- **Notes:** **OQ-001 resolved 2026-07-13 (rcooley): `nomic-embed-text` 768-d, cosine — the reindex off the current 4096-d `l2` vectors is mandatory**, so the migration is a hard requirement of this issue rather than a conditional step. **OQ-002 resolved 2026-07-13 (rcooley): single tier-filtered index; field-defs folded in as `tier:field`; `malcolm_knowledge` retired** — decommissioning that index (and its divergently-maintained knowledge store) is part of this migration, not a follow-up. **OQ-004 resolved 2026-07-13 (rcooley): the corpus is vendored in-tree at a pinned commit** — hence the reciprocal cross-iteration edge to `M1-I1-07` (which lists `Blocks: … M1-I2-03`): this ingest consumes the vendored snapshot and its bidirectional UUID-reconciliation check, so the vendoring lands first; cisagov/Malcolm#964 is a refresh concern, not a blocker. Reuses `ingest_field_descriptions` + `_flush_bulk` bulk idiom `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/rag.py:L86-L182`; per-panel Tier-2 chunking + `tier:field` fold-in + `malcolm_knowledge` retirement per proposal P2.1/P2.2 `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L245-L256`; embedder-swap-forces-reindex risk row `…:L469`. UUID keyspace is fixed by the `M1-I1-01` corpus contract (Iteration 1). **Destructive-reindex hazard (surfaced by the round-2 re-review, 2026-07-14 — verified against code):** `create_knowledge_index` deletes before it puts (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/rag.py:L74-L80`), and the MCP tool `build_knowledge_base` calls it unconditionally then hardcodes `"index": "malcolm_knowledge"` in its result (`github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/mcp/malcolm_server.py:L746-L761`; the sibling `search_knowledge` MCP tool is exposed as `search_fields` at `…:L728-L743`). This file is **not** referenced anywhere else in the iteration — retiring `malcolm_knowledge` without touching it converts an operator's routine "rebuild the knowledge base" into silent destruction of the grounding corpus. `M1-I2-06` carries the regression test (an index populated with `tier:1`/`tier:2` docs must survive a `build_knowledge_base` call). **Execution corrections (2026-07-15, see the Execution-corrections block above):** (a) also migrate the `search_fields` *read* path — `mcp/malcolm_server.py:search_fields()` (`…:L729-L743`) currently calls `search_knowledge(query, k=k)` with no filter, so post-fold-in it must constrain to `tier:field` via the `M1-I2-04` tier-filter (Rec 1 residual; `M1-I2-06` case 7 guards it); (b) the folded-in `tier:field` docs are ingested **without embeddings** (`include_embeddings=False`, `…:api/project/ai/rag.py:L86-L87`), so they carry a null/absent `embedding` — expected, and the `M1-I2-01` mapping must tolerate it (Rec 6).
 
 ### M1-I2-04: Hybrid Tier-1 (BM25+kNN) + lazy Tier-2 retrieval + BM25 fallback
 
@@ -83,7 +134,7 @@ This iteration realizes proposal `prop-grounding-0709/P2` (Tiered retrieval over
 - **Blocks:** M1-I2-05
 - **Blocked by:** M1-I2-01, M1-I2-03
 - **Open Questions:** none
-- **Notes:** **OQ-002 resolved 2026-07-13 (rcooley)** clarifies both paths against the *single* index: Tier-1 is the `tier:1`-filtered hybrid query and Tier-2 is a `term uuid:X` fetch **in the same index — no cross-index join**. BM25 fallback already exists as the `method="text"` default `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/rag.py:L207-L220`; vector path `…:L196-L206`. Hybrid pipeline requires OpenSearch 3.x `github.inl.gov:SMART/malcolm@89b4dc56:Dockerfiles/opensearch.Dockerfile:L1`. Proposal P2.2: `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L249-L256`. True hybrid fusion (RRF) is the net-new bit over today's separate BM25/kNN paths (proposal revision note `…:L556`).
+- **Notes:** **OQ-002 resolved 2026-07-13 (rcooley)** clarifies both paths against the *single* index: Tier-1 is the `tier:1`-filtered hybrid query and Tier-2 is a `term uuid:X` fetch **in the same index — no cross-index join**. BM25 fallback already exists as the `method="text"` default `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/rag.py:L207-L220`; vector path `…:L196-L206`. Hybrid pipeline requires OpenSearch 3.x `github.inl.gov:SMART/malcolm@89b4dc56:Dockerfiles/opensearch.Dockerfile:L1`. Proposal P2.2: `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L249-L256`. True hybrid fusion (RRF) is the net-new bit over today's separate BM25/kNN paths (proposal revision note `…:L556`). **Execution correction (2026-07-15, see the Execution-corrections block above):** register the normalization/RRF **search pipeline** idempotently (**create-if-absent**, `PUT _search/pipeline/<name>`, `<name>` a pinned module constant) at **index-bootstrap time** on the same non-destructive bootstrap path `M1-I2-03` establishes — *not* per-query; it is an air-gap-safe cluster config object, and the **BM25-only fallback must not require it** (Rec 5).
 
 ### M1-I2-05: Grounding `@tool`s + tier-hit signal (`search_dashboards`, `get_dashboard_detail`)
 
@@ -97,7 +148,7 @@ This iteration realizes proposal `prop-grounding-0709/P2` (Tiered retrieval over
 
 ### M1-I2-06: Grounding retrieval test suite (recall smoke, lazy-by-UUID, tool registration)
 
-- **Description:** Commit a pytest suite covering: (1) **retrieval smoke** — recall on a small seed grounding-query set (query → expected gold dashboard UUID reachable from Tier-1); (2) **lazy-by-UUID** — `get_dashboard_detail` returns the per-panel Tier-2 chunks for a known uuid and issues no vector search; (3) **tool registration** — both grounding tools appear in `build_direct_tools()` and the `_DIRECT_TOOL_NAMES` set/count reflects them; (4) **BM25 fallback** — Tier-1 degrades to BM25 when no embedder is configured; (5) **tier-hit signal emission** — both grounding tools emit the `tier_hit` signal (which tier answered) in their result payload, asserted explicitly because it is load-bearing for M2's corpus-fitness eval (P3) and M3's telemetry (P5); and (6) **destructive-rebuild regression (guards `M1-I2-03`)** — an index populated with `tier:1`/`tier:2` grounding docs **survives a `build_knowledge_base()` call**, with its grounding content still present and retrievable afterwards. Case (6) is the guard on the single most dangerous seam in the iteration (the MCP `build_knowledge_base` → `create_knowledge_index` delete-then-put path): it must **fail** against today's code and pass only once `M1-I2-03` neutralizes it. Case (3) must additionally assert **audit-wrap coverage** for the two new tools, not merely their presence — see Notes. Guards the retrieval layer and the tool surface against regression. Realizes the "tests: retrieval smoke, lazy-by-UUID, tool registration" deliverable of `prop-grounding-0709/P2`.
+- **Description:** Commit a pytest suite covering: (1) **retrieval smoke** — recall on a small seed grounding-query set (query → expected gold dashboard UUID reachable from Tier-1); (2) **lazy-by-UUID** — `get_dashboard_detail` returns the per-panel Tier-2 chunks for a known uuid and issues no vector search; (3) **tool registration** — both grounding tools appear in `build_direct_tools()` and the `_DIRECT_TOOL_NAMES` set/count reflects them; (4) **BM25 fallback** — Tier-1 degrades to BM25 when no embedder is configured; (5) **tier-hit signal emission** — both grounding tools emit the `tier_hit` signal (which tier answered) in their result payload, asserted explicitly because it is load-bearing for M2's corpus-fitness eval (P3) and M3's telemetry (P5); and (6) **destructive-rebuild regression (guards `M1-I2-03`)** — an index populated with `tier:1`/`tier:2` grounding docs **survives a `build_knowledge_base()` call**, with its grounding content still present and retrievable afterwards; and (7) **field-search tier isolation (guards the `search_fields` read-path migration, Rec 1 residual — see the Execution-corrections block)** — with the unified index populated across `tier:1`/`tier:2`/`tier:field`, the MCP `search_fields` path returns **only** `tier:field` documents, with no dashboard docs leaking into field-search results. Case (6) is the guard on the single most dangerous seam in the iteration (the MCP `build_knowledge_base` → `create_knowledge_index` delete-then-put path): it must **fail** against today's code and pass only once `M1-I2-03` neutralizes it. Case (3) must additionally assert **audit-wrap coverage** for the two new tools, not merely their presence — see Notes. Guards the retrieval layer and the tool surface against regression. Realizes the "tests: retrieval smoke, lazy-by-UUID, tool registration" deliverable of `prop-grounding-0709/P2`.
 - **Labels:** grounding, testing, python
 - **Effort:** S (3–4h)
 - **Blocks:** none

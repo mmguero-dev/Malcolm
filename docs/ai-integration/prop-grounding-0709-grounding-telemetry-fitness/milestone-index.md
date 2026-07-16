@@ -236,3 +236,21 @@ carries an open blocking OQ; no risk-acceptance override was needed.
   one-char UUID drift; 'Security Overview' catalog↔corpus gap) — absorbed as documented
   reconciliation exceptions, flagged for the next corpus re-pin. **Next: M1-I2 (tiered
   retrieval over OpenSearch).**
+- **2026-07-15 (M1-I2 execution kickoff)** — Execution of **M1-I2** (tiered-retrieval)
+  started under the `multi-agent-iteration-execution` SOP v1.3; integration branch
+  `prop-grounding-0709/M1-I2` created off `langchain-poc @ 0fffec8e`. Before fan-out, the
+  round-2 review's **three residual** recommendations were folded into the iteration file as
+  an **"Execution corrections (2026-07-15)"** block (BINDING over the pre-execution issue
+  text): (1) Rec 1 *residual* — migrate the `search_fields` **read** consumer to a
+  `tier:field`-filtered query (the destructive-wipe half was already owned by `M1-I2-03`;
+  the read half was not), guarded by new `M1-I2-06` case 7; (2) Rec 5 — the RRF/normalization
+  **search pipeline** is registered idempotently (create-if-absent) at index-bootstrap time,
+  air-gap-safe, BM25 fallback independent of it; (3) Rec 6 — folded-in `tier:field` docs are
+  embedding-less (`include_embeddings=False`), so the `M1-I2-01` mapping must tolerate a null
+  `embedding`. The review's other pre-execution recs (Rec 2 `field_name` retention, Rec 1
+  destructive-path core, Rec 3 `test_tools.py:L773` anchor, Rec 4 `_DIRECT_TOOL_MIN_ARGS`)
+  were already folded during the 2026-07-14 review-loop closure. No supersession patch (these
+  are review clarifications, not decision reversals). **Round plan: serial R1→R6**
+  (`01→02→03→04→05→06`); the offered `01∥02` parallel lane (Rec 7) is declined because both
+  edit `rag.py` around `_EMBED_DIM`. The milestone table's planning Status stays `ready`
+  (terminal for planning).
