@@ -1,0 +1,16 @@
+# Corpus-fitness format variant (M2-I1-02). Rendered by
+# corpus_fitness_renderer.render_corpus_variant into grounding-doc shapes for
+# the N x M sweep (M2-I1-04). See formats/README.md for the axis budget.
+#
+# baseline: the sweep's CONTROL cell — byte-for-byte today's
+# ingest_grounding_corpus Tier-1 shape (terse text = first-sentence hint,
+# keywords = fields-of-interest joined, no viz folding, Tier-1 only).
+id: baseline
+description: >-
+  Exactly reproduces today's ingest_grounding_corpus Tier-1 doc shape (terse
+  first-sentence text, fields-of-interest keywords, Tier-1 nav docs only). The
+  sweep's control cell.
+verbosity: terse
+fields_of_interest: true
+viz_panels_in_keywords: false
+tier_scope: t1
