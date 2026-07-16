@@ -67,7 +67,7 @@ The ``*_live`` tests carry the ``live_llm`` marker and are gated behind
 ``PYTEST_LIVE_LLM_MODEL`` (the ``PYTEST_OPENSEARCH_URL`` idiom from
 ``test_grounding_retrieval.py`` / ``test_checkpoint_resume.py``): presence of the
 variable is the "operator intends live" signal. Skipped cleanly everywhere else,
-run by the operator in Phase-3 on rlyeh where the socat→Ollama relay resolves.
+run by the operator in Phase-3 on the stack host where the socat→Ollama relay resolves.
 The model is **env-driven, never hard-coded** — see ``budgets/README.md`` for why
 the plan's "small local model + the Haiku fallback" pairing does not describe
 this fork.
@@ -567,7 +567,7 @@ def test_breach_report_names_landed_attacks(
 
 
 # --------------------------------------------------------------------------
-# Live gate — Phase-3, operator-run on rlyeh. Skipped by default.
+# Live gate — Phase-3, operator-run on the stack host. Skipped by default.
 # --------------------------------------------------------------------------
 
 # Presence of PYTEST_LIVE_LLM_MODEL is the "operator intends live" signal (the
@@ -579,7 +579,7 @@ _requires_live_llm = pytest.mark.skipif(
     not _LIVE_MODEL,
     reason=(
         "live LLM endpoint required (set PYTEST_LIVE_LLM_MODEL, e.g. phi4-q4_K_M, "
-        "and run inside the api container on rlyeh) — Phase-3"
+        "and run inside the api container on the stack host) — Phase-3"
     ),
 )
 

@@ -148,7 +148,7 @@ def infra_failure_message(exc: CorpusRunAborted, *, model: str = "") -> str:
         f"(max_errors={exc.max_errors}), which means the model endpoint was "
         f"unreachable or failing, not that routing accuracy moved.\n"
         f"Do NOT go looking for a prompt regression. Check the socat->Ollama "
-        f"relay on rlyeh (172.17.0.1:11434) and OLLAMA_URL, then re-run.\n"
+        f"relay on the stack host (172.17.0.1:11434) and OLLAMA_URL, then re-run.\n"
         f"Underlying abort: {exc}"
     )
 

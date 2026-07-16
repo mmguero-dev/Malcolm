@@ -20,7 +20,7 @@ worse than shipping nothing:
   GitHub/GitLab remote in this clone, so those workflows never run for this fork
   and there is **no remote-side merge to gate**. Work lands via the operator's
   local ``git merge --ff-only``.
-* Live-LLM access is the rlyeh socat->Ollama relay, unreachable from any hosted
+* Live-LLM access is the stack host's socat->Ollama relay, unreachable from any hosted
   runner.
 
 **Dead YAML is worse than an honest local gate, because it looks like coverage.**
@@ -302,7 +302,7 @@ _EPILOGUE = {
         "prompt regression on the strength of it.\n"
         "Either an artifact was never calibrated (calibrate it — see\n"
         "docs/.../M1-measure/pre-merge-gate.md) or the measurement failed (check\n"
-        "the socat->Ollama relay on rlyeh, 172.17.0.1:11434, and OLLAMA_URL).\n"
+        "the socat->Ollama relay on the stack host, 172.17.0.1:11434, and OLLAMA_URL).\n"
         "Non-zero deliberately: a gate that reported PASS here would be claiming\n"
         "safety it never measured."
     ),
@@ -686,7 +686,7 @@ def _live_runtime(model: str) -> dict:
         raise ModelUnavailable(
             f"model {model!r} is not configured/reachable "
             f"(provider={model_def.provider}). For an ollama card check "
-            f"OLLAMA_URL and the socat relay on rlyeh (172.17.0.1:11434); for an "
+            f"OLLAMA_URL and the socat relay on the stack host (172.17.0.1:11434); for an "
             f"anthropic card ANTHROPIC_API_KEY is unset in this container so the "
             f"client cannot construct. Nothing was measured."
         )

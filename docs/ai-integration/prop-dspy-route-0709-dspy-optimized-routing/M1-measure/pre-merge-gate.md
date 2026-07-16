@@ -27,7 +27,7 @@ decision by rcooley 2026-07-16):
 - `origin` is a **local bare repo** (`…/31.SMART_malcolm.git`). There is no
   GitHub/GitLab remote in this clone, so those workflows never run for this fork
   and there is **no merge to gate**.
-- Live-LLM access is the rlyeh socat→Ollama relay, unreachable from any hosted
+- Live-LLM access is the stack host's socat→Ollama relay, unreachable from any hosted
   runner.
 
 **Dead YAML is worse than an honest local gate, because it looks like coverage.**
@@ -37,7 +37,7 @@ so a real CI lane can adopt this later **without rewriting a single assertion**.
 
 ## The command
 
-Run it **in the api container on rlyeh** — nothing live runs from the host
+Run it **in the api container on the stack host** — nothing live runs from the host
 (`api/project/__init__.py` imports `dateparser` at line 1; the `api/conftest.py`
 stub that bypasses it exists only under pytest):
 
@@ -132,7 +132,7 @@ than none, because the gate would validate against fiction.**
 ## Calibrating (do this once, then after any deliberate change)
 
 The gate cannot say anything until both artifacts are calibrated against a live
-model. This is a **Phase-3 operator activity** on rlyeh, where the relay resolves.
+model. This is a **Phase-3 operator activity** on the stack host, where the relay resolves.
 Full runbooks: [`baselines/README.md`](../../../../api/project/ai/tests/eval/baselines/README.md)
 and [`budgets/README.md`](../../../../api/project/ai/tests/eval/budgets/README.md).
 

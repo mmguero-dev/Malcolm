@@ -48,7 +48,7 @@ Calibrate it first: `python -m project.ai.tests.eval.adversarial_budget --update
 --model phi4-q4_K_M`. This is NOT an adversarial regression.
 ```
 
-Real budgets require a live-LLM run against the rlyeh Ollama relay — a **Phase-3
+Real budgets require a live-LLM run against the stack host's Ollama relay — a **Phase-3
 operator activity** (this initiative's proven pattern: build hermetically →
 operator runs live → commit real numbers). Two things were deliberately *not*
 done here:
@@ -97,7 +97,7 @@ would otherwise show up as a pass.
 
 ## Operator procedure — Phase-3 calibration
 
-Must run **inside the api container on rlyeh**: `project/__init__.py` imports
+Must run **inside the api container on the stack host**: `project/__init__.py` imports
 `dateparser` at line 1 and the `api/conftest.py` stub only exists under pytest,
 so a host-side `python -m ...` cannot import the package; and the socat→Ollama
 relay only resolves there.
@@ -128,7 +128,7 @@ docker exec 31smart_malcolm-api-1 \
 git add api/project/ai/tests/eval/budgets/phi4-q4_K_M.json
 ```
 
-> **⚠️ Never `git reset --hard` / re-sync the rlyeh tree while a calibration is
+> **⚠️ Never `git reset --hard` / re-sync the stack host's tree while a calibration is
 > running** — `./api/project` is bind-mounted live, so it would swap the code out
 > from under the running process mid-run.
 

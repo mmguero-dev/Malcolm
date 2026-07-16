@@ -118,7 +118,7 @@ so :func:`floor_from_baseline` raises and the live test **skips** (see
 :func:`test_committed_baseline_cannot_yield_a_floor_while_provisional` for why
 that is a deliberate safety property rather than an oversight).
 
-Run **in the api container on rlyeh** — a host-side ``python -m`` cannot work
+Run **in the api container on the stack host** — a host-side ``python -m`` cannot work
 (``api/project/__init__.py`` imports ``dateparser`` at line 1; the ``conftest.py``
 stub that bypasses it exists only under pytest)::
 
@@ -661,7 +661,7 @@ _requires_live_llm = pytest.mark.skipif(
     not _LIVE_LLM,
     reason=(
         "live LLM required (set PYTEST_LIVE_LLM_MODEL=<model> — or the legacy "
-        "PYTEST_LIVE_LLM=1 — in the api container on rlyeh) — Phase-3"
+        "PYTEST_LIVE_LLM=1 — in the api container on the stack host) — Phase-3"
     ),
 )
 

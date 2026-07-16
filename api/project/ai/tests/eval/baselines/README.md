@@ -11,7 +11,7 @@ gate measures against. Code: [`../baseline.py`](../baseline.py).
 
 ## Why there are no numbers in here yet
 
-A real baseline requires a live-LLM run against the rlyeh Ollama relay, which is
+A real baseline requires a live-LLM run against the stack host's Ollama relay, which is
 a **Phase-3 operator activity**. Inventing plausible-looking numbers would be
 strictly worse than shipping none: the gate would go green against fiction and
 report a safety property it does not have. The machinery, the schema, the FLOOR
@@ -89,14 +89,14 @@ Full rationale lives in `baseline.py`'s module docstring.
 
 ## Operator procedure — populate the real baseline (Phase 3)
 
-**Run it in the api container on rlyeh**, the same way `benchmark_models.py` is
+**Run it in the api container on the stack host**, the same way `benchmark_models.py` is
 run. `--update` needs the real runtime, and `project/__init__.py` imports the
 Flask/dateparser/redis stack — so a bare host python cannot import it. (The
 offline `--show` / `--diff` / `--derive-floor` paths are stdlib-only and *do*
 run anywhere the `project` package is importable.)
 
 **Prerequisite:** a reachable model endpoint. `OLLAMA_URL` is
-`http://172.17.0.1:11434`, resolving *on rlyeh* via the socat relay — the usual
+`http://172.17.0.1:11434`, resolving *on the stack host* via the socat relay — the usual
 suspect. If `/ask` returns `intent=unknown`, check socat before blaming anything
 here.
 
@@ -130,12 +130,12 @@ git add api/project/ai/tests/eval/baselines/phi4-q4_K_M.json
 > the override's bind mount **shadows** `/malcolm/api/project` at runtime, so the
 > `docker cp` copied the file onto itself. Harmless in effect, but the reasoning
 > would mislead anyone working out where artifacts live. Confirmed live: the
-> first real calibration run showed up instantly as a modified file in the rlyeh
+> first real calibration run showed up instantly as a modified file in the the stack host
 > working tree. (The old claim *is* true for `./api` paths **outside** `project/`
 > — `conftest.py`, `requirements.txt` — which are `ADD`ed only.)
 >
 > **⚠️ The dangerous corollary:** because the mount is live, **never
-> `git reset --hard` or re-sync the rlyeh tree while a calibration is running** —
+> `git reset --hard` or re-sync the stack host's tree while a calibration is running** —
 > it swaps the code out from under the running process mid-run.
 
 **Model:** `phi4-q4_K_M` (the current default; card at

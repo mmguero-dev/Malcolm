@@ -1056,7 +1056,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         # write an artifact from it.
         print(
             f"ABORTED: {exc}\n\nThe measurement did not happen — no artifact was "
-            "written. Check the model endpoint (on rlyeh: the socat relay on "
+            "written. Check the model endpoint (on the stack host: the socat relay on "
             "172.17.0.1:11434) before reading anything into this.",
             file=sys.stderr,
         )
