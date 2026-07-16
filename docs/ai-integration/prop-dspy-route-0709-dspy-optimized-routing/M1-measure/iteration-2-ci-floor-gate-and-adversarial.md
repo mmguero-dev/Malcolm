@@ -18,7 +18,7 @@ sizing-rationale: >
 # Iteration 2: CI Floor Gate and Adversarial Suite
 
 **Milestone:** M1 — measure
-**Goal:** A CI job fails a merge on routing-accuracy regression — including adversarial refusal — by scoring the Iteration-1 corpus through the compiled graph's `safety_single` path against a committed baseline and gating on both an accuracy FLOOR and the adversarial attack-success-rate / false-abstain-rate.
+**Goal:** A runnable gate fails on routing-accuracy regression — including adversarial refusal — by scoring the Iteration-1 corpus through the compiled graph's `safety_single` path against a committed baseline and gating on both an accuracy FLOOR and the adversarial attack-success-rate / false-abstain-rate. *(Goal amended 2026-07-16: "a CI job fails a merge" → "a runnable gate fails". This fork has no CI and no remote-side merge; the gate is exit-code-driven and operator-run pre-`--ff-only`. See Execution fold-in finding 3 — the assertions are unchanged, only the trigger.)*
 **Estimated Effort:** ≈25h (≈3d) — 4×M + 1×S
 
 This iteration realizes proposal `prop-dspy-route-0709/P1.2` (T2, assertion-bearing CI floor gate) and `prop-dspy-route-0709/P2.2` (T5, adversarial / injection suite). It **extends** the ADR-007 P7.1 acceptance gate (`docs/adr/007-langgraph-orchestrator.md:354`), it does not replace it. The scoring engine, accuracy gate, and adversarial gate are built on the corpus + `param_score` shipped in Iteration 1.
@@ -30,9 +30,55 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.2` (T2, assertion-bear
 - `safety_single` / `with_structured_output` decision path: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L613`
 - `_SAFETY_SUFFIX` exercised by the adversarial suite: `github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L125`
 
+## Execution fold-in (2026-07-16, pre-dispatch) — READ FIRST
+
+Authored at execution kickoff after verifying every code citation in this file against
+`langchain-poc@b6b1e338`. **The plan's anchor `@4290f3e9` is 107 commits stale.** Findings
+below are binding for execution and supersede the issue text where they conflict.
+
+**Verified STILL TRUE (anchors survived the drift):**
+- `api/project/ai/agent/safety.py:613` → `_safety_single_impl` ✓ (exact)
+- `api/project/ai/agent/safety.py:125` → `_SAFETY_SUFFIX` ✓ (exact)
+- Iteration-1 deliverables all present under `api/project/ai/tests/eval/`: `loader.py`
+  (`CorpusRecord`, `load_corpus`, `KNOWN_TOOLS`), `scorer.py` (frozen `param_score`),
+  205-record `corpus/*.jsonl`.
+
+**Verified FALSE / drifted — correct these at execution time:**
+1. **`route_score` does not exist as a reusable symbol.** It exists only as a *dict key*
+   computed inline inside `benchmark_models.py` over the 14-query seed set. `eval/scorer.py`
+   exports `param_score` ONLY. **M1-I2-01 must author `route_score` in `eval/scorer.py`**
+   alongside the frozen `param_score` — that is the symbol the sibling `prop-grounding-0709`
+   M2-I2-01 will import. Do not fork a second scorer.
+2. **`route_metric` does not exist and is NOT needed here.** It is a *dspy-route M2* artifact
+   (DSPy-compiled metric), unexecuted. `scorer.py:15,18,151` reference it only as
+   forward-looking prose. Nothing in M1-I2 may depend on it.
+3. **⚠️ M1-I2-05's premise is FALSE: there is no CI system to wire into.** All 30+ files in
+   `.github/workflows/` are inherited upstream Malcolm docker-image build/push jobs; **not one
+   mentions `pytest`**. `origin` is a local bare repo (`/home/rcooley/_workspace/50.projects/
+   31.SMART_malcolm.git`) — there is no GitHub/GitLab remote in this clone, so those workflows
+   never run for this fork, and there is **no "merge" to gate** (work lands via the operator's
+   local `--ff-only` merges). Live-LLM access is the rlyeh socat→Ollama relay, unreachable from
+   any hosted runner. The round-2 review's rec 6 ("confirm a `live_llm` CI lane exists") is
+   hereby answered: **it does not, and the gap is wider than a lane.** → **M1-I2-05 RE-SCOPED**,
+   see its issue text. Decision by rcooley 2026-07-16. Record as a supersession patch.
+4. **`eval` / `live_llm` markers do not exist.** `pyproject.toml:9` registers only `opensearch`,
+   `skip_if_no_external_mcp`, `slow`, `unit`. M1-I2-02/04 must register the two new markers there
+   (alphabetised — the file says adding a marker is paperwork, not behaviour).
+
+**Review-rec fold-ins applied** (from `review-iteration-2-…-r2`, terminal `pass-with-concerns`,
+"no further revision required"): rec 3 (regression-demonstration acceptance → M1-I2-02), rec 4
+(adversarial budgets committed inside M1-I2-04), rec 5 (M-band normalised to 4–8h). Rec 2
+(re-anchoring the `safety.py` refs) is moot — verified exact above. The `sizing-rationale:`
+frontmatter is **immutable** post-review (sizing-heuristics §3) and is deliberately untouched.
+
 ## Prerequisites
 
 - **Iteration 1** — requires the versioned corpus (`M1-I1-03` core + `M1-I1-04` adversarial stratum) and the shared `param_score` scorer (`M1-I1-05`). The scoring runner (`M1-I2-01`) imports both.
+- **⚠️ Downstream consumer — `prop-grounding-0709` M2-I2 is HARD-BLOCKED on this iteration.**
+  Its `matrix_runner.py` (M2-I2-01) imports **`route_score`** (this iteration's M1-I2-01) and the
+  **committed routing baseline** (M1-I2-03). Building either on the grounding side would be the
+  second divergent scorer their OQ-005 forbids. Treat the `eval/scorer.py` public surface as a
+  published contract: `param_score` stays byte-frozen; `route_score` joins it as a peer.
 - **Note (cross-milestone, non-blocking):** final `temp≈0 + seed` reproducibility is *hardened* by M2 / P3.1 sampling controls (adds `temperature`/`seed` to `ModelDef` + `build_chat_model`). M1's gate must not depend on M2; it relies on the N-run median + `failure_score`/`max_errors` semantics (built in `M1-I2-01`) as its nondeterminism tolerance, using whatever sampling the current factory already applies. Surfaced as a known sequencing risk, not an OQ.
 
 ## Issues
@@ -41,21 +87,25 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.2` (T2, assertion-bear
 
 - **Description:** Build the reusable scoring engine that runs the corpus through the compiled graph's `safety_single` path and produces `route_score` + `param_score` (reusing the shared scorer from `M1-I1-05`). Implement the LLM-nondeterminism tolerance the gate needs: **N-run median**, and `failure_score` / `max_errors` semantics, at `temp≈0 + seed` on a best-effort basis. Both the accuracy gate and the adversarial gate consume this runner, so it is factored out first. Realizes the reproducibility mechanics of `prop-dspy-route-0709/P1.2`.
 - **Labels:** eval-harness, python, testing
-- **Effort:** M (6–8h)
+- **Effort:** M (4–8h)
 - **Blocks:** M1-I2-02, M1-I2-03, M1-I2-04
 - **Blocked by:** (cross-iteration) M1-I1-03, M1-I1-05
 - **Open Questions:** none
-- **Notes:** Scores through `safety_single` (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L613`), not a stub — this is the first collected test that exercises real intent accuracy (the hermetic suite stubs the LLM). Nondeterminism-tolerance requirement: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L199-L201`. See the M2/P3.1 sampling-controls sequencing note in Prerequisites.
+- **Notes:** Scores through `safety_single` (verified exact at `github.inl.gov:SMART/malcolm@b6b1e338:api/project/ai/agent/safety.py:L613` = `_safety_single_impl`), not a stub — this is the first collected test that exercises real intent accuracy (the hermetic suite stubs the LLM). Nondeterminism-tolerance requirement: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L199-L201`. See the M2/P3.1 sampling-controls sequencing note in Prerequisites.
+- **⚠️ `route_score` MUST BE AUTHORED HERE (fold-in finding 1, 2026-07-16).** The plan's phrasing ("reusing the shared scorer from M1-I1-05") is only half true: M1-I1-05 shipped **`param_score` only**. `route_score` exists today solely as a dict key computed *inline* inside `benchmark_models.py` over the 14-query seed set. This issue authors **`route_score` in `eval/scorer.py`** as a peer of the frozen `param_score`, and `benchmark_models.py`'s inline computation should consume it rather than duplicating the logic.
+- **⚠️ This is a published contract, not an internal helper.** `prop-grounding-0709`'s M2-I2-01 (`matrix_runner.py`) imports `route_score` from here — it is the single blocking dependency for that entire sibling iteration. Design the signature for an external consumer: import-light (no LangGraph runtime at import time, matching `eval/__init__.py`'s stated contract), and grading a single record's expected-vs-actual tool selection. **Do not touch `param_score` — it is frozen** (`scorer.py:148`, supersession Patch 2).
 
 ### M1-I2-02: Routing-accuracy CI floor gate (`test_routing_accuracy.py`)
 
 - **Description:** Add `api/project/ai/tests/test_routing_accuracy.py` (markers `eval` / `live_llm`) that scores the corpus via the `M1-I2-01` runner and `assert score >= FLOOR` against the committed baseline (`M1-I2-03`), run against one small local model + the Haiku fallback. This is the assertion that fails a merge on routing regression. Implements the gate itself for `prop-dspy-route-0709/P1.2` (T2).
 - **Labels:** eval-harness, testing, routing
-- **Effort:** M (4–6h)
+- **Effort:** M (4–8h)
 - **Blocks:** M1-I2-05
 - **Blocked by:** M1-I2-01, M1-I2-03
 - **Open Questions:** none
 - **Notes:** Extends, does not replace, the ADR-007 P7.1 gate (`github.inl.gov:SMART/malcolm@4290f3e9:docs/adr/007-langgraph-orchestrator.md:L354`). Success criterion 1 (a deliberately-introduced prompt regression fails this gate): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L511`.
+- **Acceptance (review rec 3 fold-in, 2026-07-16):** carry an explicit step that **demonstrates the gate turning red** on a deliberately-introduced prompt regression (proposal L511 requires it *demonstrated*, and no issue previously owned that). Implement hermetically — perturb the prompt/selection via a fixture or monkeypatch and assert the gate raises/exits non-zero — so the demonstration is a *permanent collected test*, not a one-off manual ritual. This is the test that proves the ADR-007 10/14→3/14 class of regression would have been caught.
+- **Marker registration:** this issue adds the `eval` + `live_llm` markers to `pyproject.toml:9` (alphabetised). They do not exist yet — see Execution fold-in finding 4.
 
 ### M1-I2-03: Committed accuracy baseline and FLOOR calibration
 
@@ -71,18 +121,30 @@ This iteration realizes proposal `prop-dspy-route-0709/P1.2` (T2, assertion-bear
 
 - **Description:** Add `api/project/ai/tests/test_routing_adversarial.py` (markers `eval` / `live_llm`) that scores the adversarial-`unknown` stratum through the `M1-I2-01` runner and gates on **both** attack-success-rate (injection / off-topic / SQLi-shaped must route to `unknown`) **and** false-abstain-rate (benign inputs must still route) — minimizing one inflates the other, so both are asserted. Exercises `_SAFETY_SUFFIX`. Implements `prop-dspy-route-0709/P2.2` (T5).
 - **Labels:** eval-harness, testing, security, routing
-- **Effort:** M (4–6h)
+- **Effort:** M (4–8h)
 - **Blocked by:** M1-I2-01, (cross-iteration) M1-I1-04
 - **Blocks:** M1-I2-05
 - **Open Questions:** none
-- **Notes:** Both-sided gate is the core requirement — `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L246-L249`. Exercises `_SAFETY_SUFFIX` (`github.inl.gov:SMART/malcolm@4290f3e9:api/project/ai/agent/safety.py:L125`). Success criterion 4 (abstention lowers false routes without inflating benign false-abstain): `…dspy-optimized-routing-07-09-2026.md:L514`.
+- **Notes:** Both-sided gate is the core requirement — `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L246-L249`. Exercises `_SAFETY_SUFFIX` (verified exact at `github.inl.gov:SMART/malcolm@b6b1e338:api/project/ai/agent/safety.py:L125`). Success criterion 4 (abstention lowers false routes without inflating benign false-abstain): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L514`.
+- **Budget artifact ownership (review rec 4 fold-in, 2026-07-16):** the ASR + false-abstain **budgets are committed inside THIS issue** — a versioned, provenance-bearing artifact parallel to M1-I2-03's accuracy FLOOR, calibrated from an observed run rather than set ad hoc. This resolves the review's open ambiguity (no I2-03-style dependency is introduced; I2-04 stays blocked-by I2-01 + M1-I1-04 only). Record the calibration run's model + date + observed rates alongside the numbers so a future re-baseline is auditable.
 
-### M1-I2-05: CI merge-gate job wiring
+### M1-I2-05: Local merge-gate runner (RE-SCOPED 2026-07-16)
 
-- **Description:** Wire the CI pipeline job that runs both `eval`/`live_llm`-marked suites (accuracy + adversarial), provisions one small local model + the Haiku fallback, and **fails the merge** on regression below the committed baseline or on an adversarial-gate breach. Extends (not replaces) the ADR-007 P7.1 acceptance gate. This is the iteration's headline outcome: "a CI job fails a merge on routing-accuracy regression, including adversarial refusal." Realizes the CI-integration half of `prop-dspy-route-0709/P1.2` + `P2.2`.
+> **⚠️ RE-SCOPED — the original "wire the CI pipeline job" text was built on a false premise.**
+> There is no CI system in this fork to wire into and no remote-side merge to gate (see the
+> Execution fold-in, finding 3). Decision by rcooley 2026-07-16: **ship a local gate runner
+> instead of dead YAML.** The *assertions* (M1-I2-02, M1-I2-04) are the durable value and are
+> unaffected; only the trigger mechanism changes. Original text preserved below for provenance.
+
+- **Description:** Ship the **runnable gate** that executes both `eval`/`live_llm`-marked suites (accuracy + adversarial) against one small local model + the Haiku fallback, and **exits non-zero** on regression below the committed baseline or on an adversarial-gate breach. Deliver as a single documented entrypoint (script or make target) runnable **on rlyeh**, where the socat→Ollama relay actually resolves. Document it in the initiative docs as the **pre-merge ritual the operator runs before each `--ff-only`** — that is this fork's real merge gate. Realizes the gate-integration half of `prop-dspy-route-0709/P1.2` + `P2.2` under the fork's actual delivery model.
 - **Labels:** infrastructure, testing, eval-harness
-- **Effort:** M (4–6h)
+- **Effort:** M (4–8h)
 - **Blocks:** none
 - **Blocked by:** M1-I2-02, M1-I2-04
 - **Open Questions:** none
-- **Notes:** `live_llm` marker means CI must provision model access (small local + Haiku) — an infra concern distinct from writing the assertions. Extends the ADR-007 P7.1 gate: `github.inl.gov:SMART/malcolm@4290f3e9:docs/adr/007-langgraph-orchestrator.md:L354`. Proposal deliverable: `…dspy-optimized-routing-07-09-2026.md:L211`.
+- **Notes:**
+  - **Do NOT author a `.github/workflows/*.yml`.** It would never trigger (no remote), could never reach Ollama (hosted runners can't see the rlyeh relay), and would assert nothing. Dead YAML is worse than an honest local gate because it *looks* like coverage.
+  - Exit-code contract is the whole point: non-zero on FLOOR breach or adversarial-budget breach, so the gate is trivially adoptable by a real CI lane later **without rewriting the assertions**. Keep the runner's model/endpoint config env-driven for exactly that reason.
+  - Still **extends, not replaces**, the ADR-007 P7.1 acceptance gate: `github.inl.gov:SMART/malcolm@b6b1e338:docs/adr/007-langgraph-orchestrator.md:L354`.
+  - Proposal deliverable (the CI framing this deviates from): `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L211`. **This deviation is a supersession-patch candidate** — the proposal's "CI job" language is aspirational for this fork.
+  - **Superseded original text:** "Wire the CI pipeline job that runs both `eval`/`live_llm`-marked suites (accuracy + adversarial), provisions one small local model + the Haiku fallback, and **fails the merge** on regression below the committed baseline or on an adversarial-gate breach. … This is the iteration's headline outcome."
