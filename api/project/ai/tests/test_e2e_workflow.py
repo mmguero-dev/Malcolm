@@ -30,7 +30,7 @@ to end. The dispatch path exercised is:
 
 HTTP stubbing strategy (resolved decision #1)
 ---------------------------------------------
-The 16 production direct-HTTP tools (``opensearch:search``,
+The 18 production direct tools (``opensearch:search``,
 ``arkime:list_sessions`` etc.) are declared ``async`` and call
 ``await _do_request(...)`` for their I/O. The audit + paginate
 middleware layers, however, are **sync** -- they call
@@ -43,7 +43,7 @@ on the compiled graph cannot drive the real direct-HTTP tools today.
 
 To still exercise the **real** ``_tool_executor`` body (the M3-I1-01
 substantive code under test) + the **real** ``audit_wrap(paginate(...))``
-pipeline, this file replaces the 16 direct-HTTP tools with **sync** stub
+pipeline, this file replaces the 18 direct tools with **sync** stub
 tools (same names, same args schemas, return canned payloads). The
 audit_wrap + paginate composition fires on these stubs identically to
 how it fires on the production async tools -- only the innermost

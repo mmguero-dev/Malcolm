@@ -1,12 +1,13 @@
 """Direct-HTTP tool surface for the LangGraph agent (prop-langgraph-0513 P3.1).
 
-This module exposes the 16 Malcolm direct-HTTP tools (OpenSearch, Arkime,
-Malcolm-API, NetBox) as LangChain ``@tool``-decorated functions
-(``StructuredTool`` instances under the hood). The graph-side caller obtains
-them via :func:`build_direct_tools`; M2-I1-05's ``AuditedTool`` wrapper layers
-audit/state-injection on top.
+This module exposes 18 Malcolm direct tools — 16 direct-HTTP tools (OpenSearch,
+Arkime, Malcolm-API, NetBox) plus 2 grounding retrieval tools (M1-I2-05) — as
+LangChain ``@tool``-decorated functions (``StructuredTool`` instances under the
+hood). The graph-side caller obtains them via :func:`build_direct_tools`;
+M2-I1-05's ``AuditedTool`` wrapper layers audit/state-injection on top.
 
-Inventory (16, byte-for-byte names preserved for M3-P6.2 caller migration):
+Inventory (18; the 16 HTTP names byte-for-byte preserved for M3-P6.2 caller
+migration):
 
   OpenSearch (5)
     - opensearch:search
@@ -32,6 +33,11 @@ Inventory (16, byte-for-byte names preserved for M3-P6.2 caller migration):
     - netbox:list_prefixes
     - netbox:get_interfaces
 
+  Grounding (2)  — thin wrappers over ``project.ai.rag`` tiered retrieval,
+                   each emitting the ``tier_hit`` signal (M1-I2-05, P2.3)
+    - grounding:search_dashboards
+    - grounding:get_dashboard_detail
+
 Audit §2.4 fixes embedded in this migration (proposal P3.1 "fixes" callouts):
 
   (a) **SSL-verify honors env vars.** The legacy hard-coded
@@ -51,7 +57,7 @@ Audit §2.4 fixes embedded in this migration (proposal P3.1 "fixes" callouts):
       auth scheme) on every request, falling back to HTTP-basic via
       ``NETBOX_AUTH`` if the token is empty.
 
-State-injection: none of the 16 tools needs ``InjectedState`` today; they
+State-injection: none of the 18 tools needs ``InjectedState`` today; they
 are stateless and idempotent (within the limits of the underlying HTTP
 services). Pagination wrapping (M2-I1-04) and audit wrapping (M2-I1-05) ride
 on the outside via middleware/factory layers — those layers consume what
@@ -89,6 +95,7 @@ from ..connections import (
     OPENSEARCH_URL,
     OPENSEARCH_VERIFY_SSL,
 )
+from ..rag import get_grounding_detail, search_grounding_dashboards
 
 logger = logging.getLogger(__name__)
 
@@ -244,6 +251,16 @@ class _APIFieldsArgs(BaseModel):
 
 class _APIAggregateArgs(BaseModel):
     field: str = Field(default="event.provider", description="Field to aggregate on")
+
+
+class _GroundingSearchArgs(BaseModel):
+    query: str = Field(..., description="Natural-language topic, e.g. 'dns tunneling activity'")
+    k: int = Field(default=5, description="Max dashboards to return")
+
+
+class _GroundingDetailArgs(BaseModel):
+    uuid: str = Field(..., description="Dashboard UUID from search_dashboards results")
+    k: int = Field(default=50, description="Max per-panel detail chunks to return")
 
 
 # --- OpenSearch tools ------------------------------------------------------
@@ -612,6 +629,56 @@ async def netbox_get_interfaces(device: str) -> dict[str, Any]:
     )
 
 
+# --- Grounding tools -------------------------------------------------------
+#
+# Thin @tool wrappers over M1-I2-04's tiered grounding retrieval
+# (``project.ai.rag``). Each return emits the load-bearing ``tier_hit``
+# signal ("1" for the Tier-1 nav search, "2" for the lazy Tier-2 detail
+# fetch) so the corpus-fitness loop (M2/P3) and telemetry (M3/P5) can tell
+# which tier answered. Registered in ``_DIRECT_TOOLS`` below so
+# ``build_direct_tools`` auto audit-wraps + paginates them, exactly like the
+# HTTP tools (proposal P2.3).
+
+
+@tool("grounding:search_dashboards", args_schema=_GroundingSearchArgs)
+async def grounding_search_dashboards(query: str, k: int = 5) -> dict[str, Any]:
+    """Find Malcolm dashboards by natural-language topic (Tier-1 nav search).
+
+    Params: query (natural-language topic, e.g. 'dns tunneling activity'),
+    k (default: 5).
+    Returns: matching dashboards as title + uuid + rationale text, plus
+    ``tier_hit`` ("1") and ``retrieval_mode`` (hybrid vs bm25_fallback).
+    Pass a returned ``uuid`` to grounding:get_dashboard_detail for per-panel
+    detail.
+    """
+
+    results = await search_grounding_dashboards(query, k=k)
+    return {
+        "dashboards": results,
+        "count": len(results),
+        "tier_hit": "1",
+        "retrieval_mode": results[0]["retrieval_mode"] if results else "hybrid",
+    }
+
+
+@tool("grounding:get_dashboard_detail", args_schema=_GroundingDetailArgs)
+async def grounding_get_dashboard_detail(uuid: str, k: int = 50) -> dict[str, Any]:
+    """Fetch per-panel detail for a specific dashboard uuid (lazy Tier-2).
+
+    Params: uuid (from grounding:search_dashboards results), k (default: 50).
+    Returns: the dashboard's per-panel detail chunks, plus ``tier_hit`` ("2").
+    Only call this once you have a uuid from a Tier-1 nav search.
+    """
+
+    results = await get_grounding_detail(uuid, k=k)
+    return {
+        "uuid": uuid,
+        "panels": results,
+        "count": len(results),
+        "tier_hit": "2",
+    }
+
+
 # --- factory + name set ----------------------------------------------------
 
 
@@ -632,16 +699,21 @@ _DIRECT_TOOLS: tuple[BaseTool, ...] = (
     netbox_lookup_device,
     netbox_list_prefixes,
     netbox_get_interfaces,
+    grounding_search_dashboards,
+    grounding_get_dashboard_detail,
 )
 
-#: Canonical set of the 16 direct-HTTP tool names. M2-I1-06's tests assert
+#: Canonical set of the 18 direct tool names (16 direct-HTTP + 2 grounding).
+#: M2-I1-06's tests assert
 #: ``set(t.name for t in build_direct_tools()) == _DIRECT_TOOL_NAMES`` and
-#: ``len(_DIRECT_TOOL_NAMES) == 16``.
+#: ``len(_DIRECT_TOOL_NAMES) == 18``.
 _DIRECT_TOOL_NAMES: frozenset[str] = frozenset(t.name for t in _DIRECT_TOOLS)
 
 
 def build_direct_tools() -> list[BaseTool]:
-    """Return the 16 direct-HTTP tools as a list of ``BaseTool`` instances.
+    """Return the 18 direct tools as a list of ``BaseTool`` instances.
+
+    16 direct-HTTP tools + the 2 grounding retrieval tools (M1-I2-05).
 
     The instances are LangChain ``StructuredTool`` objects (the concrete type
     produced by ``@tool``) and can be:
