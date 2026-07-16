@@ -5,7 +5,7 @@ permalink: prop-grounding-0709/planning/milestone-index
 sop-version: 1.3
 initiative: prop-grounding-0709-grounding-telemetry-fitness
 proposal: docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md
-last-updated: 2026-07-14
+last-updated: 2026-07-15
 ---
 
 # Milestone Index — Grounding RAG, Telemetry & Model-Fitness (prop-grounding-0709)
@@ -254,3 +254,25 @@ carries an open blocking OQ; no risk-acceptance override was needed.
   (`01→02→03→04→05→06`); the offered `01∥02` parallel lane (Rec 7) is declined because both
   edit `rag.py` around `_EMBED_DIM`. The milestone table's planning Status stays `ready`
   (terminal for planning).
+- **2026-07-15 (M1-I2 EXECUTED — all 6 issues merged)** — Iteration M1-I2 (tiered-retrieval)
+  executed end-to-end on integration branch `prop-grounding-0709/M1-I2` (unpushed, awaiting
+  Phase-5 fast-forward into `langchain-poc`). Serial rounds **R1→R6**, one issue each, worktree
+  discipline held (operator worktree accrued **zero** commits — read-only invariant checked
+  after every round). **R1** `M1-I2-01` (`733ffc37`): additive idempotent `create_grounding_index`
+  (768/cosine, never DELETEs). **R2** `M1-I2-02` (`5e42ac7a`): embedder → `nomic-embed-text`,
+  `_EMBED_DIM=768`. **R3** `M1-I2-03` (`b37880bc`, the heaviest): corpus ingest (tier:1/tier:2 via
+  reused `gen_tier0` parser) + `tier:field` fold-in + **footgun neutralized two ways**
+  (destructive `create_knowledge_index` **deleted**; `build_knowledge_base` → idempotent creator)
+  + `_RAG_INDEX` alias + `search_knowledge` `tier=` filter + `search_fields`→`tier:field`. **R4**
+  `M1-I2-04` (`d62a42e3`): hybrid Tier-1 (BM25+kNN) via idempotent RRF/normalization pipeline +
+  lazy Tier-2 `term uuid:X` + BM25 fallback (no pipeline/embedder). **R5** `M1-I2-05` (`10bd4d90`):
+  two grounding `@tool`s emitting `tier_hit`, direct-tool count **16→18**, `_DIRECT_TOOL_MIN_ARGS`
+  registered. **R6** `M1-I2-06` (`9871743c`): 7-case acceptance suite (incl. the destructive-rebuild
+  no-DELETE guard + field-search tier isolation). **Acceptance gate PASS — operator independently
+  re-ran the whole AI suite in a clean FULL production langchain-1.x venv: `project/ai/tests/` =
+  453 passed / 17 skipped / 0 failed.** Each issue has an inline Execution-outcome bullet + an
+  independently-verified diff. **Deferred to a live cluster (operator Phase-3):** the 768/cosine
+  reindex + hybrid-pipeline registration + the 3 `*_live` acceptance tests (recall@k, rebuild
+  survival, tier isolation) — gated behind `PYTEST_OPENSEARCH_URL`. No supersession patches.
+  **Next: M1 milestone complete (M1-I1 + M1-I2 both executed); M2 (evaluate) is the next
+  milestone — it consumes `prop-dspy-route-0709/P1` (already shipped).**
