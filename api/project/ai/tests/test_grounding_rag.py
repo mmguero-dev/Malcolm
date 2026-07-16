@@ -20,6 +20,7 @@ from project.ai import rag
 from project.ai.rag import (
     _EMBED_DIM,
     _GROUNDING_INDEX,
+    _GROUNDING_PIPELINE,
     _grounding_index_body,
 )
 
@@ -293,3 +294,266 @@ def test_ingest_grounding_corpus_action_lines_have_no_id() -> None:
         action_lines.extend(body_lines[0::2])
     assert action_lines  # some bulk was written
     assert all(ln == '{"index":{}}' for ln in action_lines)
+
+
+# ---------------------------------------------------------------------------
+# M1-I2-04: hybrid Tier-1 (BM25+kNN via a normalization pipeline) + lazy Tier-2
+# + BM25 fallback + pipeline lifecycle.
+#
+# Hermetic — no live OpenSearch/Ollama. A recording httpx.AsyncClient fake
+# captures EVERY call (method/url/json/content/params) and answers via a
+# per-(method,url) responder so 404-vs-200 sequencing (pipeline GET, index HEAD)
+# is controllable. `get_embedding` is stubbed/raised. Live 3.5.0 hybrid DSL +
+# pipeline registration are deferred to operator Phase-3 (structure-only here).
+# ---------------------------------------------------------------------------
+
+
+def _recording_client_factory(calls, responder=None):
+    """httpx.AsyncClient stand-in recording every HTTP call into `calls`.
+
+    Each entry: {"method","url","json","content","params"}. `responder(method,
+    url) -> _FakeResponse` selects the reply (default: empty-hits 200); this lets
+    a test make the pipeline GET 404 while the index HEAD is 200, etc. Usable as
+    an async context manager and directly (both call styles in rag.py).
+    """
+    def _default(method, url):
+        return _FakeResponse(json_data={"hits": {"hits": []}}, status_code=200)
+
+    r = responder or _default
+
+    class _Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def aclose(self):
+            return None
+
+        async def _record(self, method, url, **kw):
+            calls.append({
+                "method": method,
+                "url": url,
+                "json": kw.get("json"),
+                "content": kw.get("content"),
+                "params": kw.get("params"),
+            })
+            return r(method, url)
+
+        async def head(self, url, **kw):
+            return await self._record("HEAD", url, **kw)
+
+        async def get(self, url, **kw):
+            return await self._record("GET", url, **kw)
+
+        async def put(self, url, **kw):
+            return await self._record("PUT", url, **kw)
+
+        async def post(self, url, **kw):
+            return await self._record("POST", url, **kw)
+
+        async def delete(self, url, **kw):
+            return await self._record("DELETE", url, **kw)
+
+    return _Client
+
+
+def _hits(*sources):
+    return {"hits": {"hits": [{"_source": s, "_score": 1.0} for s in sources]}}
+
+
+# --- pipeline lifecycle -----------------------------------------------------
+
+
+def test_ensure_pipeline_idempotent_get_exists_no_put() -> None:
+    # GET pipeline -> 200 (exists) => NO PUT is issued (create-if-absent).
+    calls: list = []
+
+    def responder(method, url):
+        return _FakeResponse(status_code=200)
+
+    factory = _recording_client_factory(calls, responder)
+    with mock.patch.object(rag.httpx, "AsyncClient", factory):
+        asyncio.run(rag.ensure_grounding_pipeline())
+
+    gets = [c for c in calls if c["method"] == "GET"]
+    puts = [c for c in calls if c["method"] == "PUT"]
+    assert len(gets) == 1
+    assert gets[0]["url"].endswith(f"/_search/pipeline/{_GROUNDING_PIPELINE}")
+    assert puts == []  # existing pipeline never overwritten
+
+
+def test_ensure_pipeline_puts_normalization_body_when_absent() -> None:
+    # GET pipeline -> 404 => PUT a normalization/combination pipeline body.
+    calls: list = []
+
+    def responder(method, url):
+        if method == "GET":
+            return _FakeResponse(status_code=404)
+        return _FakeResponse(status_code=200)
+
+    factory = _recording_client_factory(calls, responder)
+    with mock.patch.object(rag.httpx, "AsyncClient", factory):
+        asyncio.run(rag.ensure_grounding_pipeline())
+
+    puts = [c for c in calls if c["method"] == "PUT"]
+    assert len(puts) == 1
+    assert puts[0]["url"].endswith(f"/_search/pipeline/{_GROUNDING_PIPELINE}")
+    proc = puts[0]["json"]["phase_results_processors"][0]["normalization-processor"]
+    assert proc["normalization"]["technique"] == "min_max"
+    assert proc["combination"]["technique"] == "arithmetic_mean"
+
+
+def test_create_index_ensures_pipeline_even_when_index_exists() -> None:
+    # already-exists path (HEAD index -> 200) STILL bootstraps the pipeline:
+    # pipeline GET (404) + PUT happen, and the index itself is NOT (re)PUT.
+    calls: list = []
+
+    def responder(method, url):
+        if method == "GET" and "/_search/pipeline/" in url:
+            return _FakeResponse(status_code=404)  # force a pipeline PUT
+        if method == "HEAD":
+            return _FakeResponse(status_code=200)  # index already exists
+        return _FakeResponse(status_code=200)
+
+    factory = _recording_client_factory(calls, responder)
+    with mock.patch.object(rag.httpx, "AsyncClient", factory):
+        result = asyncio.run(rag.create_grounding_index())
+
+    assert result.get("already_exists") is True
+    pipe_get = [c for c in calls if c["method"] == "GET" and "/_search/pipeline/" in c["url"]]
+    pipe_put = [c for c in calls if c["method"] == "PUT" and "/_search/pipeline/" in c["url"]]
+    assert len(pipe_get) == 1 and len(pipe_put) == 1
+    # the index mapping is NOT (re)created on the already-exists path.
+    index_put = [
+        c for c in calls
+        if c["method"] == "PUT" and c["url"].endswith(f"/{_GROUNDING_INDEX}")
+    ]
+    assert index_put == []
+
+
+# --- Tier-1 hybrid retrieval ------------------------------------------------
+
+
+def test_search_grounding_dashboards_hybrid_query_shape() -> None:
+    # hybrid query: two tier:1-filtered sub-queries (BM25 + knn) + pipeline param.
+    calls: list = []
+    hit = {"uuid": "u1", "title": "DNS", "text": "dns hint", "tier": "1"}
+
+    def responder(method, url):
+        return _FakeResponse(json_data=_hits(hit), status_code=200)
+
+    factory = _recording_client_factory(calls, responder)
+    with mock.patch.object(rag, "get_embedding", _fake_embed), \
+            mock.patch.object(rag.httpx, "AsyncClient", factory):
+        results = asyncio.run(rag.search_grounding_dashboards("dns dashboards", k=5))
+
+    post = next(c for c in calls if c["method"] == "POST")
+    # pipeline applied via query-string param (NOT baked into the request body).
+    assert post["params"] == {"search_pipeline": _GROUNDING_PIPELINE}
+    queries = post["json"]["query"]["hybrid"]["queries"]
+    assert len(queries) == 2
+    # BOTH sub-queries constrained to tier:1.
+    for sub in queries:
+        assert sub["bool"]["filter"] == [{"term": {"tier": "1"}}]
+    # sub-query 0 = BM25 over title/text/keywords; sub-query 1 = knn.
+    assert queries[0]["bool"]["must"][0]["multi_match"]["fields"] == ["title", "text", "keywords"]
+    assert "knn" in queries[1]["bool"]["must"][0]
+    # results carry tier "1" and the hybrid mode indicator.
+    assert results and results[0]["tier"] == "1"
+    assert results[0]["retrieval_mode"] == "hybrid"
+    assert results[0]["uuid"] == "u1" and results[0]["title"] == "DNS"
+
+
+def test_search_grounding_dashboards_use_vector_false_forces_bm25() -> None:
+    # explicit use_vector=False degrades to BM25-only tier:1: no knn, no pipeline.
+    calls: list = []
+    hit = {"text": "dns hint", "field_name": "", "tier": "1", "uuid": "u1", "title": "DNS"}
+
+    def responder(method, url):
+        return _FakeResponse(json_data=_hits(hit), status_code=200)
+
+    factory = _recording_client_factory(calls, responder)
+    with mock.patch.object(rag.httpx, "AsyncClient", factory):
+        results = asyncio.run(rag.search_grounding_dashboards("dns", use_vector=False))
+
+    post = next(c for c in calls if c["method"] == "POST")
+    assert post["params"] is None  # no search_pipeline
+    assert "hybrid" not in post["json"]["query"]
+    assert "knn" not in json.dumps(post["json"]["query"])
+    assert post["json"]["query"]["bool"]["filter"] == [{"term": {"tier": "1"}}]
+    assert results and results[0]["retrieval_mode"] == "bm25_fallback"
+    assert results[0]["tier"] == "1"
+
+
+# --- BM25 fallback ----------------------------------------------------------
+
+
+def test_search_grounding_dashboards_bm25_fallback_on_embedding_failure() -> None:
+    # embedder unavailable (get_embedding raises) => BM25-only tier:1 fallback,
+    # delegating to search_knowledge(method="text", tier="1"): no knn/pipeline.
+    calls: list = []
+    hit = {"text": "dns hint", "field_name": "", "tier": "1", "uuid": "u1", "title": "DNS"}
+
+    def responder(method, url):
+        return _FakeResponse(json_data=_hits(hit), status_code=200)
+
+    async def _boom(text, client=None):
+        raise RuntimeError("no embedder deployed")
+
+    factory = _recording_client_factory(calls, responder)
+    with mock.patch.object(rag, "get_embedding", _boom), \
+            mock.patch.object(rag.httpx, "AsyncClient", factory):
+        results = asyncio.run(rag.search_grounding_dashboards("dns queries"))
+
+    posts = [c for c in calls if c["method"] == "POST"]
+    assert len(posts) == 1
+    post = posts[0]
+    assert post["params"] is None  # BM25 fallback issues NO search_pipeline
+    body = post["json"]
+    assert "hybrid" not in body["query"]
+    assert "knn" not in json.dumps(body["query"])  # no vector search
+    # search_knowledge tier= filter is reused (tier:1), BM25 should preserved.
+    assert body["query"]["bool"]["filter"] == [{"term": {"tier": "1"}}]
+    assert "should" in body["query"]["bool"]["must"][0]["bool"]
+    assert results and results[0]["retrieval_mode"] == "bm25_fallback"
+    assert results[0]["tier"] == "1"
+
+
+# --- lazy Tier-2 detail fetch ----------------------------------------------
+
+
+def test_get_grounding_detail_term_uuid_tier2_no_vector() -> None:
+    # Tier-2 lazy fetch: term uuid:X + tier:2 filter, NO knn and NO embedding.
+    calls: list = []
+    panel = {"uuid": "u1", "title": "Top Queries", "text": "Top Queries (DNS)", "tier": "2"}
+
+    def responder(method, url):
+        return _FakeResponse(json_data=_hits(panel), status_code=200)
+
+    embed_called = {"n": 0}
+
+    async def _count_embed(text, client=None):
+        embed_called["n"] += 1
+        return [0.1] * _EMBED_DIM
+
+    factory = _recording_client_factory(calls, responder)
+    with mock.patch.object(rag, "get_embedding", _count_embed), \
+            mock.patch.object(rag.httpx, "AsyncClient", factory):
+        results = asyncio.run(rag.get_grounding_detail("u1"))
+
+    assert embed_called["n"] == 0  # NO embedding call on the lazy path
+    post = next(c for c in calls if c["method"] == "POST")
+    assert post["params"] is None
+    body = post["json"]
+    assert body["query"]["bool"]["filter"] == [
+        {"term": {"uuid": "u1"}},
+        {"term": {"tier": "2"}},
+    ]
+    assert "knn" not in json.dumps(body["query"])
+    assert results and results[0]["tier"] == "2"
+    assert results[0]["uuid"] == "u1" and results[0]["title"] == "Top Queries"

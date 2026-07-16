@@ -7,6 +7,7 @@ makes them searchable by natural language queries.
 
 import json
 import logging
+import os
 from pathlib import Path
 
 import httpx
@@ -32,6 +33,14 @@ _GROUNDING_INDEX = 'malcolm-ai-grounding'
 # malcolm_knowledge retired (OQ-002); the legacy _RAG_INDEX name now aliases the
 # unified grounding index so search_knowledge/ingest/index_exists all target it.
 _RAG_INDEX = _GROUNDING_INDEX
+
+# Hybrid-search normalization/combination pipeline (M1-I2-04, P2.2). A cluster
+# config object (NOT per-query, NO external fetch → air-gap-safe) registered
+# create-if-absent at index-bootstrap time (see `ensure_grounding_pipeline` /
+# `create_grounding_index`). Only the Tier-1 HYBRID path references it via the
+# `?search_pipeline=<name>` query-string param; the BM25-only fallback and the
+# lazy Tier-2 fetch DO NOT require it (Rec 5).
+_GROUNDING_PIPELINE = 'grounding-hybrid-pipeline'
 
 # Vendored `llm-doc` dashboard corpus (M1-I1-07 snapshot); the content
 # source-of-truth ingested by `ingest_grounding_corpus`. Resolved from this
@@ -112,6 +121,61 @@ def _grounding_index_body():
     }
 
 
+def _grounding_pipeline_body():
+    """Build the normalization/combination search-pipeline body (M1-I2-04).
+
+    Pure / side-effect-free so the pipeline shape can be asserted offline. This
+    is the canonical OpenSearch hybrid-search phase-results pipeline (GA in 3.x;
+    the image is opensearchproject/opensearch:3.5.0): a `normalization-processor`
+    that min-max normalizes each sub-query's score set and combines them with an
+    arithmetic mean. Chosen over the `score-ranker-processor` (RRF) form because
+    min-max/arithmetic-mean is the documented default hybrid pipeline and needs
+    no rank_constant tuning; both are GA in 3.x. No external fetch → air-gap-safe.
+    """
+    return {
+        "description": (
+            "Hybrid BM25+kNN score normalization/combination for the "
+            "malcolm-ai-grounding Tier-1 retrieval path (M1-I2-04, P2.2)."
+        ),
+        "phase_results_processors": [
+            {
+                "normalization-processor": {
+                    "normalization": {"technique": "min_max"},
+                    "combination": {"technique": "arithmetic_mean"},
+                },
+            },
+        ],
+    }
+
+
+async def ensure_grounding_pipeline():
+    """Idempotently register the hybrid-search pipeline (create-if-absent).
+
+    GETs `_search/pipeline/<_GROUNDING_PIPELINE>`; only PUTs the normalization
+    pipeline body when it is absent (404). NEVER overwrites an existing pipeline,
+    so an operator's tuned pipeline is preserved. It is a cluster config object
+    with no external fetch → air-gap-safe (Rec 5). Called unconditionally from
+    `create_grounding_index()` (even on the already-exists path) so bootstrapping
+    the index also bootstraps the pipeline. The BM25-only fallback and the lazy
+    Tier-2 fetch do NOT depend on this pipeline.
+    """
+    async with httpx.AsyncClient(verify=_OS_VERIFY, auth=_OS_AUTH, timeout=15.0) as client:
+        existing = await client.get(f"{_OS_URL}/_search/pipeline/{_GROUNDING_PIPELINE}")
+        if existing.status_code == 200:
+            logger.info(
+                "Grounding search pipeline already exists: %s (no-op)", _GROUNDING_PIPELINE,
+            )
+            return {"acknowledged": True, "already_exists": True, "pipeline": _GROUNDING_PIPELINE}
+        resp = await client.put(
+            f"{_OS_URL}/_search/pipeline/{_GROUNDING_PIPELINE}",
+            json=_grounding_pipeline_body(),
+            headers={"Content-Type": "application/json"},
+        )
+        resp.raise_for_status()
+        logger.info("Registered grounding search pipeline: %s", _GROUNDING_PIPELINE)
+        return resp.json()
+
+
 async def create_grounding_index():
     """Create the unified `malcolm-ai-grounding` k-NN index if absent.
 
@@ -122,7 +186,12 @@ async def create_grounding_index():
     `ingest_*`, `index_exists`) target this index, and the legacy destructive
     delete-then-put creator has been removed, so an operator's
     `build_knowledge_base` rebuild is now a non-destructive partial re-ingest.
+
+    M1-I2-04: also ensures the hybrid-search pipeline UNCONDITIONALLY (before the
+    index HEAD early-return) so bootstrapping the index bootstraps the pipeline
+    on both the create and the already-exists paths (Rec 5).
     """
+    await ensure_grounding_pipeline()
     body = _grounding_index_body()
     async with httpx.AsyncClient(verify=_OS_VERIFY, auth=_OS_AUTH, timeout=15.0) as client:
         head = await client.head(f"{_OS_URL}/{_GROUNDING_INDEX}")
@@ -491,6 +560,166 @@ async def search_knowledge(query, k=5, method="text", tier=None):
             "uuid": hit["_source"].get("uuid"),
             "title": hit["_source"].get("title"),
             "score": hit["_score"],
+        }
+        for hit in data.get("hits", {}).get("hits", [])
+    ]
+
+
+def _hybrid_enabled_default():
+    """Whether the vector/hybrid path is attempted by default.
+
+    Reads `GROUNDING_HYBRID_ENABLED` (default true) at call-time so field sites
+    with no embedder deployed can force the BM25-only fallback via env, without
+    an argument. Overridden per-call by `search_grounding_dashboards`'s
+    `use_vector=` arg.
+    """
+    return os.environ.get("GROUNDING_HYBRID_ENABLED", "true").lower() not in (
+        "false", "0", "no", "",
+    )
+
+
+async def _bm25_grounding_fallback(query, k):
+    """BM25-only Tier-1 nav retrieval — needs neither the pipeline nor the embedder.
+
+    Delegates to the inherited `search_knowledge(..., method="text", tier="1")`
+    (which issues NO knn and NO `search_pipeline`) and re-shapes its hits into the
+    concise nav-doc contract, tagging `retrieval_mode="bm25_fallback"`.
+    """
+    raw = await search_knowledge(query, k=k, method="text", tier="1")
+    return [
+        {
+            "uuid": r.get("uuid"),
+            "title": r.get("title"),
+            "text": r.get("text", ""),
+            "tier": r.get("tier") or "1",
+            "score": r.get("score"),
+            "retrieval_mode": "bm25_fallback",
+        }
+        for r in raw
+    ]
+
+
+async def search_grounding_dashboards(query, k=5, use_vector=None):
+    """Tier-1 hybrid (BM25+kNN) dashboard-nav retrieval over `malcolm-ai-grounding`.
+
+    Builds an OpenSearch `hybrid` query with two `tier:1`-filtered sub-queries —
+    a BM25 `multi_match` over `title`/`text`/`keywords` and a `knn` over
+    `embedding` (vector from `get_embedding(query)`) — fused by the pre-registered
+    `_GROUNDING_PIPELINE` normalization pipeline (applied via the
+    `?search_pipeline=<name>` query-string param). Returns the concise nav docs:
+    `[{"uuid","title","text","tier":"1","score","retrieval_mode":"hybrid"}]`.
+
+    BM25-only fallback (Rec 5) — needs NEITHER the pipeline NOR an embedder:
+    triggered when (a) `use_vector` is False, (b) `use_vector` is None and the
+    `GROUNDING_HYBRID_ENABLED` env toggle is off, or (c) the `get_embedding` call
+    raises (air-gap/field sites with no embedder). The fallback delegates to
+    `search_knowledge(..., method="text", tier="1")` — issuing NO knn and NO
+    `search_pipeline` — and tags `retrieval_mode="bm25_fallback"`.
+
+    The per-result `tier` ("1") is carried so M1-I2-05's @tool can emit the
+    `tier_hit` signal; `retrieval_mode` reports which path answered (hybrid vs
+    bm25_fallback) — informational for M1-I2-05, not required by it.
+    """
+    if use_vector is None:
+        use_vector = _hybrid_enabled_default()
+    if not use_vector:
+        return await _bm25_grounding_fallback(query, k)
+
+    try:
+        embedding = await get_embedding(query)
+    except Exception as exc:  # no embedder deployed / Ollama unreachable
+        logger.warning(
+            "Embedding unavailable (%s); degrading grounding search to BM25-only "
+            "Tier-1 fallback (no pipeline, no knn).", exc,
+        )
+        return await _bm25_grounding_fallback(query, k)
+
+    tier1_filter = [{"term": {"tier": "1"}}]
+    bm25_sub = {
+        "bool": {
+            "must": [
+                {"multi_match": {"query": query, "fields": ["title", "text", "keywords"]}},
+            ],
+            "filter": tier1_filter,
+        },
+    }
+    knn_sub = {
+        "bool": {
+            "must": [
+                {"knn": {"embedding": {"vector": embedding, "k": k}}},
+            ],
+            "filter": tier1_filter,
+        },
+    }
+    body = {
+        "size": k,
+        "query": {"hybrid": {"queries": [bm25_sub, knn_sub]}},
+        "_source": ["uuid", "title", "text", "tier"],
+    }
+
+    async with httpx.AsyncClient(verify=_OS_VERIFY, auth=_OS_AUTH, timeout=15.0) as client:
+        resp = await client.post(
+            f"{_OS_URL}/{_RAG_INDEX}/_search",
+            json=body,
+            params={"search_pipeline": _GROUNDING_PIPELINE},
+            headers={"Content-Type": "application/json"},
+        )
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+        data = resp.json()
+
+    return [
+        {
+            "uuid": hit["_source"].get("uuid"),
+            "title": hit["_source"].get("title"),
+            "text": hit["_source"].get("text", ""),
+            "tier": hit["_source"].get("tier") or "1",
+            "score": hit["_score"],
+            "retrieval_mode": "hybrid",
+        }
+        for hit in data.get("hits", {}).get("hits", [])
+    ]
+
+
+async def get_grounding_detail(uuid, k=50):
+    """Lazy Tier-2 detail fetch — the per-panel chunks under a parent dashboard `uuid`.
+
+    A pure `term uuid:X` + `tier:2` filter fetch against the SAME grounding index
+    (no cross-index join, OQ-002). NO vector search and NO embedding call — the
+    Tier-2 docs are ingested embedding-less on purpose. Returns
+    `[{"uuid","title","text","tier":"2"}]`, the per-panel detail chunks that
+    M1-I2-05's `get_dashboard_detail` @tool wraps.
+    """
+    body = {
+        "size": k,
+        "query": {
+            "bool": {
+                "filter": [
+                    {"term": {"uuid": uuid}},
+                    {"term": {"tier": "2"}},
+                ],
+            },
+        },
+        "_source": ["uuid", "title", "text", "tier"],
+    }
+    async with httpx.AsyncClient(verify=_OS_VERIFY, auth=_OS_AUTH, timeout=15.0) as client:
+        resp = await client.post(
+            f"{_OS_URL}/{_RAG_INDEX}/_search",
+            json=body,
+            headers={"Content-Type": "application/json"},
+        )
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+        data = resp.json()
+
+    return [
+        {
+            "uuid": hit["_source"].get("uuid"),
+            "title": hit["_source"].get("title"),
+            "text": hit["_source"].get("text", ""),
+            "tier": hit["_source"].get("tier") or "2",
         }
         for hit in data.get("hits", {}).get("hits", [])
     ]
