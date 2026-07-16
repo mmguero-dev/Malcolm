@@ -53,4 +53,5 @@ NETBOX_AUTH = (_nb_user, _nb_pass) if _nb_user else None
 
 # --- Ollama ---
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://ollama:11434")
-OLLAMA_EMBED_MODEL = os.environ.get("OLLAMA_EMBED_MODEL", "llama3.1:8b")
+# Requires: ollama pull nomic-embed-text  (768-d embedder for RAG grounding; air-gap: pullable/bakeable via Ollama at field sites)
+OLLAMA_EMBED_MODEL = os.environ.get("OLLAMA_EMBED_MODEL", "nomic-embed-text")
