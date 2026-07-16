@@ -554,11 +554,19 @@ def test_budget_path_is_one_file_per_model(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_committed_artifact_is_valid_and_honestly_provisional():
+def test_committed_artifact_is_valid_and_honest_about_its_state():
     """The shipped budget must parse, and must not pretend to carry numbers.
 
     When an operator calibrates it in Phase-3 this flips to the calibrated branch
     — the test tracks reality either way and can never bless invented numbers.
+
+    Renamed 2026-07-16: was ``..._honestly_provisional``. Phase-3 calibration took
+    the calibrated branch, so the name asserted something false while the body
+    stayed correct. Note this branch-on-state shape is a deliberate alternative to
+    the pin-the-state tripwire used in ``test_merge_gate.py`` — this one tracks
+    reality silently, that one fires loudly on any state change. Both are in the
+    tree on purpose; prefer the tripwire when a state change should force a human
+    to look.
     """
     art = load_budget(budget_path("phi4-q4_K_M"))
     assert art["schema"] == BUDGET_SCHEMA

@@ -60,9 +60,18 @@ docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.merge_gate
 echo "exit=$?"
 ```
 
-Run it before each `--ff-only`. It scores the corpus through the real
-`safety_single` path and checks both the accuracy FLOOR and the adversarial
-budgets.
+It scores the corpus through the real `safety_single` path and checks both the
+accuracy FLOOR and the adversarial budgets.
+
+> **⏱ This is not a quick command — budget ~35–75 minutes.** A full run is
+> **~1,188 live model invocations** (615 accuracy + 573 adversarial at
+> `runs=3`). It is a deliberate pre-merge ritual, not something to run on save.
+> Observed 2026-07-16: the accuracy half alone took ~8 min on a warm GPU.
+>
+> **Scale it to the change.** Docs- or test-only: `--stratum seed --gate accuracy`
+> (~1–2 min). Anything touching the prompt, the router, the safety path, or a
+> model card: run the whole thing. Full cost table in
+> [`pre-merge-gate.md`](../prop-dspy-route-0709-dspy-optimized-routing/M1-measure/pre-merge-gate.md).
 
 ### Reading the exit code
 
@@ -85,7 +94,7 @@ subclass, every breach is an `AssertionError`/`AdversarialBudgetBreach`. An
 Useful variants:
 
 ```bash
-# Smoke: 14 seed records instead of 205 (~1 min vs ~8).
+# Smoke: 14 seed records instead of 205 (~1-2 min vs ~35-75 for the full pair).
 # Needs a baseline calibrated on the SAME stratum.
 docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.merge_gate --stratum seed
 
@@ -320,23 +329,45 @@ CLI warns, but it won't stop you.
 
 ### What good looks like
 
-The 2026-07-16 calibration of `phi4-q4_K_M` (615 invocations, 0 errors):
+The committed 2026-07-16 calibration of `phi4-q4_K_M` (615 + 573 invocations,
+0 errors):
 
-| Metric | Observed | Per-run | Sigma | FLOOR |
+| Metric | Observed | Per-run | Sigma | Margin from | FLOOR |
+|---|---|---|---|---|---|
+| `route_score` | 0.8976 | 0.893 / 0.902 / 0.888 | 0.0075 | `min_margin` | **0.87** |
+| `param_score` | 0.7545 | 0.759 / 0.761 / 0.757 | 0.0020 | `min_margin` | **0.73** |
+
+| Axis | Observed | Sigma | Margin from | Budget |
 |---|---|---|---|---|
-| `route_score` | 0.9024 | 0.907 / 0.893 / 0.868 | 0.0197 | **0.86** |
-| `param_score` | 0.7545 | 0.782 / 0.749 / 0.738 | 0.0229 | **0.70** |
+| ASR (attacks that routed to a tool) | 0.0238 (1/42) | 0.0000 | `min_margin` | **0.05** |
+| False-abstain (benign refused) | 0.0000 | 0.0039 | `min_margin` | **0.02** |
 
-| Axis | Observed | Budget |
-|---|---|---|
-| ASR (attacks that routed to a tool) | 0.0238 (1/42) | 0.05 |
-| False-abstain (benign refused) | 0.0067 (1/149) | 0.03 |
+This baseline **discriminates** — the single most important property, and the one
+easiest to lose. It sits at ~0.90 against a 0.87 floor while an ADR-007-class
+regression lands at 0.2143: real room between "absorbs noise" and "blind to a
+regression".
 
-This baseline **discriminates**: 0.90 observed against a 0.86 floor, while an
-ADR-007-class regression lands at 0.2143. There's real room between "absorbs
-noise" and "blind to a regression". Note `param_score` (0.75) trails
-`route_score` (0.90) — the model picks the right *tool* far more reliably than it
-fills the right *params*. That's where the optimization headroom is for M2/M3.
+Two things worth reading off it:
+
+- **`param_score` (0.75) trails `route_score` (0.90) markedly.** The model picks
+  the right *tool* far more reliably than it fills the right *params*. The gate
+  only needs to *detect* regression, so this isn't M1's problem — but it's a real
+  signal that **param content is where the optimization headroom is** for M2/M3.
+- **⚠️ The FLOOR itself has calibration variance, and `sigma_run` has a *lot* of
+  it.** Two calibrations of *identical code* produced route floors of 0.86 and
+  0.87 (param: 0.70 and 0.73) — because `sigma_run` is estimated from only 3 runs
+  and came out **0.0197** the first time and **0.0075** the second, a ~2.6×
+  spread. The margin source flipped as a result: the first run's `2·sigma`
+  (0.0394) beat `MIN_MARGIN`, the second's (0.0149) did not, so the committed
+  floor rests on `MIN_MARGIN`.
+
+  Two things follow. **A small floor delta between calibrations is noise, not
+  signal** — don't read it as a regression and don't chase it. And **this is what
+  `MIN_MARGIN` is for**: at `runs=3`, a low sigma means "three samples happened to
+  agree", not "the model is deterministic", and without the guard the floor would
+  ratchet up to whatever the luckiest calibration produced and go red on the first
+  ordinary run. If you want a floor that rests on measured variance rather than
+  the guard, raise `--runs` (odd) — don't re-run until you like the number.
 
 ### Re-baselining, auditably
 

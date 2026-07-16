@@ -159,8 +159,14 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
     `param_score` **0.7545** (FLOOR **0.70**, sigma 0.0229). It sits at 0.90 with a 0.86 floor while
     an ADR-007-class regression lands at **0.2143** — real headroom between absorbing noise and going
     blind. Contrast the sibling `corpus_fitness` baseline, saturated at 1.0 and discriminating
-    nothing. On both metrics the margin came from **observed sigma, not the `MIN_MARGIN` guard** — the
-    FLOOR policy is doing real work.
+    nothing. **COMMITTED artifact (the re-run, `git_sha 517402b0`): route 0.8976 → FLOOR 0.87,
+    param 0.7545 → FLOOR 0.73, both margins from `MIN_MARGIN`.**
+  - **⭐ `sigma_run` is itself very noisy at `runs=3`, and that is why `MIN_MARGIN` exists.** Two
+    calibrations of *identical code* measured route sigma **0.0197** then **0.0075** (~2.6×), param
+    **0.0229** then **0.0020** (~11×) — flipping the margin source from sigma to the guard and moving
+    the floors 0.86→0.87 / 0.70→0.73. **A small floor delta between calibrations is noise, not
+    signal.** Without `MIN_MARGIN` the floor would ratchet to the luckiest calibration and go red on
+    the first ordinary run.
   - **Signal for M2/M3:** `param_score` (0.75) trails `route_score` (0.90) markedly — the model picks
     the right *tool* far more reliably than it fills the right *params*. **Param content is where the
     optimization headroom is.**
