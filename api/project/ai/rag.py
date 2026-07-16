@@ -74,8 +74,10 @@ def _grounding_index_body():
     Pure / side-effect-free so the mapping+settings can be asserted offline
     (no live OpenSearch). Mirrors the legacy knowledge index's settings and HNSW
     method structure, with two deliberate changes for the grounding contract:
-    `space_type` is `cosine` (OQ-001) and `tier`/`uuid` keyword fields plus a
-    `title`/`keywords` text pair are added for the single-index topology
+    `space_type` is `cosinesimil` (OpenSearch's identifier for cosine similarity
+    on the lucene engine — OQ-001 says "cosine"; `cosine` is NOT a valid lucene
+    space_type and is rejected 400 by OpenSearch 3.5.0) and `tier`/`uuid` keyword
+    fields plus a `title`/`keywords` text pair are added for the single-index topology
     (OQ-002). The folded-in `tier:field` docs' own `field_name`/`category`/
     `source` fields are retained (see below).
     """
@@ -105,14 +107,16 @@ def _grounding_index_body():
                 "source": {"type": "keyword"},
                 "embedding": {
                     "type": "knn_vector",
-                    # space_type=cosine, dimension=_EMBED_DIM (768 after
-                    # M1-I2-02's nomic-embed-text swap). `tier:field` docs are
-                    # folded in without embeddings and may omit this field —
-                    # a knn_vector mapping does not force every doc to carry it.
+                    # space_type=cosinesimil (OpenSearch's name for cosine sim;
+                    # plain "cosine" is invalid for the lucene engine → 400),
+                    # dimension=_EMBED_DIM (768 after M1-I2-02's nomic-embed-text
+                    # swap). `tier:field` docs are folded in without embeddings and
+                    # may omit this field — a knn_vector mapping does not force
+                    # every doc to carry it.
                     "dimension": _EMBED_DIM,
                     "method": {
                         "name": "hnsw",
-                        "space_type": "cosine",
+                        "space_type": "cosinesimil",
                         "engine": "lucene",
                     },
                 },

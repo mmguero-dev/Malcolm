@@ -55,9 +55,12 @@ def test_all_nine_properties_present_with_types() -> None:
 
 def test_embedding_knn_method_contract() -> None:
     # (c) — HNSW/Lucene/cosine knn_vector method (space_type hardcoded here).
+    # OpenSearch's lucene-engine identifier for cosine similarity is
+    # `cosinesimil`; plain `cosine` is rejected 400 (caught in live Phase-3
+    # verification 2026-07-15, fixed the same day).
     method = _props()["embedding"]["method"]
     assert method["name"] == "hnsw"
-    assert method["space_type"] == "cosine"
+    assert method["space_type"] == "cosinesimil"
     assert method["engine"] == "lucene"
 
 
