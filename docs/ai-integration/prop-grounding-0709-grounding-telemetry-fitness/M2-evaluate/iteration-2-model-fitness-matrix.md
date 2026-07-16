@@ -37,9 +37,178 @@ This iteration realizes proposal `prop-grounding-0709/P4` (Model-fitness matrix)
 - `--runs` mean+range aggregation to upgrade to a CI: `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/tests/benchmark_models.py:L760-L770`
 - `ModelDef.__slots__` (quant metadata absent — additive extension target): `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/config/models/catalog.py:L40-L42`
 
+## Execution fold-in (2026-07-16, pre-dispatch) — READ FIRST
+
+**This section overrides the issue bodies below wherever they conflict.** The plan's code anchors are
+`@89b4dc56`, which is **102 commits** behind the execution base — every `benchmark_models.py` line
+range below is stale, and four premises were false. All corrections here were verified by opening the
+cited file at the cited range in the same pass (per the lesson in §F).
+
+**Execution base: `langchain-poc @ 0a07ca7b`** — declared final in writing by the concurrent
+prop-dspy-route-0709 M1-I2 session, which is now closed (its integration worktree removed). Branch off
+it directly; no forward-merge needed. **Re-anchor all citations to `0a07ca7b`, not `@89b4dc56`.**
+The base churned six shas during planning (`b6b1e338`→`9f2c5507`→`517402b0`→`2094554e`→`73594e78`→
+`0a07ca7b`) — re-verify the tip before trusting any sha in this document.
+
+### A. False premises (corrected)
+
+1. **`route_metric` does not exist and is NOT needed.** M2-I2-01's description and OQ-005's
+   Resolution (a) both say the runner imports "P1's loader + `route_metric`". It exists only in
+   planning prose and forward-looking comments; it is a **dspy-route M2** artifact (a DSPy-compiled
+   metric), unexecuted with no timeline. **The matrix does not require it.** Import `route_score` +
+   the frozen `param_score` instead. The OQ-005 *decision* stands unchanged — only the symbol name
+   was wrong. Recorded as a supersession patch against OQ-005's wording, not its substance.
+
+2. **`route_score` DOES now exist — consume it, never re-derive it.**
+   `route_score(expected_tool: str, actual_tool: str, safe: bool = True) -> float`
+   at `api/project/ai/tests/eval/scorer.py:233`; `__all__ = ["param_score", "route_score"]` at `:128`.
+   Returns scalar `1.0`/`0.0`; correct iff the tool matches **or** the model refused (`safe=False`) a
+   row whose ground truth is `"unknown"`. Comparison is exact, deliberately un-normalized (unlike
+   `param_score`), for cross-baseline comparability. `scorer.py` is **stdlib-only by hard contract**
+   (`:9-16`) — mirror that discipline in `matrix_runner.py`. The sibling explicitly designates this
+   surface a **published contract** and names `matrix_runner.py` as its consumer (`scorer.py:12`,
+   `:35`). Re-deriving route accuracy here would be the second divergent scorer OQ-005 forbids.
+
+3. **The consume-not-fork boundary is already clean — verified.** The legacy inline routing rule was
+   never in `print_results`; it lived in `benchmark_model()`, was deleted by the sibling, and the call
+   site now reads `ok = bool(route_score(expected, tool, safe))` at `benchmark_models.py:547`. Zero
+   surviving duplicates. `print_results` only *counts* an already-computed `r["correct"]` — a count,
+   not the rule.
+
+4. **Drop the CI-floor baseline import. No M2-I2 deliverable consumes a FLOOR.** M2-I2-01 lists it
+   among its imports, but every matrix cell is `route_score ± CI`, `param_score`, p50/p95, tok/s,
+   memory, fits-class — no floor anywhere. **A FLOOR is a regression gate; this matrix is a fitness
+   table.** Orthogonal concerns. (The sibling's `baselines/phi4-q4_K_M.json` *is* now populated —
+   route FLOOR 0.87, param 0.73 — so this is a scoping decision, not a workaround.)
+
+5. **The additive-model-card precedent is `fallback_chain`, NOT `temperature`/`seed`.** M2-I2-02's
+   Notes cite a sibling `temperature`/`seed` addition that does not exist — neither appears in
+   `catalog.py`, `factory.py`, or any of the 40 cards; both are unexecuted dspy-M2/P3.1 work. Mirror
+   **`fallback_chain`**: slot at `catalog.py:42`, defaulting at `:55-63` (`None → []`, else
+   `list(raw_chain)`), validated at discovery, carried by one card (`phi4-q4_K_M.yml:21-23`).
+   `optional` (`:54`) is a simpler second precedent. The seam that makes additive fields safe is
+   `self.raw = data` (`catalog.py:45`): the loader keeps the whole YAML dict and never rejects
+   unknown keys, so card fields survive even before a slot exists.
+
+6. **Q5_K_M cannot apply to phi4** — it only publishes `q4_K_M`/`q8_0`/`fp16`
+   (`benchmark_models.py:222`); no `q5_K_M` card exists. The `q3_K_M`/`q4_K_M`/`q6_K`/`q8_0` ladder
+   applies to `mistral-7b`, `llama-3_2-3b`, `llama-3_1-8b` only.
+
+7. **`results.jsonl` is no longer the only sink.** `benchmark_models.py` now writes **two sinks per
+   run** — the JSONL append plus `ship_run` to OpenSearch (imported under a degrade-to-noop guard) —
+   and `run_record` carries `run_id`/`run_index`. The matrix runner should mirror the two-sink shape.
+
+### B. Cross-initiative agreement — `ModelDef.__slots__` (binding)
+
+M2-I2-02 adds `quant_tier`/`params_B`/`size_GB` to the same 11-field slots tuple that dspy-route
+M2/P3.1 will later extend with `temperature`/`seed`. **Agreed with the dspy-route session
+(2026-07-16): both sides add additively in the `fallback_chain` shape; nobody rewrites the tuple.
+Grounding lands first — there is no contention, since `temperature`/`seed` are unexecuted with no
+timeline.** The sibling recorded the reciprocal obligation in their own iteration file at `0a07ca7b`,
+addressed to whoever executes dspy M2/P3.1.
+
+### C. Decisions pinned 2026-07-16 (rcooley) — do not re-litigate
+
+- **CI method (closes review rec 2):** **percentile bootstrap over per-record scores** — resample the
+  205 test-split records (n = records, *not* the 3 runs), 10k resamples, 95% CI. Uniform across every
+  matrix cell. Report the across-run range **separately** as a disclosed sampling-noise figure.
+- **Where the CI lives (plan ambiguity):** in `matrix_runner.py` / a shared stats helper — **not**
+  `benchmark_models.py`, which stays byte-intact for CLI-baseline comparability per OQ-005(a).
+  M2-I2-04's "upgrade" means *the matrix consumes a CI instead of a range*; it is **not** an edit to
+  that file.
+- **Hardware classes:** **rlyeh GPU (~24 GB)** + **one mythos GPU laptop (8–16 GB)**. No CPU-only
+  class, not carcossa. ⚠️ **Consequence, recorded not dropped:** OQ-005(c)'s peak-RSS/RAM-delta
+  substitute must still be **built** in M2-I2-03 (it is in the issue spec and the OQ resolution), but
+  ships **hermetically tested only** — live verification deferred. M2-I2-05 renders GPU/VRAM rows
+  only; the per-class memory-column labelling requirement still applies structurally. Surface in the
+  Phase-4 recap.
+- **Tie-band (amends M2-I2-05):** the sibling's calibration measured **~0.01 run-to-run drift in
+  corpus-level `route_score` on identical code** at `runs=3`. A naive `argmax route_score` over cells
+  that close reports **noise as a ranking**. **Cells within ~0.01 render as a tied set**, not a false
+  order; the recommendation names the tied group and breaks it on a **disclosed secondary axis** —
+  `param_score`, which is low but the most stable number in the sibling's calibration (0.7545,
+  σ_run 0.0020), i.e. real signal. `runs=3` retained. **Prefer ODD `runs`** if ever raised:
+  `statistics.median` averages the two middles on even N.
+
+### D. Inherited hazards — bake into every subagent prompt
+
+1. **Vacuous-BREACH.** `score_corpus` over **zero records returns `0.0`**, not an error — below every
+   threshold, so a typo'd filter renders a catastrophic result having measured nothing. The sibling
+   warns that `matrix_runner.py` inherits this "the moment it adds any filter knob"; ours has
+   **three** (model, quant, hardware_class). **Assert `n_records > 0` BEFORE the model is
+   constructed** — not merely before scoring. Their two `main()` exit-code bugs both lived *upstream
+   of every assertion* (arg parsing, env reading, runtime construction), surfacing only after 39
+   tests were green.
+2. **`git_sha` silently empties in the api container** (no git binary, no `.git`) — and that is the
+   only environment that can produce live results. Their `_git_sha()` returned `""` **by design**
+   ("best-effort, never raises"). **M2-I2-05's whitepaper reproducibility statement has the identical
+   exposure.** Read **`MALCOLM_EVAL_GIT_SHA`** first *and* **warn loudly to stderr** when it still
+   lands empty. A reproducibility statement that silently omits its sha is worse than one that
+   refuses to render. Do not add a third naive `_git_sha()` copy.
+3. **`max_errors` counts per *invocation*, not per record**, and raises `CorpusRunAborted` — an
+   infra-outage signal. **Catch it separately from a low score**; never let an outage read as a
+   regression.
+4. **Disclose the across-run range as unstable.** σ_run is wildly noisy at n=3: two calibrations of
+   *identical code* gave route σ 0.0197→0.0075 (2.6×) and param σ 0.0229→0.0020 (11×). Our bootstrap
+   (n=205 per-record) is far better conditioned; the across-run figure is the same n=3 quantity.
+   **Say so in the whitepaper** — a reader must not mistake it for a precision claim.
+
+### E. Environment truths (verified by the sibling's Phase 3)
+
+- **`pytest` is NOT installed in the api container.** Every `docker exec … python -m pytest` dies on
+  `ModuleNotFoundError`. Live entry points are invoked as `python -m project.ai.tests.<mod>`.
+  Decision: **replace, don't install** — adding pytest to a production runtime image to run a dev
+  harness is the wrong trade.
+- **Nothing live runs from the host** via `python -m`: `api/project/__init__.py` imports `dateparser`
+  at line 1 and the `api/conftest.py` stub bypassing it exists **only under pytest**. All live runs
+  go through `docker exec` in the api container on rlyeh.
+- **Subagent venvs touching `benchmark_models.py` MUST pin `opentelemetry-sdk>=1.27,<2.0` and
+  `opentelemetry-exporter-otlp>=1.27,<2.0`** — without them that module cannot be *imported at all*.
+- `docker-compose.override.yml:16-19` bind-mounts `./api/project`, so module code runs in-container
+  against the live tree with **no image rebuild and no `docker cp`**. ⚠️ Never `git reset --hard` or
+  re-sync the rlyeh tree while a live run is in flight — it swaps code out from under the process.
+- Live sweeps are **GPU-VRAM-bound** (M2-I1 hit CUDA OOM at ~24 GB): cap concurrent models via
+  `keep_alive`. A bare `docker exec python` does not inherit gunicorn's resolved `rag._OS_AUTH` —
+  parse `/var/local/curlrc/.opensearch.primary.curlrc`. Long jobs run detached in-container
+  (`nohup`) and are polled with short foreground ssh; backgrounded host tasks get reaped.
+
+### F. Citation re-anchor — `api/project/ai/tests/benchmark_models.py` (971 lines)
+
+Every range in the issue bodies below is stale. Corrected against `0a07ca7b`:
+
+| Anchor | Plan says (`@89b4dc56`) | **Actual (`@0a07ca7b`)** |
+|---|---|---|
+| `QUANT_MODELS` | L133-142 | **L223-232** |
+| lifecycle helpers | L145-263 | **L235-346** (`unload_all_ollama_models` 235, `ensure_model_pulled` 277, `warmup_model` 338, `wait_for_unload` 258) |
+| warmup load-time discarded | L248-263 | **L338-346** (measured, consumed only by `dbg()` — still free to surface) |
+| `OLLAMA_URL` | L580 | **L719** (also echoed in `main()` ~L641) |
+| fail-soft skip | L609-639 | **L744-770** |
+| `results.jsonl` append | L672-689 | **L818-833** |
+| `--runs` mean+range | L760-770 | **L907-919** |
+| `ModelDef.__slots__` | catalog.py:L40-42 | **catalog.py:L40-42 — unchanged, still exact** |
+
+Also: `route_score`/`param_score` import at **L99**; scoring call site **L547**; `print_results`
+**L613-650**; `main()` **L652**.
+
+**Process note (the reason this section exists).** Both this initiative and prop-dspy-route-0709
+independently invented an execution-kickoff fold-in to correct rotted anchors — theirs found 13 false
+premises against 107-commit-stale anchors; this one found 4 against 102. Staleness is **not** uniform
+decay (some anchors survived all 107 commits intact), so it cannot be judged — only checked. A
+`sizing-rationale`-style "verified" label is a **claim that needs its own evidence**: the sibling's
+worst finding was a fabricated path labelled "operator-verified" that then propagated into three
+subagent prompts as an axiom. **Never mark a citation verified without opening the file at that range
+in the same pass.** An SOP amendment is agreed with the sibling session, to be drafted against
+`docs/ai-integration/sops/hierarchical-initiative-planning/` after this iteration's Phase 3.
+
 ## Prerequisites
 
 - **`prop-dspy-route-0709/P1` (external, cross-proposal)** — the corpus store, `route_metric`/`param_score`, and CI-floor baseline the matrix runner imports. **Consume, never fork.** This is the only hard prerequisite; sequence M2 after the sibling's M1 (which produces P1) executes.
+  > **Fold-in override (2026-07-16):** **SATISFIED.** The sibling's M1-I1 + M1-I2 are executed and
+  > closed at `langchain-poc @ 0a07ca7b`. Import `load_corpus`/`CorpusRecord` (`eval/loader.py`),
+  > `route_score` + `param_score` (`eval/scorer.py`), and `score_corpus`/`CorpusScoreReport`/
+  > `CorpusRunAborted` (`eval/runner.py`). **`route_metric` does not exist and is not needed; the
+  > CI-floor baseline import is dropped** — see fold-in §A.1 and §A.4. `eval/__init__.py` is
+  > docstring-only (zero re-exports), so import from concrete modules.
 - **No M1 dependency** — parallel-safe with the grounding milestone (the matrix scores routing accuracy on the sibling's routing corpus, not grounding retrieval).
 - **cisagov/Malcolm#964 (`llm-doc`) is NOT a prerequisite here at all** — this iteration touches the *routing* corpus, not the grounding corpus; and per the **OQ-004 resolution (2026-07-13, rcooley)** the grounding corpus is vendored in-tree at a pinned commit anyway, making the cross-fork tie a periodic refresh concern rather than a schedule dependency anywhere in this initiative.
 - **OQ triage: none open for this iteration.** **OQ-005** (matrix-runner home + VRAM/tok-s telemetry source + CPU-only RAM substitute) was **resolved 2026-07-13 (rcooley)** — Option A on all three sub-decisions: (a) a **thin `matrix_runner.py`** importing P1's loader + `route_metric` + the existing Ollama lifecycle helpers, with `benchmark_models.py` **not** extended in place; (b) hardware telemetry from **Ollama `/api/generate` (`eval_count`/`eval_duration`) + `/api/ps`**, no extra dependency; (c) **peak RSS / RAM-delta** as the VRAM substitute on CPU-only classes. Folded into `M2-I2-01`, `M2-I2-03`, and `M2-I2-05`; **no issue in this iteration carries an open OQ.**
