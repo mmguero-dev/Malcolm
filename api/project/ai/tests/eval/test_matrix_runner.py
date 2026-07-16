@@ -807,10 +807,18 @@ def test_an_explicit_catalog_is_not_ignored_when_build_model_fn_is_given():
 
 
 def test_template_is_strict_and_versioned():
-    """M2-I2-03/04 must extend this + bump mapping_version when adding columns."""
+    """M2-I2-03/04 must extend this + bump mapping_version when adding columns.
+
+    The version assertion is deliberately **monotonic, not exact**: an exact
+    ``== 1`` contradicted this test's own stated purpose, failing the instant
+    03/04 did the bump it demands. What is invariant here is that the mapping is
+    strict and *carries a version*; which version is current belongs to whichever
+    issue last added columns (M2-I2-03 bumped 1 -> 2 for the hardware-telemetry
+    columns and pins that in ``test_hardware_telemetry.py``).
+    """
     mappings = TEMPLATE["template"]["mappings"]
     assert mappings["dynamic"] == "strict"
-    assert mappings["_meta"]["mapping_version"] == 1
+    assert mappings["_meta"]["mapping_version"] >= 1
     assert mappings["_meta"]["schema"] == SCHEMA
     assert TEMPLATE["index_patterns"] == ["malcolm_ai_benchmarks-model_fitness-*"]
     assert TEMPLATE["priority"] == 200
