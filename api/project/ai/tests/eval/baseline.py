@@ -98,6 +98,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import statistics
 import subprocess
 import sys
@@ -379,12 +380,29 @@ def model_card_from_def(model_def: Any) -> dict:
 
 
 def _git_sha() -> str:
-    """Current ``HEAD`` sha, or ``""`` when git is unavailable.
+    """Current ``HEAD`` sha, or ``""`` when it cannot be determined.
 
-    Best-effort and never raises: a missing sha degrades the artifact's
-    auditability but must not break a baseline run. Injectable at the
-    :func:`build_baseline` seam so tests stay hermetic.
+    Reads ``MALCOLM_EVAL_GIT_SHA`` first, then falls back to shelling out to
+    git. The env var is not a convenience — it is the **only** path that works
+    where baselines are actually produced.
+
+    Phase-3 finding (2026-07-16): the api container has **neither a git binary
+    nor a ``.git`` directory** (only ``api/project`` is bind-mounted), so the
+    subprocess branch always returns ``""`` there. Since a live baseline can
+    ONLY be produced in that container (``project/__init__.py`` imports
+    ``dateparser``, so host runs are impossible), every real baseline was
+    silently unattributable — the one provenance field that answers "which code
+    produced this number?" was blank, and nothing complained. The first
+    calibration run proved it: ``git_sha ''``.
+
+    Still best-effort and never raises — a missing sha must not break a run —
+    but callers should surface the emptiness rather than bury it (the CLI
+    warns). Injectable at the :func:`build_baseline` seam so tests stay
+    hermetic.
     """
+    env_sha = os.environ.get("MALCOLM_EVAL_GIT_SHA", "").strip()
+    if env_sha:
+        return env_sha
     try:
         out = subprocess.run(
             ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "HEAD"],
@@ -1001,6 +1019,22 @@ async def _run_update(args: argparse.Namespace, out_path: Path) -> int:
     save_baseline(baseline, out_path)
     print(_summary(baseline))
     print(f"\nwrote baseline -> {out_path}", flush=True)
+    if not baseline.get("provenance", {}).get("git_sha"):
+        # Phase-3 (2026-07-16): the api container — the ONLY place a live
+        # baseline can be produced — has no git binary and no .git dir, so the
+        # sha silently came back empty on the first real calibration run. A
+        # baseline that cannot say which code produced it is not auditable,
+        # which is the entire point of committing one. Warn rather than fail:
+        # the measurement is still real and re-running it costs ~20 minutes.
+        print(
+            "\nWARNING: git_sha is empty — this baseline cannot be attributed to a commit.\n"
+            "         Provenance is why the artifact is committed at all; without a sha a\n"
+            "         future re-baseline cannot be audited against it.\n"
+            "         Re-run passing the sha in (the container has no git):\n"
+            "           docker exec -e MALCOLM_EVAL_GIT_SHA=$(git rev-parse HEAD) \\\n"
+            "               31smart_malcolm-api-1 python -m project.ai.tests.eval.baseline --update ...",
+            file=sys.stderr, flush=True,
+        )
     return 0
 
 

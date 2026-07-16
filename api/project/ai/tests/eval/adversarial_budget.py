@@ -135,6 +135,7 @@ import argparse
 import datetime
 import json
 import math
+import os
 import statistics
 import subprocess
 import sys
@@ -542,7 +543,21 @@ def derive_budget(
 
 
 def _git_sha() -> str:
-    """Short SHA of HEAD, or ``"unknown"`` off a git tree. Never raises."""
+    """Short SHA of HEAD, or ``"unknown"`` off a git tree. Never raises.
+
+    Reads ``MALCOLM_EVAL_GIT_SHA`` first (truncated to short form for this
+    artifact's convention), then falls back to shelling out to git.
+
+    Phase-3 finding (2026-07-16), shared with :mod:`baseline`: the api
+    container has **neither a git binary nor a ``.git`` directory** (only
+    ``api/project`` is bind-mounted), and a live calibration can ONLY run
+    there. So the subprocess branch always yields ``"unknown"`` in practice,
+    leaving every real budget unattributable to the code that produced it. The
+    env var is the only path that works where calibration actually happens.
+    """
+    env_sha = os.environ.get("MALCOLM_EVAL_GIT_SHA", "").strip()
+    if env_sha:
+        return env_sha[:12]
     try:
         out = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
