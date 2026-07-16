@@ -228,7 +228,7 @@ TEMPLATE = {
             # strict: a column added by M2-I2-03/04 without a TEMPLATE update
             # fails loudly in the ship log rather than going silently unindexed.
             "dynamic": "strict",
-            "_meta": {"mapping_version": 1, "schema": SCHEMA},
+            "_meta": {"mapping_version": 2, "schema": SCHEMA},
             "properties": {
                 "@timestamp": {"type": "date"},
                 # keyword discriminator so a malcolm_ai_benchmarks-* query can
@@ -255,6 +255,35 @@ TEMPLATE = {
                 "stratum": {"type": "keyword"},
                 "corpus_version": {"type": "keyword"},
                 "git_sha": {"type": "keyword"},
+                # --- hardware telemetry (M2-I2-03; produced by
+                # ``hardware_telemetry.make_telemetry_fn``, merged via the
+                # ``telemetry_fn`` seam). Mapped here because this mapping is
+                # ``dynamic: strict`` + ``cell_to_doc`` projects to mapped keys
+                # only, so an unmapped column is silently dropped from the index
+                # while still appearing in the JSONL. See
+                # ``hardware_telemetry.telemetry_keys()``, which a test pins
+                # against these properties.
+                "telemetry_status": {"type": "keyword"},
+                "telemetry_error": {"type": "text"},
+                "hardware_kind": {"type": "keyword"},
+                # VRAM (GPU classes) and the peak-RSS/RAM-delta substitute
+                # (CPU-only classes) are DISTINCT columns with an explicit
+                # ``mem_kind`` marker, never one merged "memory" number — an
+                # OQ-005 requirement, so the two can never be silently compared.
+                "mem_kind": {"type": "keyword"},
+                "mem_vram_bytes": {"type": "long"},
+                "mem_ps_size_bytes": {"type": "long"},
+                "mem_rss_bytes": {"type": "long"},
+                "mem_rss_peak_bytes": {"type": "long"},
+                "n_probes": {"type": "integer"},
+                "tok_per_s": {"type": "float"},
+                "latency_p50_ms": {"type": "float"},
+                "latency_p95_ms": {"type": "float"},
+                "cold_load_ms": {"type": "float"},
+                "warm_load_ms": {"type": "float"},
+                "class_budget_bytes": {"type": "long"},
+                "fits_class": {"type": "boolean"},
+                "fit_status": {"type": "keyword"},
             },
         },
     },
