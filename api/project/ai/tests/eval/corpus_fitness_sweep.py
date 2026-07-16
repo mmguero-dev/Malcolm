@@ -187,9 +187,12 @@ async def _cite_best_uuid(
     the retrieved dashboards and asks for the single best ``uuid`` (or ``none``).
     Parses the reply with :data:`_UUID_RE` (a strict 36-char uuid match) and
     returns the lowercased uuid, or ``None`` when the model declines / no uuid is
-    found / nothing was retrieved. Small + deterministic: temperature is bound to
-    0 where the provider honors it (``.bind`` never raises). NOT the full agent
-    graph — a comparable, tractable single call.
+    found / nothing was retrieved. NOT the full agent graph — a comparable,
+    tractable single call. Temperature is set at model construction (the card's
+    ``temperature``), NOT bound as a call kwarg: ``.bind(temperature=0)`` returns
+    a RunnableBinding without raising, but ChatOllama then forwards ``temperature``
+    into ``ollama.AsyncClient.chat()``, which rejects it as an unexpected kwarg
+    (it wants ``options={"temperature": 0}``) — caught live in Phase-3 (2026-07-15).
 
     Raising is the caller's signal to record ``cited_uuid=None`` + an ``error``
     and continue; this function itself does not swallow model errors.
@@ -208,16 +211,7 @@ async def _cite_best_uuid(
         "Output the uuid alone, nothing else.\n\n"
         f"QUESTION: {query}\n\nCANDIDATES:\n{listing}\n\nBest dashboard uuid:"
     )
-    model = chat_model
-    try:
-        # Most LangChain chat models honor a bound ``temperature`` call kwarg;
-        # ``.bind`` returns a RunnableBinding and never raises, so this degrades
-        # to the plain model for providers that ignore it.
-        model = chat_model.bind(temperature=0)
-    except Exception:  # noqa: BLE001 — best-effort determinism knob
-        model = chat_model
-
-    msg = await model.ainvoke([HumanMessage(content=prompt)])
+    msg = await chat_model.ainvoke([HumanMessage(content=prompt)])
     text = _coerce_text(getattr(msg, "content", msg))
     match = _UUID_RE.search(text)
     if match:
