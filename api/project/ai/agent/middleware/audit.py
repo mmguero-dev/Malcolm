@@ -67,6 +67,40 @@ issue can either (a) make this wrapper async via
 callback that drains ``state.audit_trail`` into ``audit.log_tool_call``
 in a single batched async pass. Both options are non-breaking.
 
+**Option (b) landed** (``prop-grounding-0709/P5.2``, issue M3-I1-03):
+:mod:`project.ai.agent.telemetry_drain`. It does not call
+``audit.log_tool_call`` as sketched above — that function is a
+delegating wrapper with ZERO callers repo-wide (dead code), and its
+target is the legacy ``malcolm_ai_audit-*`` daily index, not the
+``malcolm_ai_telemetry-*`` fact table P5.1 defines. The drain reuses
+``audit.py``'s async-httpx write STYLE (the body of ``log()``) against
+the fact-table alias instead. This module stays sync and unchanged in
+its deferral; the drain is a separate graph-end pass.
+
+result_summary carries two fields for the drain
+-----------------------------------------------
+
+The drain reads ``tier_hit`` and ``duration_ms`` out of the
+``result_summary`` JSON. Neither has a field on the frozen 6-field
+``AuditEntry``, and that model is ``prop-langgraph-0513`` substrate
+shared beyond this initiative — mutating it is out of scope. Per
+operator decision D1 (2026-07-17) the signals ride inside the compact
+JSON instead, which is additive and leaves ``AuditEntry`` untouched:
+
+* ``tier_hit`` — the grounding tools emit it in their return dict;
+  :func:`_build_result_summary` used to drop it on the floor, which
+  would have made the telemetry column null forever.
+* ``duration_ms`` — measured here around the inner call. The same
+  species of gap: nothing on ``AuditEntry`` records elapsed time, so
+  the only alternatives were a null column or attributing the whole
+  graph-invocation duration to every tool row. The latter is a number
+  that reads as a per-tool measurement without being one; this fork's
+  standing rule forbids it. Measured at this layer it is real.
+
+Both are in :data:`_NEVER_DROPPED_SUMMARY_KEYS` — see
+:func:`_build_result_summary` for why the overflow path is the part
+that matters.
+
 AuditEntry shape (vs spec field list)
 -------------------------------------
 
@@ -136,6 +170,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Annotated, Any
 
 from langchain_core.messages import ToolMessage
@@ -198,10 +233,40 @@ def _redact_params(params: dict[str, Any] | None) -> dict[str, Any]:
 
 # --- structured result_summary --------------------------------------------
 
-#: Candidate dict-keys that a row-shaped response might use. Kept in sync
-#: with ``pagination._ROW_KEYS`` so summary detection lines up with the
-#: pagination wrapper's detection logic.
-_ROW_KEYS: tuple[str, ...] = ("rows", "documents", "sessions")
+#: Candidate dict-keys that a row-shaped response might use.
+#:
+#: A SUPERSET of ``pagination._ROW_KEYS`` (``rows`` / ``documents`` /
+#: ``sessions``) — the first three entries are that set, in that order, so
+#: existing precedence is byte-for-byte unchanged. ``dashboards`` / ``panels``
+#: are appended by M3-I1-03.
+#:
+#: Why a superset and not a mirror (this comment used to claim "kept in sync"):
+#: the grounding tools (``agent/tools.py`` ``grounding:search_dashboards`` /
+#: ``grounding:get_dashboard_detail``) return ``{"dashboards": [...]}`` /
+#: ``{"panels": [...]}``. Neither key was recognised here, so
+#: :func:`_result_size_and_first_keys` fell through to its dict-key-count
+#: proxy (``return len(result), None``) and reported a CONSTANT ``size`` of 4
+#: — the number of top-level keys in those responses, not the number of rows.
+#: A ``4`` in the telemetry fact table's ``size`` column reads as a
+#: measurement; it wasn't one. Recognising the keys makes it ``len(dashboards)``
+#: / ``len(panels)``, which is the real quantity.
+#:
+#: The asymmetry with ``pagination._ROW_KEYS`` is SAFE in this direction and
+#: only in this direction. Audit sits OUTSIDE pagination, so it records what
+#: the LLM actually saw. Audit recognising a key pagination does not means
+#: pagination passed the response through untruncated and audit counted the
+#: whole list — which IS what the LLM saw. The converse (pagination truncating
+#: a list audit cannot see) would be the bug, and appending keys here can only
+#: shrink that gap, never open it. Adding ``dashboards``/``panels`` to
+#: ``pagination._ROW_KEYS`` as well is a separate, deliberate decision about
+#: LLM-facing truncation and is NOT made here.
+_ROW_KEYS: tuple[str, ...] = (
+    "rows",
+    "documents",
+    "sessions",
+    "dashboards",
+    "panels",
+)
 
 
 def _result_size_and_first_keys(
@@ -255,31 +320,123 @@ def _result_size_and_first_keys(
     return 1, None
 
 
+#: Bound on a ``tier_hit`` value lifted out of a tool result. The real values
+#: are ``"1"`` / ``"2"`` (one byte); the cap makes the never-dropped set's size
+#: bound (see :func:`_build_result_summary`) independent of tool behaviour.
+_TIER_HIT_MAX_LEN: int = 16
+
+#: Bound on the free-form ``outcome`` / ``node_name`` strings in the last-resort
+#: minimal payload. See :func:`_build_result_summary`.
+_FREEFORM_MAX_LEN: int = 80
+
+#: Keys that :func:`_build_result_summary` guarantees are present and unshed in
+#: EVERY encoding it returns, at every overflow stage. ``tier_hit`` is in this
+#: set by operator decision D1 (2026-07-17): it is the load-bearing
+#: corpus-fitness signal the M3 telemetry drain reads, and a field that is shed
+#: on overflow ships a null column by the back door. ``duration_ms`` joins it
+#: for the same reason (see the module docstring).
+_NEVER_DROPPED_SUMMARY_KEYS: tuple[str, ...] = (
+    "outcome",
+    "node_name",
+    "size",
+    "tier_hit",
+    "duration_ms",
+)
+
+
+def _encode_summary(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, default=str, separators=(",", ":"))
+
+
+def _tier_hit_from_result(result: Any) -> str | None:
+    """Lift the grounding tools' ``tier_hit`` signal out of a tool result.
+
+    The grounding tools emit ``tier_hit`` in their RETURN DICT
+    (``agent/tools.py`` — ``"1"`` for the Tier-1 nav search, ``"2"`` for the
+    lazy Tier-2 detail fetch). ``AuditEntry`` is ``frozen=True`` with exactly
+    six fields and is ``prop-langgraph-0513`` substrate shared beyond this
+    initiative, so the signal cannot be given a field of its own; per operator
+    decision D1 (2026-07-17) it rides inside the ``result_summary`` JSON
+    instead. That is additive and leaves ``AuditEntry`` untouched.
+
+    Returns ``None`` — never a sentinel — when the result carries no tier
+    signal, which is every non-grounding tool.
+
+    Recognised shapes: a dict, and a JSON string that decodes to one (the
+    direct-HTTP tools return JSON strings). A ``Command``-shaped return is
+    NOT unwrapped: no tool that emits ``tier_hit`` is paginated today (the
+    grounding keys are absent from ``pagination._ROW_KEYS``), so a
+    ``Command`` can never carry the signal on the current tool surface. If a
+    future tool both paginates and emits ``tier_hit``, this returns ``None``
+    for it and the column goes quiet rather than wrong — extend here then.
+    """
+    if isinstance(result, str):
+        try:
+            decoded = json.loads(result)
+        except (ValueError, TypeError):
+            return None
+        return _tier_hit_from_result(decoded)
+    if not isinstance(result, dict):
+        return None
+    val = result.get("tier_hit")
+    if val is None or isinstance(val, bool):
+        # bool is an int subclass; a boolean is not a tier.
+        return None
+    if isinstance(val, (str, int)):
+        return str(val)[:_TIER_HIT_MAX_LEN]
+    return None
+
+
 def _build_result_summary(
     result: Any,
     outcome: str,
     node_name: str,
     error: str | None = None,
+    tier_hit: str | None = None,
+    duration_ms: int | None = None,
 ) -> str:
     """Build the structured ``result_summary`` string.
 
     Encoded as compact JSON: ``{"outcome": "...", "node_name": "...",
-    "size": N, "first_row_keys": [...] | null, "error": "..." | null}``.
-    The error key is omitted on success-path entries.
+    "size": N | null, "first_row_keys": [...] | null, "tier_hit": "1" | null,
+    "duration_ms": N | null, "error": "..." | null}``. The error key is
+    omitted on success-path entries.
 
-    Bounded at :data:`_RESULT_SUMMARY_MAX_LEN` bytes; the
-    ``first_row_keys`` list is dropped first on overflow, then ``error``
-    is truncated.
+    Bounded at :data:`_RESULT_SUMMARY_MAX_LEN` bytes. Overflow stages, in
+    order: ``first_row_keys`` is dropped, then ``error`` is truncated, then
+    the payload is REBUILT from :data:`_NEVER_DROPPED_SUMMARY_KEYS` with the
+    free-form strings capped.
+
+    Two shedding-related contracts this function now holds, both load-bearing
+    for the M3-I1-03 telemetry drain that JSON-decodes this string:
+
+    * **``tier_hit`` and ``duration_ms`` are never shed** (operator decision
+      D1). They are bounded by construction (:data:`_TIER_HIT_MAX_LEN`; an
+      int), so keeping them costs the budget nothing, and shedding them would
+      make the telemetry columns silently null on exactly the large results
+      most worth measuring.
+    * **The return value is always syntactically valid JSON.** The previous
+      last-resort branch ``return json.dumps(payload)[:_RESULT_SUMMARY_MAX_LEN]``
+      hard-sliced the ENCODED STRING, which produces a truncated, undecodable
+      JSON document — dropping not just one field but every field, including
+      the never-dropped set. It was reachable via a sufficiently long
+      ``node_name`` (which comes from ``config['metadata']['langgraph_node']``,
+      not from this module). Rebuilding a bounded minimal payload replaces the
+      slice.
     """
     if outcome == "error":
         # On the error path the result object is meaningless; record the
-        # error message instead. Size is a sentinel.
+        # error message instead. Size is genuinely unknown here -- null, not
+        # 0: a 0 in the telemetry fact table's ``size`` column would read as
+        # "measured, and the result was empty", which is not what happened.
         payload: dict[str, Any] = {
             "outcome": outcome,
             "node_name": node_name,
-            "size": 0,
+            "size": None,
             "first_row_keys": None,
             "error": (error or "")[:200],
+            "tier_hit": tier_hit,
+            "duration_ms": duration_ms,
         }
     else:
         size, first_keys = _result_size_and_first_keys(result)
@@ -288,28 +445,58 @@ def _build_result_summary(
             "node_name": node_name,
             "size": size,
             "first_row_keys": first_keys,
+            "tier_hit": tier_hit,
+            "duration_ms": duration_ms,
         }
 
-    encoded = json.dumps(payload, default=str, separators=(",", ":"))
+    encoded = _encode_summary(payload)
     if len(encoded) <= _RESULT_SUMMARY_MAX_LEN:
         return encoded
 
-    # Overflow: drop first_row_keys first.
+    # Overflow stage 1: drop first_row_keys.
     payload["first_row_keys"] = None
-    encoded = json.dumps(payload, default=str, separators=(",", ":"))
+    encoded = _encode_summary(payload)
     if len(encoded) <= _RESULT_SUMMARY_MAX_LEN:
         return encoded
 
-    # Still over budget: truncate the error message (and any free-form
-    # outcome string). Keep the structural keys intact.
-    if "error" in payload and isinstance(payload["error"], str):
+    # Overflow stage 2: truncate the error message. Structural keys intact.
+    if isinstance(payload.get("error"), str):
         payload["error"] = payload["error"][:80] + "...<truncated>"
-    return json.dumps(payload, default=str, separators=(",", ":"))[
-        :_RESULT_SUMMARY_MAX_LEN
-    ]
+        encoded = _encode_summary(payload)
+        if len(encoded) <= _RESULT_SUMMARY_MAX_LEN:
+            return encoded
+
+    # Overflow stage 3 (last resort): rebuild from the never-dropped set with
+    # the free-form strings capped. Bounded by construction -- 2 *
+    # _FREEFORM_MAX_LEN + _TIER_HIT_MAX_LEN + a fixed key skeleton is far
+    # under _RESULT_SUMMARY_MAX_LEN -- so this branch never needs a slice and
+    # therefore always returns decodable JSON.
+    minimal: dict[str, Any] = {
+        "outcome": str(payload["outcome"])[:_FREEFORM_MAX_LEN],
+        "node_name": str(payload["node_name"])[:_FREEFORM_MAX_LEN],
+        "size": payload["size"],
+        "first_row_keys": None,
+        "tier_hit": payload["tier_hit"],
+        "duration_ms": payload["duration_ms"],
+    }
+    if "error" in payload:
+        minimal["error"] = "<truncated>"
+    return _encode_summary(minimal)
 
 
 # --- runtime metadata extraction -------------------------------------------
+
+
+def _elapsed_ms(started: float) -> int:
+    """Milliseconds elapsed since a :func:`time.perf_counter` reading.
+
+    Measures the inner tool's wall-clock as seen at the audit layer — i.e.
+    ``paginate(tool)`` plus the tool itself, since audit wraps outside
+    pagination. It is NOT the graph-invocation duration; see the module
+    docstring's ``duration_ms`` note for why that distinction is the whole
+    point of measuring it here.
+    """
+    return int((time.perf_counter() - started) * 1000)
 
 
 def _thread_id_from_config(config: RunnableConfig | None) -> str:
@@ -395,6 +582,7 @@ def audit_wrap(tool: BaseTool) -> StructuredTool:
         # ToolNode would build when invoking the wrapper at the graph
         # level. We detect the case by inspecting whether the inner
         # tool's args_schema declares the two injected fields.
+        started = time.perf_counter()
         try:
             inner_schema = getattr(tool, "args_schema", None)
             inner_fields = (
@@ -422,6 +610,7 @@ def audit_wrap(tool: BaseTool) -> StructuredTool:
                     outcome="error",
                     node_name=node_name,
                     error=f"{type(exc).__name__}: {exc}",
+                    duration_ms=_elapsed_ms(started),
                 ),
                 thread_id=thread_id,
                 user_decision_for_destructive_tools=None,
@@ -449,6 +638,8 @@ def audit_wrap(tool: BaseTool) -> StructuredTool:
                 result=raw,
                 outcome="success",
                 node_name=node_name,
+                tier_hit=_tier_hit_from_result(raw),
+                duration_ms=_elapsed_ms(started),
             ),
             thread_id=thread_id,
             user_decision_for_destructive_tools=None,
