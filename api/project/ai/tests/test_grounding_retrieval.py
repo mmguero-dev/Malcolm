@@ -9,7 +9,7 @@ against regression:
      ``term uuid:X`` + ``tier:2`` fetch with NO vector search and NO
      ``get_embedding`` call.
   3. tool registration — both grounding tools appear in
-     ``build_direct_tools()`` / ``_DIRECT_TOOL_NAMES`` (count 18), are keyed
+     ``build_direct_tools()`` / ``_DIRECT_TOOL_NAMES`` (count 19), are keyed
      in test_tools' ``_DIRECT_TOOL_MIN_ARGS`` (the silent-skip guard), and
      emerge ``_audit_wrapped`` from ``build_all_tools()``.
   4. BM25 fallback     — Tier-1 degrades to a BM25-only ``tier:1`` query
@@ -402,14 +402,17 @@ def test_case2_detail_tool_lazy_by_uuid_no_vector() -> None:
 _GROUNDING_TOOL_NAMES = ("grounding:search_dashboards", "grounding:get_dashboard_detail")
 
 
-def test_case3_grounding_tools_present_and_count_18() -> None:
-    """Both grounding tools are in ``build_direct_tools()`` / names set (count 18)."""
+def test_case3_grounding_tools_present_and_count_19() -> None:
+    """Both grounding tools are in ``build_direct_tools()`` / names set (count 19).
+
+    The count grew 18 -> 19 with M3-I2-04's ``telemetry:query_history`` tool.
+    """
     direct_names = {t.name for t in build_direct_tools()}
     for name in _GROUNDING_TOOL_NAMES:
         assert name in direct_names, name
         assert name in _DIRECT_TOOL_NAMES, name
-    assert len(_DIRECT_TOOL_NAMES) == 18
-    assert len(direct_names) == 18
+    assert len(_DIRECT_TOOL_NAMES) == 19
+    assert len(direct_names) == 19
 
 
 def test_case3_grounding_tools_keyed_in_min_args() -> None:

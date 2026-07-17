@@ -13,7 +13,7 @@ node-bound tool has ``_audit_wrapped is True``.
 Pipeline
 --------
 
-For every direct tool (from :func:`build_direct_tools`, 18
+For every direct tool (from :func:`build_direct_tools`, 19
 tools) and every MCP tool (from :func:`build_mcp_tools` /
 :func:`aget_mcp_tools`, prefixed ``malcolm_*`` / ``malcolm_api_*``)::
 
@@ -26,7 +26,7 @@ re-pagination — it has no row-shaped payload to paginate).
 
 Final list order (deterministic):
 
-1. ``audit_wrap(paginate(direct_tool))`` × 18 — same order as
+1. ``audit_wrap(paginate(direct_tool))`` × 19 — same order as
    :data:`project.ai.agent.tools._DIRECT_TOOLS`.
 2. ``audit_wrap(next_page_tool)`` — the ``core:next_page`` advance
    tool, audited so its invocations also appear in
@@ -41,7 +41,7 @@ When the MCP servers are unreachable at compile time (e.g. during
 local dev with the malcolm-stack docker compose not running), the
 helper :func:`_safe_build_mcp_tools` catches the exception and
 returns ``[]`` after logging a warning. The graph still compiles
-with the 18 direct tools + ``core:next_page``; MCP tools simply
+with the 19 direct tools + ``core:next_page``; MCP tools simply
 aren't available until the servers come back up. The async variant
 :func:`_async_safe_build_mcp_tools` mirrors this contract.
 
@@ -125,7 +125,7 @@ def _assemble(
 ) -> list[BaseTool]:
     """Pipeline both tool lists through ``audit_wrap(paginate(...))``.
 
-    Order: direct (18) → ``core:next_page`` (audited, not paginated) →
+    Order: direct (19) → ``core:next_page`` (audited, not paginated) →
     MCP (N). ``audit_wrap`` is idempotent (sentinel check); calling it
     twice on a tool is a no-op.
     """
@@ -163,7 +163,7 @@ def build_all_tools(state: Any = None) -> list[BaseTool]:
     Returns
     -------
     list[BaseTool]
-        18 direct tools + ``core:next_page`` + N MCP tools, all
+        19 direct tools + ``core:next_page`` + N MCP tools, all
         audit-wrapped (and the direct/MCP tools also pagination-
         wrapped). MCP-tool count drops to 0 with a warning when the
         MCP servers are unreachable (graceful degradation).

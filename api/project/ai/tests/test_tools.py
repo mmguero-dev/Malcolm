@@ -33,7 +33,7 @@ deliverables landed in M2-I1-01 through M2-I1-05:
 * **Group (f)** -- Single-registration-path structural enforcement. We
   call ``build_all_tools()``, walk the result, and assert each tool has
   ``_audit_wrapped is True`` and the registry is non-empty (>=17
-  tools: 18 direct + ``core:next_page`` + N MCP). Forward-compat: we
+  tools: 19 direct + ``core:next_page`` + N MCP). Forward-compat: we
   also import ``compile_graph()`` and walk any node-bound tools (today
   the M1 stub nodes don't bind any -- the loop is vacuous but locks
   the invariant for M2-I2).
@@ -50,7 +50,7 @@ Python function the wrappers built; bypassing ``.invoke()`` keeps the
 tests hermetic (no graph compile, no ``MemorySaver`` -- the M1-I2-07
 ``test_graph_topology`` already covers the graph-driven path).
 
-The 18 direct tools are declared with ``async def`` (``@tool`` puts
+The 19 direct tools are declared with ``async def`` (``@tool`` puts
 the coroutine on ``.coroutine`` and leaves ``.func=None``). Since the
 audit wrapper internally calls ``tool.invoke(...)`` (sync), we
 monkeypatch ``.func = <sync stub>`` on each inner tool before wrapping
@@ -119,6 +119,7 @@ _DIRECT_TOOL_MIN_ARGS: dict[str, dict[str, Any]] = {
     "netbox:get_interfaces": {"device": "router-1"},
     "grounding:search_dashboards": {"query": "dns activity"},
     "grounding:get_dashboard_detail": {"uuid": "00000000-0000-0000-0000-000000000000"},
+    "telemetry:query_history": {"query": "dns tunneling"},
 }
 
 
@@ -168,7 +169,7 @@ def _invoke_audited(
 def all_direct_tools_stubbed(monkeypatch: pytest.MonkeyPatch) -> list:
     """Patch every direct tool's ``.func`` to a deterministic sync stub.
 
-    The 18 direct tools are ``async def`` -- their ``.coroutine`` holds
+    The 19 direct tools are ``async def`` -- their ``.coroutine`` holds
     the async body; ``.func`` is ``None``. The audit wrapper internally
     calls ``tool.invoke(kwargs, config=config)`` (sync), which fails
     with ``NotImplementedError: StructuredTool does not support sync
@@ -191,7 +192,7 @@ def all_direct_tools_stubbed(monkeypatch: pytest.MonkeyPatch) -> list:
 # Group (a) -- AuditedTool success-path coverage
 # ===========================================================================
 #
-# One parametrised test per direct tool (18 cases) -- assert the wrapper
+# One parametrised test per direct tool (19 cases) -- assert the wrapper
 # emits exactly one AuditEntry with the right name, thread_id, params,
 # and an outcome=success result_summary. A second test exercises
 # redaction by adding a redaction-bait param to one call.
@@ -586,7 +587,7 @@ def test_d_pipeline_order_is_direct_then_next_page_then_mcp(
     names = [t.name for t in all_tools]
     next_page_idx = names.index("core:next_page")
     mcp_idx = names.index("malcolm_dummy")
-    # All 18 direct tools come before core:next_page.
+    # All 19 direct tools come before core:next_page.
     direct_names = {t.name for t in build_direct_tools()}
     direct_positions = [i for i, n in enumerate(names) if n in direct_names]
     assert max(direct_positions) < next_page_idx
@@ -746,9 +747,9 @@ def test_e_error_path_params_still_redacted(
 
 @pytest.mark.unit
 def test_f_registry_is_nonempty() -> None:
-    """``build_all_tools()`` returns the 18 direct tools + core:next_page."""
+    """``build_all_tools()`` returns the 19 direct tools + core:next_page."""
     all_tools = build_all_tools()
-    # 18 direct + 1 core:next_page; MCP may be 0 (servers unreachable).
+    # 19 direct + 1 core:next_page; MCP may be 0 (servers unreachable).
     assert len(all_tools) >= 17
 
 
@@ -770,12 +771,21 @@ def test_f_core_next_page_is_audited() -> None:
 
 @pytest.mark.unit
 def test_f_all_direct_tools_present_after_pipeline() -> None:
-    """All 18 direct tool names round-trip through ``build_all_tools()``."""
+    """All 19 direct tool names round-trip through ``build_all_tools()``."""
     direct_names = {t.name for t in build_direct_tools()}
-    assert len(direct_names) == 18
+    assert len(direct_names) == 19
     all_names = {t.name for t in build_all_tools()}
     missing = direct_names - all_names
     assert missing == set(), f"direct tools dropped by pipeline: {missing}"
+    # M1-I2-05 footgun guard: a direct tool absent from _DIRECT_TOOL_MIN_ARGS is
+    # SILENTLY SKIPPED by the group (a) audit-wrap parametrization (it keys off
+    # its own dict), not failed. Pin that every registered direct tool has a
+    # min-args entry, so a new tool's audit-wrap coverage can't be a false green.
+    assert direct_names == set(_DIRECT_TOOL_MIN_ARGS), (
+        "every direct tool must appear in _DIRECT_TOOL_MIN_ARGS or its "
+        "audit-wrap coverage is silently skipped: "
+        f"{direct_names ^ set(_DIRECT_TOOL_MIN_ARGS)}"
+    )
 
 
 @pytest.mark.unit

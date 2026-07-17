@@ -1,12 +1,13 @@
 """Direct-HTTP tool surface for the LangGraph agent (prop-langgraph-0513 P3.1).
 
-This module exposes 18 Malcolm direct tools — 16 direct-HTTP tools (OpenSearch,
-Arkime, Malcolm-API, NetBox) plus 2 grounding retrieval tools (M1-I2-05) — as
-LangChain ``@tool``-decorated functions (``StructuredTool`` instances under the
-hood). The graph-side caller obtains them via :func:`build_direct_tools`;
-M2-I1-05's ``AuditedTool`` wrapper layers audit/state-injection on top.
+This module exposes 19 Malcolm direct tools — 16 direct-HTTP tools (OpenSearch,
+Arkime, Malcolm-API, NetBox) plus 2 grounding retrieval tools (M1-I2-05) plus 1
+telemetry-introspection retrieval tool (M3-I2-04) — as LangChain
+``@tool``-decorated functions (``StructuredTool`` instances under the hood). The
+graph-side caller obtains them via :func:`build_direct_tools`; M2-I1-05's
+``AuditedTool`` wrapper layers audit/state-injection on top.
 
-Inventory (18; the 16 HTTP names byte-for-byte preserved for M3-P6.2 caller
+Inventory (19; the 16 HTTP names byte-for-byte preserved for M3-P6.2 caller
 migration):
 
   OpenSearch (5)
@@ -38,6 +39,11 @@ migration):
     - grounding:search_dashboards
     - grounding:get_dashboard_detail
 
+  Telemetry introspection (1)  — READ-only lookup over the same-cluster
+                   ``malcolm_ai_telemetry-*`` fact table: "seen this query
+                   before, and which tier answered?" (M3-I2-04, P5.3)
+    - telemetry:query_history
+
 Audit §2.4 fixes embedded in this migration (proposal P3.1 "fixes" callouts):
 
   (a) **SSL-verify honors env vars.** The legacy hard-coded
@@ -57,7 +63,7 @@ Audit §2.4 fixes embedded in this migration (proposal P3.1 "fixes" callouts):
       auth scheme) on every request, falling back to HTTP-basic via
       ``NETBOX_AUTH`` if the token is empty.
 
-State-injection: none of the 18 tools needs ``InjectedState`` today; they
+State-injection: none of the 19 tools needs ``InjectedState`` today; they
 are stateless and idempotent (within the limits of the underlying HTTP
 services). Pagination wrapping (M2-I1-04) and audit wrapping (M2-I1-05) ride
 on the outside via middleware/factory layers — those layers consume what
@@ -96,6 +102,7 @@ from ..connections import (
     OPENSEARCH_VERIFY_SSL,
 )
 from ..rag import get_grounding_detail, search_grounding_dashboards
+from .telemetry_query import query_telemetry_history
 
 logger = logging.getLogger(__name__)
 
@@ -261,6 +268,16 @@ class _GroundingSearchArgs(BaseModel):
 class _GroundingDetailArgs(BaseModel):
     uuid: str = Field(..., description="Dashboard UUID from search_dashboards results")
     k: int = Field(default=50, description="Max per-panel detail chunks to return")
+
+
+class _TelemetryHistoryArgs(BaseModel):
+    query: str = Field(
+        ...,
+        description=(
+            "Natural-language query to check against prior telemetry. It is "
+            "hashed before lookup; the raw text is never stored or returned."
+        ),
+    )
 
 
 # --- OpenSearch tools ------------------------------------------------------
@@ -679,6 +696,36 @@ async def grounding_get_dashboard_detail(uuid: str, k: int = 50) -> dict[str, An
     }
 
 
+# --- Telemetry introspection tool ------------------------------------------
+#
+# The runtime side of the corpus-fitness closed loop (M3-I2-04). A READ-only
+# @tool over the SAME-cluster ``malcolm_ai_telemetry-*`` fact table (OQ-006):
+# it lets the agent ask "have we answered this exact question before, and which
+# tier answered?" without re-running retrieval. It hashes the query with the
+# SAME ``hash_query`` the drain wrote with (M3-I2-01) so the digest matches,
+# and NEVER returns or logs the raw query text (the PII-safe dedup guarantee).
+# Registered in ``_DIRECT_TOOLS`` below so it is audit-wrapped + paginated like
+# every other direct tool.
+
+
+@tool("telemetry:query_history", args_schema=_TelemetryHistoryArgs)
+async def telemetry_query_history(query: str) -> dict[str, Any]:
+    """Check whether this query has been seen before, and which tier answered.
+
+    Params: query (the natural-language question; hashed before lookup, never
+    stored or returned raw).
+    Returns: a PII-safe dedup summary — ``query_hash`` (64-char digest),
+    ``seen_count`` (how many prior telemetry rows carried this hash),
+    ``tiers`` (``{tier_hit: count}`` — which tier(s) answered before),
+    ``last_seen`` (ISO timestamp of the most recent occurrence, or null), and
+    ``status`` ("ok" / "not_seen" / "unavailable"). ``seen_count`` is 0 for a
+    query never seen before; the tool degrades cleanly (never errors) if the
+    telemetry index is absent or OpenSearch is unavailable.
+    """
+
+    return await query_telemetry_history(query)
+
+
 # --- factory + name set ----------------------------------------------------
 
 
@@ -701,19 +748,21 @@ _DIRECT_TOOLS: tuple[BaseTool, ...] = (
     netbox_get_interfaces,
     grounding_search_dashboards,
     grounding_get_dashboard_detail,
+    telemetry_query_history,
 )
 
-#: Canonical set of the 18 direct tool names (16 direct-HTTP + 2 grounding).
-#: M2-I1-06's tests assert
+#: Canonical set of the 19 direct tool names (16 direct-HTTP + 2 grounding + 1
+#: telemetry introspection). M2-I1-06's tests assert
 #: ``set(t.name for t in build_direct_tools()) == _DIRECT_TOOL_NAMES`` and
-#: ``len(_DIRECT_TOOL_NAMES) == 18``.
+#: ``len(_DIRECT_TOOL_NAMES) == 19``.
 _DIRECT_TOOL_NAMES: frozenset[str] = frozenset(t.name for t in _DIRECT_TOOLS)
 
 
 def build_direct_tools() -> list[BaseTool]:
-    """Return the 18 direct tools as a list of ``BaseTool`` instances.
+    """Return the 19 direct tools as a list of ``BaseTool`` instances.
 
-    16 direct-HTTP tools + the 2 grounding retrieval tools (M1-I2-05).
+    16 direct-HTTP tools + the 2 grounding retrieval tools (M1-I2-05) + the 1
+    telemetry-introspection retrieval tool (M3-I2-04).
 
     The instances are LangChain ``StructuredTool`` objects (the concrete type
     produced by ``@tool``) and can be:
