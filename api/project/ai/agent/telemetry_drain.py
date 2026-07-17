@@ -108,6 +108,7 @@ Anchors
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import logging
 import os
@@ -123,6 +124,7 @@ __all__ = [
     "EVENT_TYPE_TOOL_CALL",
     "DrainContext",
     "entry_to_doc",
+    "hash_query",
     "project_audit_trail",
     "drain_audit_trail",
     "telemetry_alias",
@@ -159,7 +161,8 @@ DRAIN_COLUMNS: tuple[str, ...] = (
     "duration_ms",
     "model_id",
     "surface",
-    # --- P5.3, mapped early; M3-I2-01 produces it, not this issue ---
+    # --- P5.3 PII: sha256 of the normalized user query, produced by M3-I2-01
+    #     (stamped from DrainContext.query_hash; see hash_query) ---
     "query_hash",
     # --- corpus-fitness columns ---
     "tier_hit",
@@ -189,6 +192,35 @@ DEFAULT_TELEMETRY_PREFIX: str = "malcolm_ai_telemetry"
 def telemetry_alias() -> str:
     """The rollover write alias to index into (M3-I1-02 owns its creation)."""
     return os.environ.get(TELEMETRY_INDEX_PREFIX_ENV, DEFAULT_TELEMETRY_PREFIX)
+
+
+def hash_query(raw_query: str | None) -> str | None:
+    """sha256 hex of the **normalized** raw user query, or ``None`` (M3-I2-01).
+
+    This is the PII-safe join key for the M3-I2-04 introspection dashboard/tool:
+    it lets "have we seen this query before?" survive **without persisting the
+    raw query text anywhere**. Only the 64-char hex digest lands in the fact
+    table (``query_hash``); the query string itself is never written to any
+    column.
+
+    Normalization — chosen deterministically so identical intent collides:
+
+    * ``.strip()`` — leading/trailing whitespace is not part of the query.
+    * ``.lower()`` — case is not part of the query for dedup purposes; "DNS
+      tunneling" and "dns tunneling" are the same question and must collide.
+
+    Returns ``None`` (never a sentinel, never the sha256 of the empty string)
+    when ``raw_query`` is falsy or normalizes to empty — an absent query is an
+    explicit null, matching the fork's standing rule and every other unmeasured
+    column in this module. A caller with a real query always gets a stable,
+    non-empty digest: same input → same hash, different input → different hash.
+    """
+    if not raw_query:
+        return None
+    normalized = raw_query.strip().lower()
+    if not normalized:
+        return None
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -221,6 +253,18 @@ class DrainContext:
     trace_id:
         Hex ``traceId`` join key into ``malcolm_ai_traces-*``. Read from
         ``LangGraphSpanCallbackHandler.last_trace_id`` after the invoke.
+    query_hash:
+        sha256 of the **normalized** raw user query (see :func:`hash_query`),
+        stamped on **every** row of the invocation so all rows of one graph
+        run share it and identical queries across runs collide — which is what
+        the M3-I2-04 introspection tool dedups on ("seen this query before?").
+        It rides here, not on ``AuditEntry``, because the raw query is the
+        route's input and never reaches the tool-level audit record. ``None``
+        when the caller supplied no query to hash (e.g. ``/execute``, which has
+        no natural-language query, or a bare slash-command that rewrites to an
+        empty string) — an absent hash is an explicit null, never a guessed or
+        placeholder value. **The raw query text is never carried in any column:
+        the hash is the whole point** (PII-safe dedup).
     destructive_tools:
         Tool names considered destructive. ``None`` means **not resolved**, and
         the ``destructive`` column is emitted as null rather than as a
@@ -233,6 +277,7 @@ class DrainContext:
     surface: str | None = None
     duration_ms: int | None = None
     trace_id: str | None = None
+    query_hash: str | None = None
     destructive_tools: frozenset[str] | None = None
 
 
@@ -288,8 +333,20 @@ def _params_redacted(params: dict[str, Any] | None) -> str | None:
     the M3-I1-01 judgment call this relies on.
 
     Redaction already happened: ``middleware/audit.py``'s ``_redact_params``
-    runs before the AuditEntry is constructed. This does not re-redact, and
-    M3-I2-01 owns redaction-depth tunability at this boundary.
+    runs before the AuditEntry is constructed. This does **not** re-redact — the
+    values here are already scrubbed.
+
+    ⚠️ KNOWN LIMITATION — nested secrets are NOT redacted (operator decision D2,
+    2026-07-17). ``_redact_params`` is shallow *by design* (its docstring: "Only
+    the top level is scanned"); it matches sensitive **top-level** key names and
+    passes every value through untouched. So a secret nested one level down —
+    ``{"filter": {"api_key": "..."}}`` — reaches this column, and the fact
+    table, **verbatim**. The M3-I2-01 plan asserted an "env-tunable redaction
+    depth" knob; there is no depth to tune (no recursion exists to gate), so the
+    knob was dropped and this hole is disclosed instead of papered over. The pin
+    lives in ``test_telemetry_drain.py`` as a strict ``xfail``. **Follow-up (out
+    of M3 scope): recursive redaction in ``middleware/audit.py:_redact_params``,
+    which fixes the live audit path as well as telemetry.**
     """
     if not params:
         return None
@@ -334,7 +391,14 @@ def entry_to_doc(entry: AuditEntry, ctx: DrainContext | None = None) -> dict[str
     * ``route_confidence`` — has **no producer anywhere in the repo** and no
       offline mirror; the mapping discloses this in
       ``mappings._meta.unpopulated_fields``. Not this issue's to invent.
-    * ``query_hash`` — produced at the M3-I2-01 drain boundary.
+
+    Produced by M3-I2-01, stamped from :class:`DrainContext`:
+
+    * ``query_hash`` — ``ctx.query_hash`` (``None`` when the caller hashed no
+      query). The route computes it once via :func:`hash_query` and threads it
+      down so **every** row of one invocation carries the same digest. The raw
+      query text is deliberately absent from every column — the hash is the
+      only trace of it that survives (PII-safe dedup).
     """
     ctx = ctx or DrainContext()
     summary = _decode_result_summary(entry.result_summary)
@@ -367,7 +431,7 @@ def entry_to_doc(entry: AuditEntry, ctx: DrainContext | None = None) -> dict[str
         "duration_ms": _coerce_size(summary.get("duration_ms")),
         "model_id": _coerce_str(ctx.model_id),
         "surface": _coerce_str(ctx.surface),
-        "query_hash": None,
+        "query_hash": _coerce_str(ctx.query_hash),
         "tier_hit": _coerce_str(summary.get("tier_hit")),
         "tier_expected": None,
         "tier_correct": None,

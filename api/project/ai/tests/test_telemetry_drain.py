@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import hashlib
 import json
 from pathlib import Path
 
@@ -48,6 +49,7 @@ from project.ai.agent.middleware.audit import (
     _RESULT_SUMMARY_MAX_LEN,
     _ROW_KEYS,
     _build_result_summary,
+    _redact_params,
     _tier_hit_from_result,
     audit_wrap,
 )
@@ -61,6 +63,7 @@ from project.ai.agent.telemetry_drain import (
     DrainContext,
     drain_audit_trail,
     entry_to_doc,
+    hash_query,
     project_audit_trail,
     telemetry_alias,
 )
@@ -204,6 +207,154 @@ def test_params_redacted_carries_the_middlewares_redaction_through() -> None:
 
 def test_empty_params_is_null_not_an_empty_json_object() -> None:
     assert entry_to_doc(make_entry(params={}))["params_redacted"] is None
+
+
+# ==========================================================================
+# query_hash: the PII-safe dedup key (M3-I2-01)
+# ==========================================================================
+#
+# The whole point is "seen this query before?" WITHOUT persisting the raw
+# query text. hash_query is the producer; entry_to_doc stamps it from the
+# DrainContext onto every row so all rows of one invocation collide and
+# identical queries across invocations collide.
+
+
+def test_hash_query_is_the_sha256_of_the_normalized_query() -> None:
+    """The digest is exactly sha256(strip().lower()) — normalization stated."""
+    expected = hashlib.sha256("dns tunneling".encode("utf-8")).hexdigest()
+    assert hash_query("dns tunneling") == expected
+    assert len(hash_query("dns tunneling")) == 64
+
+
+def test_hash_query_normalizes_case_and_surrounding_whitespace() -> None:
+    """"DNS tunneling" and "  dns tunneling  " are the same question -> collide.
+
+    Normalization is ``.strip().lower()``: leading/trailing whitespace and case
+    are not part of the query for dedup purposes.
+    """
+    base = hash_query("dns tunneling")
+    assert hash_query("  DNS Tunneling  ") == base
+    assert hash_query("DNS TUNNELING") == base
+
+
+def test_hash_query_is_stable_same_input_same_hash() -> None:
+    assert hash_query("show me tls alerts") == hash_query("show me tls alerts")
+
+
+def test_hash_query_distinguishes_different_queries() -> None:
+    assert hash_query("dns tunneling") != hash_query("tls alerts")
+
+
+@pytest.mark.parametrize("empty", [None, "", "   ", "\t\n"])
+def test_hash_query_is_null_for_absent_or_blank_query(empty) -> None:
+    """An absent query is an explicit null — never the sha256 of "" and never a
+    sentinel. Matches the fork rule for every other unmeasured column."""
+    assert hash_query(empty) is None
+    # In particular, NOT the well-known digest of the empty string.
+    assert hash_query(empty) != hashlib.sha256(b"").hexdigest()
+
+
+def test_query_hash_is_stamped_on_the_doc_from_the_context() -> None:
+    """entry_to_doc writes ctx.query_hash into the query_hash column."""
+    qh = hash_query("dns tunneling")
+    doc = entry_to_doc(make_entry(), DrainContext(query_hash=qh))
+    assert doc["query_hash"] == qh
+    assert len(doc["query_hash"]) == 64
+
+
+def test_query_hash_is_null_when_the_context_carries_none() -> None:
+    """No query hashed (e.g. /execute) -> explicit null, not a guessed value."""
+    assert entry_to_doc(make_entry(), DrainContext())["query_hash"] is None
+    assert entry_to_doc(make_entry())["query_hash"] is None
+
+
+def test_every_row_of_one_invocation_shares_the_query_hash() -> None:
+    """The dedup contract: all rows of one graph run carry the SAME digest, so
+    "seen this query before?" counts invocations, not rows."""
+    qh = hash_query("triage the alert")
+    entries = [make_entry(tool_name=f"tool:{i}") for i in range(4)]
+    docs = project_audit_trail(entries, DrainContext(query_hash=qh))
+    assert {d["query_hash"] for d in docs} == {qh}
+
+
+def test_the_raw_query_text_never_appears_in_any_column() -> None:
+    """PII contract: only the hash survives — the raw query is in no column.
+
+    Guards against a future edit that "helpfully" stashes the raw query
+    alongside the hash. The digest is the only trace of the query that lands.
+    """
+    raw = "exfiltrate customer PII to 10.0.0.9"
+    qh = hash_query(raw)
+    doc = entry_to_doc(make_entry(params={"query": "unrelated tool arg"}),
+                       DrainContext(query_hash=qh))
+    serialized = json.dumps(doc, default=str)
+    assert raw not in serialized
+    assert raw.lower() not in serialized
+    assert qh in serialized
+
+
+# ==========================================================================
+# Write-time param redaction — reused, not re-done + the DISCLOSED hole
+# ==========================================================================
+#
+# D2 (operator, 2026-07-17): param values are redacted UPSTREAM by
+# middleware/audit.py:_redact_params before the AuditEntry is built; the drain
+# consumes already-scrubbed params and does NOT re-redact. That redactor is
+# shallow BY DESIGN, so a nested secret survives. The plan's "env-tunable
+# redaction depth" knob was dropped (there is no depth to tune) and the hole is
+# DISCLOSED here as executable knowledge instead of a sentence in a doc.
+
+
+def test_top_level_secret_is_redacted_before_it_reaches_the_fact_table() -> None:
+    """The guarantee that DOES hold: a top-level sensitive key is scrubbed
+    upstream, and the drain carries the redaction through unchanged."""
+    redacted = _redact_params({"query": "x", "api_key": "sk-super-secret"})
+    assert redacted["api_key"] == "<redacted>"
+    entry = make_entry(params=redacted)
+    carried = json.loads(entry_to_doc(entry)["params_redacted"])
+    assert carried["api_key"] == "<redacted>"
+    assert "sk-super-secret" not in entry_to_doc(entry)["params_redacted"]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "KNOWN LIMITATION (operator decision D2, 2026-07-17): "
+        "middleware/audit.py:_redact_params is shallow by design ('Only the top "
+        "level is scanned') — a secret nested one level down is NOT redacted and "
+        "reaches the fact table verbatim. There is no recursion to tune, so the "
+        "M3-I2-01 'env-tunable redaction depth' knob was dropped. "
+        "Follow-up (out of M3 scope): recursive redaction in _redact_params, "
+        "which fixes the live audit path as well as telemetry. When that lands, "
+        "this xfail flips to xpass (strict) and MUST be removed."
+    ),
+)
+def test_a_nested_secret_is_redacted_KNOWN_HOLE_pins_the_gap() -> None:
+    """Executable pin of the disclosed nested-redaction hole.
+
+    This asserts the CORRECT desired behaviour — a nested ``api_key`` should be
+    redacted. It fails today (shallow redactor), so it is marked ``xfail`` with
+    ``strict=True``: the day someone builds recursive redaction, this starts
+    passing and strict-xfail turns the XPASS into a failure, forcing this marker
+    (and the disclosure) to be revisited. The hole is thus tracked in CI, not
+    just prose.
+    """
+    nested = {"filter": {"api_key": "sk-nested-secret", "size": 10}}
+    redacted = _redact_params(nested)
+    # DESIRED: the nested secret is scrubbed. ACTUAL today: it is not (xfail).
+    assert redacted["filter"]["api_key"] == "<redacted>"
+
+
+def test_a_nested_secret_reaches_the_document_verbatim_TODAY() -> None:
+    """The flip side of the xfail, asserted as present-tense reality so the
+    disclosure is unambiguous: the nested secret DOES land in params_redacted
+    today. If recursive redaction lands, this test fails and is updated
+    alongside the xfail above — the two move together, by design.
+    """
+    nested = {"filter": {"api_key": "sk-nested-secret"}}
+    entry = make_entry(params=_redact_params(nested))
+    params_redacted = entry_to_doc(entry)["params_redacted"]
+    assert "sk-nested-secret" in params_redacted  # the disclosed hole, pinned
 
 
 def test_user_decision_is_renamed_from_the_audit_entry_field() -> None:

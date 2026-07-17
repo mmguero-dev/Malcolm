@@ -53,7 +53,11 @@ from langchain_core.messages import ToolMessage  # noqa: E402
 from project.ai import routes as routes_mod  # noqa: E402
 from project.ai.agent import tools_registry as tools_registry_mod  # noqa: E402
 from project.ai.agent.state import AuditEntry  # noqa: E402
-from project.ai.agent.telemetry_drain import DrainContext  # noqa: E402
+from project.ai.agent.telemetry_drain import (  # noqa: E402
+    DrainContext,
+    entry_to_doc,
+    hash_query,
+)
 from project.ai.routes import (  # noqa: E402
     _rate_limit_buckets,
     _set_confirm_graph_for_tests,
@@ -248,6 +252,72 @@ def test_ask_drains_the_audit_trail_with_populated_join_keys(monkeypatch):
     assert ctx.model_id == "phi4:14b-q4_K_M"
     # thread_id join key — carried on the AuditEntry rows, intact.
     assert [e.thread_id for e in call["entries"]] == ["ask-deadbeef00"]
+
+
+def _ask_and_capture_ctx(monkeypatch, query: str) -> DrainContext:
+    """Drive the real /ask route once (gate on) and return the DrainContext the
+    route handed the drain."""
+    monkeypatch.setenv("AI_AUDIT_ENABLED", "true")
+    spy = _DrainSpy()
+    monkeypatch.setattr(routes_mod, "drain_audit_trail", spy)
+    graph = _FakeGraph(audit_trail=[_entry()], trace_id=TRACE_ID)
+    app, client = _client(graph)
+    with app.test_request_context():
+        resp = client.post("/mapi/ai/v1/ask", json={"query": query})
+    assert resp.status_code == 200, resp.get_json()
+    assert len(spy.calls) == 1, "the /ask route did not reach the drain"
+    return spy.calls[0]["ctx"]
+
+
+def test_ask_drains_a_populated_stable_query_hash(monkeypatch):
+    """⭐ THE query_hash wiring test: drive the real /ask route and assert the
+    drained context carries a populated, stable, correct ``query_hash``.
+
+    Mutation guard: delete ``query_hash=hash_query(query)`` from
+    ``_drain_telemetry`` (or the stamp in ``entry_to_doc``) and this fails —
+    the hash goes null and the equality assertions break. A wired-but-null
+    ``query_hash`` is the same defect species this whole module exists to catch
+    (cf. the ``74c2f3ef`` empty-join-key incident).
+    """
+    ctx = _ask_and_capture_ctx(monkeypatch, "show me dns tunneling")
+
+    # Populated, and exactly the sha256 of the normalized query — not empty,
+    # not a guess.
+    assert ctx.query_hash == hash_query("show me dns tunneling")
+    assert ctx.query_hash is not None
+    assert len(ctx.query_hash) == 64
+
+    # End-to-end: the populated hash reaches the DOC the drain would ship.
+    doc = entry_to_doc(_entry(), ctx)
+    assert doc["query_hash"] == ctx.query_hash
+    # And the raw USER QUERY string is nowhere in the shipped document — only
+    # its hash rode along. (The doc's params_redacted is the _entry() fixture's
+    # tool args, which are unrelated to the /ask query text.)
+    assert "show me dns tunneling" not in json.dumps(doc, default=str)
+
+
+def test_ask_query_hash_is_stable_across_identical_queries(monkeypatch):
+    """Same query on two requests -> identical hash (dedup works across runs)."""
+    a = _ask_and_capture_ctx(monkeypatch, "list beacons")
+    b = _ask_and_capture_ctx(monkeypatch, "list beacons")
+    assert a.query_hash == b.query_hash
+    assert a.query_hash is not None
+
+
+def test_ask_query_hash_differs_for_different_queries(monkeypatch):
+    """Different queries -> different hashes (no false-positive dedup)."""
+    a = _ask_and_capture_ctx(monkeypatch, "list beacons")
+    b = _ask_and_capture_ctx(monkeypatch, "show dns tunneling")
+    assert a.query_hash != b.query_hash
+
+
+def test_ask_hashes_the_post_slash_rewrite_form(monkeypatch):
+    """A ``/command arg`` query is rewritten to ``arg`` before the graph runs
+    (routes.py:265-268); query_hash keys on THAT (what the agent processed),
+    so ``/dns show tunneling`` and a bare ``show tunneling`` collide."""
+    slashed = _ask_and_capture_ctx(monkeypatch, "/dns show tunneling")
+    bare = _ask_and_capture_ctx(monkeypatch, "show tunneling")
+    assert slashed.query_hash == bare.query_hash == hash_query("show tunneling")
 
 
 def test_ask_survives_a_drain_that_raises(monkeypatch):

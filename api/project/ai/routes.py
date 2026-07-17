@@ -27,7 +27,7 @@ from flask import Blueprint, current_app, jsonify, request
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from .agent.state import AgentState, WorkflowContext
-from .agent.telemetry_drain import DrainContext, drain_audit_trail
+from .agent.telemetry_drain import DrainContext, drain_audit_trail, hash_query
 from .connections import AI_EXECUTE_ENABLED
 from .field_mappings import (
     ecs_filters_to_arkime_expression,
@@ -142,13 +142,34 @@ def _last_trace_id(graph) -> str | None:
     return None
 
 
-def _drain_telemetry(graph, audit_trail, *, surface: str, model_used: str = "") -> None:
+def _drain_telemetry(
+    graph, audit_trail, *, surface: str, model_used: str = "", query: str = ""
+) -> None:
     """Graph-end producer drain: project ``state.audit_trail`` into telemetry.
 
     This is the caller M3-I1-03's ``agent/telemetry_drain.py`` shipped without
     (issue M3-I1-06). It runs after a graph invoke, off the response's critical
     correctness path, and carries the invocation's ``traceId`` join key so the
     telemetry rows join back to ``malcolm_ai_traces-*``.
+
+    ``query_hash`` (M3-I2-01)
+    -------------------------
+
+    The raw user ``query`` is hashed once here via
+    :func:`~project.ai.agent.telemetry_drain.hash_query` (sha256 of the
+    ``.strip().lower()``-normalized text) and threaded onto the ``DrainContext``
+    so **every** row of this invocation carries the same digest — the PII-safe
+    key the M3-I2-04 introspection tool dedups on ("seen this query before?").
+    **The raw query text is never persisted**; only the hash lands. Callers with
+    no natural-language query (``/execute``) pass none, and ``query_hash`` is a
+    clean null for those rows rather than a hash of a synthetic string.
+
+    ⚠️ Sensitive **param** values are redacted UPSTREAM — the ``AuditEntry``'s
+    ``params`` are already scrubbed by ``middleware/audit.py:_redact_params``
+    before they reach the drain, which does not (and must not) re-redact. That
+    redactor is shallow by design, so a secret nested one level down is a known,
+    disclosed hole (operator decision D2); see the drain's ``_params_redacted``
+    docstring and the strict-``xfail`` pin in ``test_telemetry_drain.py``.
 
     Two hard contracts:
 
@@ -172,6 +193,7 @@ def _drain_telemetry(graph, audit_trail, *, surface: str, model_used: str = "") 
             model_id=model_used or None,
             surface=surface,
             trace_id=_last_trace_id(graph),
+            query_hash=hash_query(query),
         )
         _run_async(drain_audit_trail(entries, ctx))
     except Exception:  # noqa: BLE001 — telemetry must never break the request
@@ -365,8 +387,18 @@ def ask_route():
     # the graph end for the router/safety/tool_selector rows it accumulated —
     # deferring to a resume that (for non-destructive /ask) never comes would
     # drop them. Gated + best-effort inside the helper; never fails the request.
+    #
+    # M3-I2-01: ``query`` here is the POST-slash-rewrite form (a leading
+    # ``/command`` prefix was stripped at :265-268, so ``query`` is exactly the
+    # HumanMessage content the graph processed). We hash THAT, not the original,
+    # so ``query_hash`` keys on what the agent actually acted on and a bare
+    # slash-command that rewrote to "" hashes to a clean null.
     _drain_telemetry(
-        graph, final_values.get("audit_trail"), surface="ask", model_used=model_used
+        graph,
+        final_values.get("audit_trail"),
+        surface="ask",
+        model_used=model_used,
+        query=query,
     )
 
     # Pause envelope: present on every branch when the destructive
@@ -697,7 +729,11 @@ def workflow_route():
     # destructive-pause branch returned above and hands its thread off to
     # /confirm (which does not re-drain — see the module note) so a thread is
     # drained exactly once.
-    _drain_telemetry(graph, audit_trail, surface="workflow", model_used=model_used)
+    # M3-I2-01: ``query`` is the workflow's natural-language description
+    # (no slash rewrite on this surface); hash it for query_hash dedup.
+    _drain_telemetry(
+        graph, audit_trail, surface="workflow", model_used=model_used, query=query
+    )
 
     return jsonify({
         "success": success,
@@ -1025,6 +1061,10 @@ def execute_route():
     # M3-I1-06: graph-end drain on the /execute completion path (the resume
     # loop above drove the graph past the static interrupt to termination). The
     # destructive-pause branch returned earlier and defers to /confirm.
+    # M3-I2-01: no ``query=`` — /execute names a tool + params directly and has
+    # NO natural-language query (its HumanMessage is a synthetic "Execute tool
+    # ..." string). Hashing that synthetic string would be a meaningless dedup
+    # key, so query_hash is a clean null for /execute rows.
     _drain_telemetry(
         graph,
         snapshot.values.get("audit_trail") if snapshot is not None else None,
