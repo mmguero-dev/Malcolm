@@ -35,6 +35,61 @@ This iteration realizes proposal `prop-dspy-route-0709/P2.1` (T4, known-defect r
 
 - **Iteration 1** (recommended, non-hard) — the eval harness lets the `safety_disabled` fix be regression-checked against the corpus; the T4 regression/guard tests themselves are hermetic (stub the LLM) and do not hard-depend on the corpus.
 - **OQ-003 (telemetry index coupling)** blocks `M1-I3-04` and `M1-I3-05`. Per OQ-003's own context, the index decision (shared A2-aligned vs isolated) must be fixed before the first telemetry document lands. Resolve or record a risk-acceptance override before those two issues land data.
+  - ⚠️ **STALE — OQ-003 was RESOLVED 2026-07-09 (rcooley, Option C).** It now lives in
+    `open-questions/resolved/OQ-003-telemetry-index-coupling.md` (`status: resolved`), but this bullet,
+    both issues' `Blocked by:` fields, and `M1-I3-04`'s `blocked` label were never updated. The
+    bidirectional link rotted on resolution. See the boundary note below for what the resolution says.
+- **🤝 CROSS-INITIATIVE BOUNDARY (2026-07-17) — the `malcolm_ai_telemetry-*` fact table. BINDING ON dspy M1-I3-04 / M1-I3-05 (T6).**
+  Recorded by the sibling `prop-grounding-0709` session (M3-I1-04) and **verified in-pass against the files
+  cited below**. This is a boundary and an **unresolved conflict**, deliberately **not** an agreement: the
+  grounding side owns the index; every choice below that is T6's to make is left to whoever executes T6.
+  - **The name is `malcolm_ai_telemetry-*` — UNDERSCORE.** The naming half of OQ-003 resolved to the
+    repo-wide `snake_case-suffix` convention (`arkime_sessions3-*`, shipped `malcolm_ai_audit/traces/checkpoints`).
+    **Your own resolved OQ-003 already records this** ("superseding the hyphenated `malcolm-ai-telemetry-*`
+    spelling"), and roadmap A2 carries the marker at source
+    (`docs/ai-integration/proposals/2026-06-10-post-cutover-roadmap-exec-summary.md:54-59`). But the hyphen
+    still stands in **two places that bind you**: the proposal's T6 section
+    (`dspy-optimized-routing-07-09-2026.md:255`, quoting A2's superseded spelling — left in place because
+    that proposal is `Status: Stable`) and **`M1-I3-04`'s own description in this file (`:73`)**. Do not take
+    the hyphen from either.
+  - **⚠️ Per your own OQ-003, you are NOT a co-producer of this index — and "co-producer" is not your word.**
+    OQ-003 resolved to **Option C: isolated `malcolm_ai_routing-*` now, alias toward `malcolm_ai_telemetry-*`
+    later**. The grounding proposal nevertheless calls T6 a "co-producer" of the telemetry index
+    (`grounding-telemetry-fitness-07-09-2026.md:160`, `:389`) — that term appears **only** in the grounding
+    tree; the role was assigned to T6, never accepted here. **The two documents disagree, and the grounding
+    side is the one that is out of date.** Reconcile before landing data; the call is yours, not ours.
+  - **The authoritative schema is the file, not a field list** (a copied list rots; the file is source of truth):
+    **`api/project/ai/agent/checkpoint/malcolm_ai_telemetry_index_template.json`** — landed by grounding
+    `M3-I1-01` (`20a0658a`). `dynamic: strict`, **19 mapped fields**, `template.mappings._meta.mapping_version: 1`.
+    If you align, align to that file at its then-current `mapping_version`.
+  - **⚠️ The mechanism conflict (unresolved — yours to settle).** T6 is specced to emit *"into the existing
+    OTel→OpenSearch path (`api/project/ai/agent/tracing.py`)"* (`dspy-optimized-routing-07-09-2026.md:251-256`;
+    restated by `M1-I3-05`). But grounding **P5.1 explicitly forbids extending `traces`** — it is
+    OTel/Data-Prepper-locked `dynamic: true` (`agent/checkpoint/traces_index_template.json:14`, verified) —
+    *"**Do not extend** `traces` … or `checkpoints`"* (`grounding-telemetry-fitness-07-09-2026.md:375-376`).
+    **T6 cannot both emit via OTel spans into `traces` and land rows in `malcolm_ai_telemetry-*`.** Those are
+    different indices with incompatible mappings, and no writer helper reconciles them — which is why the
+    shared writer helper grounding once planned for this seam **was cancelled rather than built** (operator
+    decision D4, 2026-07-17): it would have been machinery for a mechanism the owning proposal forbids.
+    Pick one. **Ordering constraint if you want your rows in the fact table: write *directly* to the telemetry
+    index** (as the grounding drain does, `M3-I1-03`) — an OTel span routed through `tracing.py` lands in
+    `malcolm_ai_traces-*` and will never appear in `malcolm_ai_telemetry-*`. An `malcolm_ai_routing-*` alias
+    (your Option C) is a **read**-side merge only; it does not make a span into a fact-table row.
+  - **✅ `route_confidence` is yours to claim — it is mapped and has NO producer.** The template maps
+    `route_confidence` (`float`, nullable) but **nothing in the repo writes it**: `grep` over `*.py`/`*.yml`/`*.yaml`
+    outside tests → **0 hits** (re-verified 2026-07-17). It is *not* part of grounding's OQ-007 mirror —
+    `corpus_fitness_tier_emit.TierAttributionDoc` implements the tier **triple**, not a quartet. **If T6 emits
+    `event_type: route`, T6 is this column's natural first producer**, and the column was mapped-and-disclosed
+    precisely to leave it a home. Standing rule on this index: an unmeasured value is emitted as **`null`/absent
+    + an explicit status — never `0.0`**, which would read as a measurement.
+  - **⚠️ `dynamic: strict` rejects an unmapped column — but only if you actually send it.** The house projection
+    idiom silently drops instead of failing: `cell_to_doc` (`api/project/ai/tests/eval/matrix_runner.py:446-459`)
+    builds `{k: v for k, v in cell.items() if k in mapped and v is not None}` **before** the bulk request, so an
+    unmapped key never reaches OpenSearch and strict never fires. Note `and v is not None` **also drops
+    null-valued *mapped* fields** — i.e. that idiom would silently erase exactly the nullable `route_confidence`
+    you would be producing. (`matrix_runner.py:228-229` comments that strict "fails loudly"; **that comment is
+    false** — the correct description is at `:274-281`.) If you copy the projection, copy a `CI_COLUMNS`-style
+    pinning test with it.
 
 ## Issues
 

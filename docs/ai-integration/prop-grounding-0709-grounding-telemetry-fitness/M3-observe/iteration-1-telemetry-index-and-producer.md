@@ -169,6 +169,43 @@ mechanical anchor-check is **necessary but not sufficient** — it verifies that
   evaporate; (b) **fix the hyphenated `malcolm-ai-telemetry-*` at its source** (`:255`) to the
   resolved underscore name — that is the rename OQ-003 exists to prevent, and it is one character.
   `M3-I1-04` already `Blocks: none`, so this de-scoping costs the DAG nothing.
+
+  > **⚠️ EXECUTION FINDING (2026-07-17, M3-I1-04) — D4's clause (b) was itself built on a false
+  > premise, and was NOT executed as written. Two corrections:**
+  >
+  > **(i) The sibling's OQ-003 is RESOLVED, and it resolved AGAINST us — T6 is not a co-producer
+  > of this index at all.** `prop-dspy-route-0709-dspy-optimized-routing/open-questions/resolved/OQ-003-telemetry-index-coupling.md`
+  > (`status: resolved`, decided **2026-07-09 by rcooley**, Phase 7) chose **Option C — isolated
+  > `malcolm_ai_routing-*` now, alias toward `malcolm_ai_telemetry-*` later**, explicitly rejecting
+  > Option A (shared/A2-aligned). So T6 does **not** write into `malcolm_ai_telemetry-*`; it writes
+  > its own index and aliases later. **Our proposal's cross-cutting row calling T6 a "co-producer"
+  > of this index (`grounding-telemetry-fitness-07-09-2026.md:160`, `:389`) contradicts an
+  > operator-resolved OQ that predates it by zero days — and *we* are the stale side.** This is the
+  > 4th false premise under `M3-I1-04` and the deepest: the whole "shared writer helper so both
+  > producers write one index" framing was answered *no* on 2026-07-09, before M3 was planned.
+  > D4 cancelled the helper for the right reason (the OTel/`traces` conflict) but arrived at it via
+  > the wrong route; OQ-003 alone was already dispositive. **Do not re-raise the helper.**
+  >
+  > **(ii) The `:255` hyphen fix was NOT applied — "it is one character" is false.** Per resolved
+  > OQ-003, T6's target index is **`malcolm_ai_routing-*`**, not `malcolm_ai_telemetry-*`. Rewriting
+  > `:255` to the underscore telemetry name would have written a *newly false* sentence into a
+  > `Status: Stable` proposal — encoding Option A, the option OQ-003 rejected. Additionally:
+  > `dspy-optimized-routing-07-09-2026.md` is **`Status: Stable` / `Stabilized: 2026-07-09`**, and
+  > this initiative already committed **in writing** not to edit it — `proposals/prop-grounding-0709/supersession-patches.md:121-130`:
+  > *"No edit is pushed onto the stable sibling from this session; recorded here for the sibling's
+  > owner to reconcile at a stable point (SOP supersession-of-stable-sibling guidance)."* The house
+  > pattern for a superseded spelling is **mark, don't rewrite** — proven by roadmap A2 itself, where
+  > Patch 2's marker (`2026-06-10-post-cutover-roadmap-exec-summary.md:54-59`) says *"the hyphenated
+  > spelling below is superseded"* and the hyphen at `:61` is **deliberately left standing**. Even the
+  > DRAFT roadmap was not body-edited. **Every remaining `malcolm-ai-telemetry` hit repo-wide is a
+  > deliberate quotation of the superseded spelling** (audit reports, research notes, resolved OQ-003's
+  > own supersession sentence, and `tests/test_telemetry_index_template.py:33,118` which documents the
+  > sibling's spelling on purpose) — a blanket `grep`-and-replace would have destroyed meaning, not
+  > fixed a rename. The correction is already landed at the true source (roadmap A2, the origin of the
+  > hyphen; `:255` merely *quotes* A2) and is already acknowledged in the sibling's own resolved OQ-003.
+  > **Where the hyphen is live, normative, and binding — `M1-I3-04`'s description at
+  > `…/M1-measure/iteration-3-hardening-and-telemetry.md:73` — it is flagged in the boundary note
+  > rather than silently rewritten, because fixing the character there would encode Option A too.**
 - **D-route_confidence — map nullable + disclose** (see false premise 2). Consistent with the
   initiative's standing rule: *an unmeasured value must be `None` + an explicit status, never `0.0`,
   never a silently-absent key.*
