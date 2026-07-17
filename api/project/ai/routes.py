@@ -27,6 +27,7 @@ from flask import Blueprint, current_app, jsonify, request
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from .agent.state import AgentState, WorkflowContext
+from .agent.telemetry_drain import DrainContext, drain_audit_trail
 from .connections import AI_EXECUTE_ENABLED
 from .field_mappings import (
     ecs_filters_to_arkime_expression,
@@ -103,6 +104,78 @@ def _run_async(coro):
             return future.result(timeout=120)
     else:
         return asyncio.run(coro)
+
+
+def _telemetry_enabled() -> bool:
+    """True iff the audit/telemetry enablement gate is on.
+
+    Reuses the same ``AI_AUDIT_ENABLED`` env the ``/execute`` audit log
+    already reads (``routes.py`` above), read at request time so ops/tests
+    can flip it without a restart. There is no separate telemetry gate:
+    the graph-end drain is the deferred half of the same audit write, so it
+    rides the same switch (M3-I1-06).
+    """
+    return os.environ.get("AI_AUDIT_ENABLED", "false").lower() in ("true", "1", "yes")
+
+
+def _last_trace_id(graph) -> str | None:
+    """Read the invocation's ``traceId`` off the graph's bound tracing callback.
+
+    ``_get_confirm_graph`` bakes a :class:`LangGraphSpanCallbackHandler`
+    (M1-I2-05) into the compiled graph via ``.with_config({"callbacks": [...]})``.
+    That handler holds ``last_trace_id`` — the hex id of the most recent
+    invoke's spans — which is the join key into ``malcolm_ai_traces-*``. The
+    drain's documented wiring recipe reads it off a local ``handler``; in this
+    module the handler is not a local, it lives in the graph's bound
+    RunnableConfig, so pull it back out of there. Duck-typed on the attribute
+    (not the class) to avoid importing the OpenTelemetry-heavy ``tracing``
+    module at route import time. Returns ``None`` when tracing is disabled or
+    no such callback is installed — an unset join key is a null, never a guess.
+    """
+    config = getattr(graph, "config", None)
+    if not isinstance(config, dict):
+        return None
+    for cb in config.get("callbacks") or []:
+        trace_id = getattr(cb, "last_trace_id", None)
+        if trace_id:
+            return str(trace_id)
+    return None
+
+
+def _drain_telemetry(graph, audit_trail, *, surface: str, model_used: str = "") -> None:
+    """Graph-end producer drain: project ``state.audit_trail`` into telemetry.
+
+    This is the caller M3-I1-03's ``agent/telemetry_drain.py`` shipped without
+    (issue M3-I1-06). It runs after a graph invoke, off the response's critical
+    correctness path, and carries the invocation's ``traceId`` join key so the
+    telemetry rows join back to ``malcolm_ai_traces-*``.
+
+    Two hard contracts:
+
+    * **Gated** by :func:`_telemetry_enabled` (``AI_AUDIT_ENABLED``) — off by
+      default, so the default request path pays nothing and existing behaviour
+      is unchanged (non-breaking).
+    * **Never fails the request.** Telemetry describing a graph run must never
+      be able to break the graph run. OQ-006 accepts telemetry degrading with
+      the cluster for introspection *reads*; it does not license a failed index
+      write 500-ing ``/ask``. Every exception here — including any raised by the
+      drain itself, which is best-effort but is belt-and-braces wrapped anyway —
+      is swallowed and logged, never propagated.
+    """
+    if not _telemetry_enabled():
+        return
+    try:
+        entries = audit_trail or []
+        if not entries:
+            return
+        ctx = DrainContext(
+            model_id=model_used or None,
+            surface=surface,
+            trace_id=_last_trace_id(graph),
+        )
+        _run_async(drain_audit_trail(entries, ctx))
+    except Exception:  # noqa: BLE001 — telemetry must never break the request
+        logger.exception("telemetry drain failed at graph end; request unaffected")
 
 
 @ai_bp.route("/status", methods=["GET"])
@@ -285,6 +358,16 @@ def ask_route():
         model_used = getattr(attempt, "model_id", "")
         if model_used:
             break
+
+    # M3-I1-06: drain the accumulated audit trail into malcolm_ai_telemetry-*.
+    # Unconditional (not gated on the pause): /ask deliberately abandons the
+    # thread at the static tool_executor interrupt, so this single invoke IS
+    # the graph end for the router/safety/tool_selector rows it accumulated —
+    # deferring to a resume that (for non-destructive /ask) never comes would
+    # drop them. Gated + best-effort inside the helper; never fails the request.
+    _drain_telemetry(
+        graph, final_values.get("audit_trail"), surface="ask", model_used=model_used
+    )
 
     # Pause envelope: present on every branch when the destructive
     # interrupt fired so the client can route to /confirm with thread_id.
@@ -610,6 +693,12 @@ def workflow_route():
         if model_used:
             break
 
+    # M3-I1-06: graph-end drain on the synchronous-completion path. The
+    # destructive-pause branch returned above and hands its thread off to
+    # /confirm (which does not re-drain — see the module note) so a thread is
+    # drained exactly once.
+    _drain_telemetry(graph, audit_trail, surface="workflow", model_used=model_used)
+
     return jsonify({
         "success": success,
         "answer": (investigation_dump.get("summary") or "") if isinstance(investigation_dump, dict) else "",
@@ -933,6 +1022,15 @@ def execute_route():
     else:
         tool_data = raw
 
+    # M3-I1-06: graph-end drain on the /execute completion path (the resume
+    # loop above drove the graph past the static interrupt to termination). The
+    # destructive-pause branch returned earlier and defers to /confirm.
+    _drain_telemetry(
+        graph,
+        snapshot.values.get("audit_trail") if snapshot is not None else None,
+        surface="execute",
+    )
+
     is_error = isinstance(tool_data, dict) and "error" in tool_data
     return jsonify({
         "tool": tool,
@@ -1212,6 +1310,14 @@ def confirm_route():
     except Exception as e:
         logger.exception("/confirm graph resume failed for thread_id=%s", thread_id)
         return jsonify({"error": str(e), "thread_id": thread_id}), 500
+
+    # M3-I1-06 note: /confirm is deliberately NOT telemetry-drained. It
+    # resumes a thread that /ask or /workflow already drained once, and the
+    # drain ships the WHOLE cumulative audit_trail (append-reducer) with
+    # auto-generated ids — re-draining here would re-emit those pre-pause rows
+    # as duplicate telemetry events. Draining a thread exactly once, at its
+    # starter, is the correct policy; the small cost is that a destructive
+    # tool's post-resume row is not telemetered, which is a follow-up's to own.
 
     # Serialise the post-resume state into a JSON-safe envelope. The
     # AgentState pydantic model knows how to round-trip itself; we just
