@@ -174,6 +174,45 @@ retention to session-data retention (different budgets). Numeric-env precedent f
   (query the saved object back) — the `.updated_at` gate (D3) silently skips stale bundles, so an exit-0
   import is not evidence.
 
+## Round-1 execution outcomes (2026-07-17) — all disjoint, merged, 0 collisions
+
+- **`M3-I2-01` → `c661960f`.** `hash_query()` (sha256 of `.strip().lower()` raw query) + `DrainContext.query_hash`
+  threaded from `routes.py` `_drain_telemetry` at all 3 callsites; `entry_to_doc` stamps it (was `None`).
+  **Raw query text is NEVER persisted — only the 64-char digest.** Stamped on every row of an invocation so
+  identical queries collide (the M3-I2-04 dedup key). `/execute` (no NL query) → null; `/help`-style empty
+  → clean null, never `sha256("")`. **Mutation-verified via the real `/ask` route** (null the hash → 3
+  wiring tests fail). **D2 honoured:** no depth knob added, `_redact_params` untouched; the nested-secret
+  hole is pinned as a **strict `xfail`** (`test_a_nested_secret_is_redacted_KNOWN_HOLE`) that flips to a
+  failure the day recursive redaction lands, + a present-tense test proving the verbatim leak today; the
+  follow-up is named in the docstrings. Corrected a now-false docstring claiming "M3-I2-01 owns
+  redaction-depth tunability."
+- **`M3-I2-02` → `307117d4`.** `malcolm_ai_telemetry_ism_policy.json` (rollover→delete) +
+  `_put_telemetry_ism_policy` wired in `main()`. **Retention env `AI_TELEMETRY_RETENTION_DAYS` default 90**
+  (rendered `90d`, band 30–90; non-numeric raises loudly). **⭐ The subtle correctness catch:** the ISM
+  `rollover` action needs `index.plugins.index_state_management.rollover_alias`, injected into the
+  **template PUT body** (not just `-000001`) so every rolled `-00000N` carries it — otherwise the *second*
+  rollover stalls on "Missing rollover_alias index setting." Dual attach (`ism_template` for future rolled
+  indices + explicit `add_policy` on the pre-existing `-000001`), both idempotent. **Mutation-verified**
+  (`main()` wiring deleted → `test_main_registers_the_ism_policy` fails). **Required cross-file touch,
+  disclosed:** taught `test_telemetry_index_bootstrap.py`'s fake client a `client.plugins` surface (a real
+  client always has it) — the alternative (a graceful-degrade branch) would be the exact "seam injected
+  under test, never exercised" anti-pattern, correctly rejected. Merge-safe (no parallel worktree touches
+  that file).
+- **`M3-I2-03` → `bbc7913b`.** `dashboards/dashboards/malcolm-ai-telemetry-operator.json` (old-style
+  `{"objects":[...]}`, 7 objects: index-pattern + dashboard + 5 viz) via a Python **generator** that
+  derives the index-pattern field list **from the M3-I1-01 template** so it can't drift, + a 12-test
+  hermetic guard. **Every panel field confirmed present in the mapping** (guard proven non-vacuous —
+  inject an unmapped field → caught). Fixed object ids (re-import overwrites in place, per the
+  `benchmark_dashboards.py:45-47` convention); index-pattern title `malcolm_ai_telemetry-*` (underscore
+  regression guard), `timeFieldName:@timestamp`. **D3 caveats baked in:** the `UPDATED_AT` constant carries
+  a fresh valid timestamp (defeats the `.updated_at` silent-skip) and MUST be bumped on any change (drift
+  test pins committed==generated); the bundle needs a **dashboards-helper image rebuild** to take effect
+  (Phase 3). Note: the issue prose's "ndjson bundle" wording is loose — on-disk is old-style JSON,
+  converted to ndjson at runtime by `shared-object-creation.sh:225`.
+
+**R1 gate: `api/project/ai/tests/` = 1499 passed / 18 skipped / 1 xfailed** (production-pinned venv, skip 18;
+the xfail is M3-I2-01's pinned nested-redaction hole). All three compose cleanly.
+
 ## Issues
 
 ### M3-I2-01: Query hashing + write-time redaction at the drain boundary
