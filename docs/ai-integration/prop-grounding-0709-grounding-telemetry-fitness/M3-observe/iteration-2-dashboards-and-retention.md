@@ -121,6 +121,59 @@ this plan clean.)
   `:216` detects it and `:225` converts to ndjson at runtime; the real discovery glob is `:594`
   (`find ... -name "*.ndjson"`).
 
+## Kickoff — inherited from M3-I1 (built + merged 2026-07-17, integration tip `0041e4a8`)
+
+M3-I1 is DONE (1443/18 gate PASS). M3-I2 sits directly on it. The abstract citations in the issue
+prose below now have **concrete, verified anchors in shipped code** — grounded in-pass 2026-07-17.
+Consume these; do not rebuild.
+
+- **`agent/telemetry_drain.py`** (M3-I1-03/06) — the drain M3-I2-01 wraps:
+  - **`entry_to_doc(entry, ctx)` (`:302`) already sets `"query_hash": None` (`:370`)** — M3-I2-01's job
+    is to *populate* it, nothing structural to add. `query_hash` is already in `DRAIN_COLUMNS` (`:163`)
+    and **already mapped `keyword`** in the template (`malcolm_ai_telemetry_index_template.json:49`).
+  - `params_redacted` is already produced (`_params_redacted`, `:280`) from the **already-redacted**
+    `entry.params` (upstream `middleware/audit.py:_redact_params`). So M3-I2-01 does **not** re-redact
+    params — that path is done. Its redaction work is the **query-text** side (below) + the D2 disclosure.
+  - `DrainContext` (`:195`) is the per-invocation carrier (`event_type`/`model_id`/`surface`/`trace_id`,
+    all default `None`). **The raw query is NOT on `AuditEntry`** (it's the user's route input), so
+    `query_hash` must be threaded via `DrainContext` and stamped on **every** doc of the invocation
+    (so "seen this query before?" dedups across all rows). `telemetry_alias()`/`TELEMETRY_INDEX_PREFIX_ENV`
+    /`DEFAULT_TELEMETRY_PREFIX` (`:185-191`) are the alias surface.
+- **`routes.py`** (M3-I1-06) — `_drain_telemetry(graph, audit_trail, *, surface, model_used)` (`:145`)
+  builds the `DrainContext` (`:171`) and is called from `/ask`,`/workflow`,`/execute`. **The raw query
+  is in scope at each callsite** (`query` at `:255` in `ask_route`, `:610` in `workflow_route`). M3-I2-01
+  threads it into `_drain_telemetry` → hashes it → `DrainContext.query_hash`. (M3-I2-01 owns BOTH
+  `telemetry_drain.py` and `routes.py` — no other I2 issue touches them.)
+- **`bootstrap.py`** (M3-I1-02) — `_ensure_telemetry_index` (`:185`) creates `-000001` with an
+  **`is_write_index: true` alias** (`:222`); registered in `main()` (`:276-277`) behind
+  `AI_TELEMETRY_INDEX_PREFIX`. **This is the alias M3-I2-02's ISM policy attaches to.** M3-I2-02 adds a
+  `_put_telemetry_ism_policy` + wires it in `main()` next to the template registration.
+- **The template schema** (M3-I1-01, 19 fields, `dynamic:strict`) is what M3-I2-03/04 dashboards render.
+  It is the source of truth; do not copy the field list into a dashboard saved-object comment.
+
+### ISM precedent M3-I2-02 must study (verified 2026-07-17)
+The plan cited `docs/index-management.md` for "no ISM anywhere" — **that doc never mentions AI indices
+and is misleading** (false premise 2 above). The REAL precedent: **Malcolm already ships a working ISM
+path for Arkime** — `arkime/scripts/initarkime.sh:66-73` (`INDEX_MANAGEMENT_ENABLED` → `db.pl ... ism
+<optimization_period> <retention_time> ...`), with `config/arkime.env.example:24-36`
+(`INDEX_MANAGEMENT_RETENTION_TIME=90d` — the **top of this plan's 30–90d band**). M3-I2-02 is net-new for
+**AI** indices but NOT precedent-free. **Env naming (D-env-naming): `AI_TELEMETRY_*`** (the drain/bootstrap
+convention) — do **not** overload Arkime's deployment-level `INDEX_MANAGEMENT_*`, which would couple AI
+retention to session-data retention (different budgets). Numeric-env precedent for the retention window:
+`routes.py:AI_EXECUTE_RATE_LIMIT` via `int(os.environ.get(...))`.
+
+### Round plan (M3-I1 all done ⇒ every I2 issue's M3-I1 deps are satisfied)
+- **R1 = `01 ∥ 02 ∥ 03`** — disjoint files: `01`→`telemetry_drain.py`+`routes.py`; `02`→`bootstrap.py`+
+  new ISM JSON; `03`→`dashboards/dashboards/*.json`(+its test). No collisions.
+- **R2 = `04`** (introspection dashboard + retrieval `@tool`) — **Blocked by `01`** (needs `query_hash`).
+  ⚠️ Adds a direct `@tool` → **bumps the tool-count invariant 18→19** (`test_tools.py` `_DIRECT_TOOL_NAMES`
+  assertion + register in `_DIRECT_TOOL_MIN_ARGS`, the M1-I2-05 pattern) — bake this into its prompt.
+- **R3 = `05`** (acceptance gate) — **Blocked by `01,02,03,04`**. ⚠️ D2 **voids** its "non-default
+  redaction depth" clause (no depth knob exists); replace with top-level-redaction + hashing assertions
+  **plus an xfail pinning the nested-value gap**. Also assert the dashboard bundle **actually landed**
+  (query the saved object back) — the `.updated_at` gate (D3) silently skips stale bundles, so an exit-0
+  import is not evidence.
+
 ## Issues
 
 ### M3-I2-01: Query hashing + write-time redaction at the drain boundary
