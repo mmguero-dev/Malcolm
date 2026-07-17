@@ -118,7 +118,77 @@ the concrete upstream ref is newly known).
 
 ---
 
-## Confirmation (informational — no edit to a stable sibling)
+## Patch 6: T6 is NOT a co-producer of `malcolm_ai_telemetry-*`; convergence explicitly deferred past this A2 landing (execution correction, 2026-07-17)
+
+**Affected file**: `docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md`
+(this proposal). Also **supersedes the "Confirmation (informational)" note below** in this
+ledger, whose "the sibling's T6 producer aligns to it" is the same error.
+
+**Surfaced by**: the `M3-I1` (telemetry-index-and-producer) execution kickoff pre-flight
+(2026-07-17). Verified in-pass against the sibling's resolved OQ-003.
+
+**What's wrong**: three places frame `prop-dspy-route-0709/T6` as a **co-producer of
+`malcolm_ai_telemetry-*`**:
+- cross-cutting integration table (`:160`): producers = "`prop-grounding-0709/P5` (owner);
+  `prop-dspy-route-0709/T6` (co-producer)";
+- P5.2 (`:388-389`): "`prop-dspy-route-0709/T6` is a co-producer that aligns to this index";
+- P5.2 deliverable (`:406`): "Producer drain … ; **T6 alignment confirmed**".
+
+This is **contradicted by the sibling's RESOLVED OQ-003** (decider rcooley, 2026-07-09,
+Phase 7 — `prop-dspy-route-0709-dspy-optimized-routing/open-questions/resolved/OQ-003-telemetry-index-coupling.md`):
+**Option C — routing telemetry lands in a dedicated, isolated `malcolm_ai_routing-*` index**,
+aliasing toward `malcolm_ai_telemetry-*` only "when A2 lands." T6 is therefore **not a producer
+of this index**; "co-producer" appears **only** in this tree and was never accepted by the
+sibling. (NB the Confirmation note below also calls the sibling's OQ-003 "open" — it is
+`resolved`.)
+
+**Correction**:
+1. The sole producer of `malcolm_ai_telemetry-*` is **`prop-grounding-0709/P5`** (the audit
+   drain, `M3-I1-03` → `agent/telemetry_drain.py`). `prop-dspy-route-0709/T6` produces the
+   **separate** `malcolm_ai_routing-*` index per its own resolved OQ-003.
+2. The two indices share **only the underscore naming** (agreed, mutually credited — the
+   sibling's OQ-003 credits `prop-grounding-0709/P5.1` as the naming owner). They do **not**
+   share a writer, a field mapping, or an index at ship time.
+3. The P5.2 "T6 alignment confirmed" deliverable is reduced to **naming alignment only**,
+   realized by the boundary note `M3-I1-04` landed in the sibling's tree
+   (`prop-dspy-route-0709-dspy-optimized-routing/M1-measure/iteration-3-hardening-and-telemetry.md`),
+   **not** by any shared producer. The shared writer helper P5.2 implied was **cancelled, not
+   built** (operator decision D4, 2026-07-17): it would have been machinery for a mechanism
+   (T6 emits via OTel spans through `tracing.py`) that P5.1 **forbids** (`traces` is
+   OTel/Data-Prepper-locked `dynamic:true`, do-not-extend).
+
+**Convergence trigger explicitly RE-SET (option 3, rcooley 2026-07-17)**: the sibling's OQ-003
+deferred the `malcolm_ai_routing-*` → `malcolm_ai_telemetry-*` alias to *"when A2 lands."*
+**A2 (this proposal's P5 / milestone M3) is landing now, and convergence is deliberately NOT
+performed as part of it.** M3 stands up `malcolm_ai_telemetry-*` + its own audit drain only; it
+does **not** touch `malcolm_ai_routing-*` and creates **no** cross-index alias. The trigger is
+re-set to a named future point: convergence happens only when **both** (a) T6 is executed and
+emitting to `malcolm_ai_routing-*`, **and** (b) a concrete consumer requires unified
+routing+tool telemetry in one view. Until then the two indices remain isolated and this
+proposal's `event_type:route` / `route_confidence` columns stay **reserved-and-unpopulated**
+(already disclosed in the mapping's `template.mappings._meta.unpopulated_fields`, `M3-I1-01`).
+This exists so the *"when A2 lands"* clause is not silently read as "now" and lost. **Owner of
+the eventual alias: whoever executes it (a future roadmap follow-up) — NOT M3.** *(This is the
+same finding as the `route_confidence`-has-no-producer disclosure, seen from the other side: our
+index reserves routing columns; the routing producer was redirected to `malcolm_ai_routing-*` by
+a decision this proposal never absorbed.)*
+
+**Why a ledger patch, not a body edit**: the proposal is `Status: Stable`; per this ledger's
+discipline (Patch 5: *"the stable proposal body is unchanged"*), corrections are recorded here,
+not applied to the body.
+
+**Land via**: the `prop-grounding-0709/M3-I1` integration branch (execution correction, same
+pattern as Patch 5).
+
+---
+
+## Confirmation (informational — no edit to a stable sibling) — ⚠️ SUPERSEDED BY PATCH 6 (2026-07-17)
+
+> **SUPERSEDED 2026-07-17 by Patch 6.** This note recorded the *naming* half correctly but its
+> **"the sibling's T6 producer aligns to it"** framing is wrong: per the sibling's now-**resolved**
+> OQ-003 (Option C), T6 produces the isolated `malcolm_ai_routing-*` index, **not** this one. It
+> also calls that OQ-003 "open" — it is resolved. Kept for provenance; read Patch 6 for the
+> corrected position.
 
 **`prop-dspy-route-0709`** cross-cutting row "Routing telemetry index
 (`malcolm_ai_*` / roadmap A2 `malcolm-ai-telemetry-*`)"

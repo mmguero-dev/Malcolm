@@ -460,9 +460,16 @@ live write proves strict doesn't reject); the `/ask` latency cost of the synchro
 drain when `AI_AUDIT_ENABLED=true`.
 
 **Follow-ups owed (tracked, non-blocking):**
-1. **Reconcile the proposal + `supersession-patches.md:121-130` against the sibling's resolved OQ-003**
-   (Option C, isolated `malcolm_ai_routing-*`) — our "P5 owns, T6 co-produces" framing
-   (`grounding-telemetry-fitness-07-09-2026.md:160,389`) is contradicted by a resolved sibling OQ.
+1. ✅ **DONE (2026-07-17) — reconciled as supersession Patch 6.** The proposal's "P5 owns, T6
+   co-produces" framing (`grounding-telemetry-fitness-07-09-2026.md:160,388-389,406`) is contradicted
+   by the sibling's **resolved** OQ-003 (Option C: isolated `malcolm_ai_routing-*`). Per **operator
+   decision option 3 (rcooley, 2026-07-17)**: correct the framing AND **explicitly re-set the
+   convergence trigger** — the sibling deferred the routing→telemetry alias to "when A2 lands," and A2
+   is landing *now*, so Patch 6 records that convergence is **deliberately not** performed as part of
+   this A2 landing (M3 touches neither `malcolm_ai_routing-*` nor any cross-index alias); the trigger
+   moves to a named future point (T6 executing **and** a consumer needing unified routing+tool
+   telemetry). Ledger patch, not a body edit (proposal is `Status: Stable`, per Patch 5's discipline).
+   The prior "Confirmation (informational)" note is marked SUPERSEDED BY PATCH 6.
 2. **`AI_BRANCH_OVERVIEW.md:339-352`** says "three index families" + calls ISM/rollover a
    "post-M2 follow-on" — telemetry is now a **fourth** and the claim has a counterexample. Unowned.
 3. **A destructive tool's post-`/confirm`-resume audit row is not telemetered** (the drain-once policy
