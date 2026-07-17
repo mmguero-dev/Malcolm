@@ -355,6 +355,24 @@ carries an open blocking OQ; no risk-acceptance override was needed.
   leaks nested secrets); `index-management.md` doesn't support its citation; the "reuse the pipeline"
   premise ignores that the only AI-dashboard prior art bypasses it. 6 operator decisions pinned (D1–D4
   + route_confidence-nullable + `AI_TELEMETRY_*` naming).
+- **2026-07-17 (M3-I2 EXECUTED — all 5 issues merged; MILESTONE M3 build+hermetic COMPLETE)** —
+  Iteration M3-I2 (dashboards + retention) executed on `prop-grounding-0709/M3-I2` (tip `2b9a4a9e`, branched
+  off the M3-I1 tip, **unpushed / not ff'd**). Kickoff fold-in `9a89083c` grounded the issues in the
+  now-shipped M3-I1 code. **R1** `01∥02∥03` (query-hash+redaction `c661960f` ∥ ISM rollover→delete
+  `307117d4` ∥ operator dashboard `bbc7913b`) → **R2** `04` (introspection tool `telemetry:query_history`
+  + dashboard, `536ec19b`) → **R3** `05` (P5 acceptance gate + Phase-3 runbook, `2b9a4a9e`). Highlights:
+  query text is **hashed, never persisted** (`query_hash` = sha256 of the normalized query, reused by the
+  introspection tool — consume-not-fork, mutation-verified); **D2 honoured** — the "env-tunable redaction
+  depth" knob was dropped (the shipped `_redact_params` is shallow by design) and the nested-secret leak is
+  disclosed as a strict `xfail`; **D3 honoured** — dashboards ship via `dashboards/dashboards/*.json` +
+  `shared-object-creation.sh` (needs a helper image rebuild + defeats the `.updated_at` silent-skip). The
+  **P5 acceptance gate proves the whole story composes** (both bundles co-import byte-identically; PII
+  holds on a real drained `_bulk` body; panel-field union fully mapped; ISM coherent). **Milestone suite:
+  `api/project/ai/tests/` = 1548 passed / 18 skipped / 1 xfailed** (production-pinned venv). **⚠️ Phase 3
+  (live on rlyeh) DEFERRED** — documented in `M3-observe/phase-3-runbook.md`; a green hermetic suite is not
+  evidence the live path works ([[feedback_hermetic_test_blind_spots]]). **Whole M3 = 25 commits, ff-only
+  onto `langchain-poc` intact, awaits operator Phase-5 ff + 3-host sync. M3 is the last milestone —
+  Initiative A build is complete pending Phase 3 + ff.**
 - **2026-07-17 (M3-I1 EXECUTED — all 6 issues merged; acceptance gate PASS)** — Iteration M3-I1
   executed end-to-end on `prop-grounding-0709/M3-I1` (tip `271629e6`, unpushed, awaiting Phase-5 ff).
   **R1** `01` (telemetry index template, 19 fields `dynamic:strict`, `20a0658a`) → **R2** `02∥03∥04`

@@ -287,3 +287,41 @@ the merged integration tip in a full-production-pinned venv; skip 18).
 - **Blocked by:** M3-I2-01, M3-I2-02, M3-I2-03, M3-I2-04
 - **Open Questions:** none
 - **Notes:** Maps onto proposal success criteria 4 and 5 (`github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L485-L488`). Import verification exercises the saved-object `_import` path (`github.inl.gov:SMART/malcolm@89b4dc56:dashboards/scripts/shared-object-creation.sh:L590`); the redaction/hash assertion reuses the `M3-I2-01` write-boundary hook.
+- **✅ Execution outcome (2026-07-17, `2b9a4a9e`):** the P5 acceptance gate.
+  `test_telemetry_p5_acceptance_gate.py` (**15 cross-cutting tests**) + `M3-observe/phase-3-runbook.md`.
+  **The whole P5 story COMPOSES — no bundle collision, no unmapped panel field, no redaction leak.** The
+  gate's real value is the union no single issue could assert: both bundles' index-pattern objects are
+  **byte-identical** (loaded fresh off disk) with no other id collision; the PII guarantee holds on a
+  **real drained sample** (drive `drain_audit_trail` with a capturing client → assert on the serialized
+  `_bulk` wire body: secret `<redacted>`, `query_hash` present, **raw query text in no byte**); the panel-field
+  **union** across both bundles is fully mapped; ISM policy + template + both index-patterns all name
+  `malcolm_ai_telemetry-*` and the rollover action depends on exactly the `rollover_alias` setting bootstrap
+  injects. **Per D2** the voided "non-default redaction depth" clause is replaced by top-level-redaction +
+  hashing + a gate assertion that M3-I2-01's nested-hole `xfail` still exists and is strict. Non-vacuity
+  mutation-checked (unmapped field / IP divergence / rogue shared id — all caught). No shipped code
+  modified; no defect found in 01–04.
+
+## ✅ ITERATION 2 + MILESTONE M3 CLOSE — build+hermetic complete (2026-07-17, integration tip `2b9a4a9e`)
+
+**All 5 M3-I2 issues merged** (R1 `01∥02∥03` → R2 `04` → R3 `05`); worktree discipline held (operator
+worktree 0 commits); ff-only invariant to `langchain-poc` intact (whole M3 = **25 commits ahead**).
+**Milestone acceptance suite: `api/project/ai/tests/` = 1548 passed / 18 skipped / 1 xfailed** (operator-run
+independently on the merged tip, full-production-pinned venv, skip 18). Net-new M3-I2 tests: **01:19 +
+02:26 + 03:12 + 04:34 + 05:15 = ~106** (plus the 145 from M3-I1). The 1 xfail is M3-I2-01's disclosed
+nested-redaction hole; the 18 skips are pre-existing live-cluster/LLM/MCP gates, none introduced by M3.
+
+**⚠️ NOT DONE — Phase 3 (live verification on rlyeh):** everything above is **hermetic**. The genuinely-live
+half is documented in `phase-3-runbook.md` and DEFERRED: real `bootstrap.main()` registering
+template+alias+ISM on live OpenSearch; a real drain writing a doc a live `dynamic:strict` index **accepts**;
+**both bundles actually landing** (import via `shared-object-creation.sh` then GET the saved objects back —
+the `.updated_at` gate silently skips, so exit-0 is not evidence); the ISM rollover→delete transition;
+dashboards rendering. **Prerequisite: a dashboards-helper image rebuild** (bundles bake in at
+`Dockerfiles/dashboards-helper.Dockerfile:56`). On this fork Phase 3 has caught a real defect **every** time
+— see [[feedback_hermetic_test_blind_spots]]; a green hermetic suite is not evidence the live path works.
+
+**Also NOT DONE:** the whole M3 branch is **unpushed and not fast-forwarded** onto `langchain-poc` (awaits
+operator Phase-5 ff + the 3-host sync per [[reference_git_sync_topology]]).
+
+**Follow-ups still owed (non-blocking, from M3-I1):** `AI_BRANCH_OVERVIEW.md:339-352` index-family count
+(now genuinely stale — telemetry is a 4th family AND ships dashboards+ISM); post-`/confirm`-resume telemetry
+dedup (a destructive tool's resume row is not drained under the drain-once-per-thread policy).
