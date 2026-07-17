@@ -537,7 +537,10 @@ did.
 - [x] `benchmark_models.py` byte-intact apart from M2-I2-02's single `QUANT_MODELS` hunk (OQ-005(a) holds)
 - [x] Consume-not-fork boundary intact — `route_score` imported, never re-derived; zero duplicates in tree
 - [x] Cross-initiative `ModelDef.__slots__` agreement honored (additive; 11 pre-existing slots unmoved)
-- [ ] **Phase 3 — live matrix sweep on rlyeh.** NOT started. See the deferral list below.
+- [x] **Phase 3 — live matrix sweep on rlyeh. DONE 2026-07-16.** 18 cells x 39 records x 3 runs =
+      2106 invocations, **0 errors**, all `status=ok`; shipped 18 docs to
+      `malcolm_ai_benchmarks-model_fitness-000001` (independently verified). Results committed at
+      `15489ba6`. **Caught 2 real defects the hermetic suite structurally could not** — see below.
 
 ## Phase-3 deferral list (nothing here is silently dropped)
 
@@ -584,3 +587,95 @@ did.
   with observed spread (recall@1 / MRR / nDCG all discriminated in the 720-cell sweep) or harden the gold
   set. Their mirror-image lesson applies to us both: **a threshold derived from a measurement that was never
   challenged.**
+
+## Phase 3 — live sweep on rlyeh (2026-07-16). DONE.
+
+**Outcome: 18 cells x 39 held-out records x 3 runs = 2106 invocations, 0 errors, all `status=ok`.**
+Sweep ran at `74c2f3ef`; 18 docs shipped to `malcolm_ai_benchmarks-model_fitness-000001` and
+**independently verified** (`telemetry_status: ok` x18, `fit_status: fits` x18,
+`hardware_class: rlyeh-gpu-48gb` x18, `git_sha: 74c2f3eff34f` x18) rather than taken from the
+runner's own success report. Artifacts committed at `15489ba6`:
+`eval/model_fitness/RESULTS-2026-07-16.md` (the whitepaper) + `cells-2026-07-16.jsonl` (the data it
+renders from). Ollama placed every model on the free GPU 1 **by itself** — verified by watching
+`nvidia-smi` during the smoke run, so no `CUDA_VISIBLE_DEVICES` pinning was needed and the
+root-owned vLLM on GPU 0 was never touched.
+
+### ⭐ The result — and the operator's pessimism was wrong in the useful direction
+
+`route_score` spread **0.256 .. 0.923**. The fold-in warned to "expect large tied sets"; in fact the
+paired bootstrap **resolves phi4 against every other model** (a ~10-record gap, far past the
+~4-record floor). The honest matrix is not a shrug:
+
+| model | route | tok/s | p50 | VRAM |
+|---|---|---|---|---|
+| `phi4-fp16` | 0.923 | 31.1 | 1016 ms | 30.9 G |
+| `phi4-q8_0` | 0.897 | 55.5 | 570 ms | 17.3 G |
+| `phi4-q4_K_M` | 0.846 | 86.9 | 415 ms | 10.9 G |
+| *…then a cliff* | 0.256–0.590 | — | — | — |
+
+The three phi4 quants **are** mutually indistinguishable (1–2 record gaps) → rendered as a **tied set
+of 3**, broken on the disclosed **tok/s** axis after `param_score` fell inside the measured 0.01
+tie-band (0.7906 vs 0.7821). The 15 non-phi4 cells are correctly reported as **beaten** — a real
+result, not a tie. **Customer answer: phi4 at any quant; fp16→q4 costs no measurable routing
+accuracy and buys 2.8× the throughput.**
+
+**Cross-check against the sibling:** our `phi4-q4` = 0.846 on the 39-record test split vs their
+0.8976 on 205 records. Different populations; our marginal CI [0.718, 0.949] contains theirs.
+Consistent.
+
+### ⚠️ Defect 1 — the rlyeh hardware class was a FABRICATED 24 GiB (`464b7ce0`)
+
+**The operator's own error, and the worst of the round because it nearly shipped.**
+`HARDWARE_CLASSES` carried `rlyeh-gpu-24gb` / `24 * _GIB` / label "rlyeh GPU (~24 GB VRAM)". That
+number **was never measured** — it was *inferred from an OOM symptom* in the M2-I1 notes and written
+into fold-in §C, whence it propagated into the registry, the `keep_alive` rationale, the
+`matrix_runner` lifecycle docstring, the whitepaper's own disclosure text, and **four tests — one of
+which asserted the fabricated value, pinning it in place**. `nvidia-smi`: **2 × RTX 6000 Ada, 49140
+MiB each**. M2-I1's OOM was **contention, not capacity** — an unrelated root-owned vLLM
+(`Devstral-Small-24B`, TP=1) holds ~43.7 GB of GPU 0. Corrected to a measured `49140 * _MIB`; the
+`mythos-laptop-*` budgets are now labelled **UNVERIFIED** (their VRAM was never readable either).
+**An inference wearing a measurement's clothes is this initiative's signature defect, and the
+operator committed it while writing the rule against it.**
+
+### ⚠️ Defect 2 — the CLI never wired the telemetry seam (`74c2f3ef`)
+
+`main()` never passed `telemetry_fn`, so **the only live path silently emitted cells with no tok/s,
+no VRAM, no cold/warm and no fit-check.** It did not error — it wrote a well-formed cell missing
+half the matrix. **Nobody owned the wiring:** M2-I2-01 wrote `main()` before `hardware_telemetry`
+existed; M2-I2-03 was scoped to its own module + `TEMPLATE` and correctly stayed there; M2-I2-05
+renders from JSONL. Each issue was right in isolation; the integration fell through the gap between
+them — the cost of the very ownership boundaries that kept R2 conflict-free.
+**The hermetic tests could not have caught it: every one injects `telemetry_fn` into `run_matrix`,
+so none exercised the default wiring.** That is the *identical* blind spot that let the sibling ship
+a silently-empty `git_sha` (their tests injected the sha at the `build_baseline` seam). Two
+initiatives, one lesson: **a seam that is always injected under test is never tested.** Fixed +
+`--no-telemetry` added as an explicit opt-out + 3 regression tests driving `main()`
+(mutation-verified: reverting the wiring fails 2).
+
+### Deferral list — status after Phase 3
+
+1. ~~Live matrix sweep~~ **DONE** (18/18, 0 errors).
+2. ~~The 3 q5_K_M tags~~ **DONE** — all pulled, all tag names verified correct; rlyeh now has 18/18.
+3. **`size_GB` on the ladder cards: STILL `None`.** Not blocking — the report reads VRAM from live
+   `/api/ps` (measured) and renders `size_GB` as N/A. Populate via
+   `python -m project.ai.tests.quant_metadata` if the card metadata is ever wanted for offline
+   fit-checks. Note `/api/show` does **not** report size — it comes from `/api/tags`.
+4. **CPU-only RSS path: still live-UNVERIFIED** (no CPU class), plus the psutil PID-namespace
+   co-location constraint. Disclosed in the whitepaper.
+5. **`annotate_cell` → `ship_matrix_cells` gap: STILL OPEN.** Confirmed live — the 18 shipped docs
+   carry the telemetry columns (03 mapped them) but **not** the 11 CI columns, because nothing
+   annotates before shipping. **Whitepaper unaffected** (it annotates at render time from JSONL), so
+   this is cosmetic: the index has 11 mapped columns that never populate. Needs an owner.
+6. `quant_tier`/`params_B`/`size_GB` remain unmapped in `TEMPLATE` (only matters if queryable).
+
+### Operational notes for the next live run
+- **The `tests/` suite count is venv-sensitive; `tests/eval/` is not.** Quote wider-tree figures only
+  from a venv installed off `api/requirements.txt` (skip count must be **18**).
+- `connections.OPENSEARCH_AUTH` **401s from a bare `docker exec`** (it resolves under gunicorn only).
+  Use `benchmark_to_opensearch._session()` — it parses the curlrc, whose value is **quoted**
+  (`user: "u:p"`). That is how `ship_matrix_cells` authenticates, which is why the ship succeeded
+  while a hand-rolled query did not.
+- The JSONL lands at `api/project/ai/tests/benchmark_results/model_fitness.jsonl` (**not**
+  `eval/`), and the bind-mount surfaces it on the host with no `docker cp`.
+- `main()` prints its per-cell summary only **after all cells finish** — during a sweep, progress must
+  be read from the log's warm-up lines, not from that summary.
