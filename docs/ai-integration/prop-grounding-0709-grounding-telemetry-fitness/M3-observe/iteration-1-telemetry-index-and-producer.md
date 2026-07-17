@@ -190,6 +190,32 @@ mechanical anchor-check is **necessary but not sufficient** — it verifies that
 - **Blocks:** M3-I1-02, M3-I1-03, M3-I1-04, M3-I1-05, (cross-iteration) M3-I2-01, M3-I2-03, M3-I2-04
 - **Blocked by:** none
 - **Open Questions:** none
+- **✅ Execution outcome (2026-07-17, `20a0658a`):** DONE. Ships
+  `agent/checkpoint/malcolm_ai_telemetry_index_template.json` (58 lines, **19 fields**,
+  `dynamic:strict`, `priority:200`, `mappings._meta.mapping_version:1`, `schema:"telemetry/1.0"`) +
+  `tests/test_telemetry_index_template.py` (**31 passed / 0 skipped**, operator-re-run independently
+  in a fresh venv pinned from `api/requirements.txt`). The contract is **enumerated a second time**
+  in the test (`EXPECTED_PROPERTIES`) rather than read back out of the artifact — a test that derives
+  its expectations from the file under test asserts nothing. Drift is caught **bidirectionally**
+  (missing *and* unexpected columns). **Mutation-verified: 8 seeded defects, each caught by exactly
+  one test.** The OQ-007 mirror test imports the real `TierAttributionDoc` and fails from either
+  side. `route_confidence` is mapped-nullable with its no-producer status recorded in
+  `mappings._meta.unpopulated_fields` — the disclosure is **in the artifact**, not just in this doc.
+  **Two further false premises found (beyond the 5 in the binding block), both in the operator's own
+  prompt:** (1) the conftest stub-the-`project` trick is at **`api/conftest.py`**, NOT
+  `api/project/ai/tests/conftest.py` (which is an MCP TCP port probe) — following the operator's
+  pointer would have duplicated it; (2) `_meta` is **two distinct OpenSearch fields** — the on-disk
+  siblings put `description` at *template* top level, the three shippers put `mapping_version` inside
+  `mappings._meta`. Both used for their established purposes; one source of truth for the version.
+  **Two unspecified judgment calls, both accepted:** `params_redacted` is `keyword` +
+  **`ignore_above: 1024`** — a bare keyword >32766 B triggers Lucene's immense-term error and
+  **rejects the whole document**, so with `dynamic:strict` + a bulk drain one fat param dict would
+  kill the write (precedent: `traces_index_template.json` uses 256); and `refresh_interval: "5s"`
+  mirroring traces, the closest analogue.
+  **⚠️ Handoff to `M3-I1-03`:** this mapping is now the `cell_to_doc` hazard's target — that
+  projection's `and v is not None` clause would drop exactly the nullable
+  `route_confidence`/`tier_hit` columns this template exists to reserve. The contract test pins the
+  **schema** side; it **cannot** catch a drain that never sends the field.
 - **Notes:** **OQ-007 resolved 2026-07-13 (rcooley): `tier_expected` comes from the eval-corpus label (join, Option A), and this template mirrors that definition exactly** — offline eval (`M2-I1-05`) and runtime telemetry therefore measure the same quantity, which is the entire point of emitting the signal at runtime. **No runtime heuristic** (Option B rejected; Option C's heuristic fallback not adopted): ground truth inferred by a heuristic would silently fold its errors into `tier_correct`. Explicitly a **new** index — do **not** extend `traces` (`dynamic:true`, `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/checkpoint/traces_index_template.json:L14`) or `checkpoints` (`dynamic:strict` opaque blobs, `github.inl.gov:SMART/malcolm@89b4dc56:api/project/ai/agent/checkpoint/index_template.json:L14`). Field list per `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md:L378-L382`.
 
 ### M3-I1-02: Telemetry index bootstrap + rollover alias
