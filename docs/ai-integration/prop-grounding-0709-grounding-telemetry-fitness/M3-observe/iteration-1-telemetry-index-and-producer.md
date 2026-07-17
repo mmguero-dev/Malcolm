@@ -294,3 +294,112 @@ mechanical anchor-check is **necessary but not sufficient** — it verifies that
 - **Blocked by:** M3-I1-02, M3-I1-03
 - **Open Questions:** none
 - **Notes:** Mirrors the sibling's dedicated integrity-validation issue (`M1-I1-06`, `github.inl.gov:SMART/malcolm@89b4dc56:docs/ai-integration/prop-dspy-route-0709-dspy-optimized-routing/M1-measure/iteration-1-eval-corpus-and-scoring.md`). Hermetic — no LLM, no live OpenSearch — so it runs in CI alongside the existing checkpoint/traces bootstrap tests.
+- **⚠️ SCOPE CORRECTION (2026-07-17):** this issue's round-trip assertion **will pass against an
+  unwired drain** — it drives the drain directly. It therefore **cannot** discharge `M3-I1-06`'s
+  wiring, and must not be read as doing so. `M3-I1-06` lands first; **this issue then asserts the
+  wiring via the real entrypoint**, and its `Blocked by` gains `M3-I1-06`.
+
+### M3-I1-06: Wire the drain into the graph-end path (NEW — 2026-07-17)
+
+- **Description:** Call the `M3-I1-03` drain from the graph-end path in `api/project/ai/routes.py`,
+  passing `last_trace_id` for the `traceId` join key. **This issue exists because the drain has no
+  caller**: `grep telemetry_drain api/project/ai/routes.py` → **0 hits** (operator-verified in-pass).
+  The exact wiring (~5 lines) is documented in `agent/telemetry_drain.py`'s module docstring by its
+  author. Must be behind the existing audit/telemetry enablement gate, non-breaking, and **must not
+  fail the request path if the telemetry write fails** — telemetry degrading must not degrade the
+  agent (the OQ-006 coupling is accepted for *reads*, not for breaking `/ask`).
+- **Labels:** telemetry, python, integration
+- **Effort:** S (2–3h)
+- **Blocks:** M3-I1-05
+- **Blocked by:** M3-I1-03
+- **Open Questions:** none
+- **Notes:** ⭐ **This is [[feedback_hermetic_test_blind_spots]] shape 2 — "nobody owns the wiring" —
+  caught PRE-Phase-3 for the first time on this initiative.** Clean per-issue file ownership is what
+  made R2's three-way fan-out conflict-free, and it is exactly what left the integration unowned:
+  `-03` owned `audit.py` + the drain and correctly stayed there; `-02` owned `bootstrap.py`; `-04`
+  was docs. **Each issue was right in isolation; the product was inert.** `M3-I1-03`'s author
+  flagged it rather than reaching outside ownership — the correct call, and the reason this is an
+  issue instead of a Phase-3 postmortem. The precedent it would otherwise have repeated is
+  `74c2f3ef` (M2-I2's `main()` that never wired `telemetry_fn`, shipping half-empty cells silently).
+  **The test must drive the real entrypoint and be mutation-verified** (remove the wiring line → the
+  test must fail); a test that injects the drain asserts nothing about the default path.
+
+## Round-2 execution outcomes (2026-07-17)
+
+**All three R2 issues merged. Worktree discipline held — operator worktree accrued 0 commits.**
+
+- **`M3-I1-02` → `30b61fa7`.** Bootstrap + rollover write-alias behind `AI_TELEMETRY_INDEX_PREFIX`
+  (default `malcolm_ai_telemetry`), third env var alongside the checkpoint/traces pair.
+  `bootstrap.py` +94/−4 + `tests/test_telemetry_index_bootstrap.py` (**19 passed / 0 skipped**).
+  **9 mutations seeded, all killed** — including the exact shipped-`telemetry_fn` defect shape
+  (delete both `main()` calls → 5 failures) and the hyphenated-default OQ-003 regression (→ 3).
+  7 of 19 tests drive the **real `main()`**, patching only `_build_client`.
+  **False premise found:** the operator's "find and mirror the existing bootstrap tests" — **there
+  were none.** `bootstrap.py` had **zero** test coverage; this commit is its first. No
+  fake-OpenSearch-client idiom existed to reuse either.
+  **Nuance for `M3-I2-02`:** the three shippers' alias idiom is `requests`-based blind-PUT +
+  string-matched `already_exists`; this uses the opensearchpy client + typed `RequestError`, so the
+  mirror is **semantic, not literal** — don't diff them expecting a copy. Bounded known gap
+  (documented at the helper): if the index exists *without* the alias, the exists-check returns early
+  and the alias is not retro-fitted — unreachable while this is the index's only creator, but
+  **M3-I2-02's ISM policy attaches to that alias**.
+  **Unowned doc drift reported:** `docs/ai-integration/AI_BRANCH_OVERVIEW.md:339-352` says "three
+  index families" and calls ISM/rollover "a forward-compatible post-M2 follow-on" — telemetry is now
+  a **fourth** and the claim has a counterexample. **No M3-I1 issue owns that doc.**
+- **`M3-I1-03` → `a77874e9`.** The drain: `agent/telemetry_drain.py` (546) + `audit.py` +233/−21 +
+  `tests/test_telemetry_drain.py` (**57 new, 0 skipped**). Tree-wide **1386 passed / 18 skipped** vs
+  a **measured** `2f84f58b` baseline of **1329 / 18** (stashed + re-ran to pin it) = exactly +57,
+  zero regressions, **skip count 18 — the venv-stable figure**. **14 mutants seeded, all caught**;
+  one initially survived (`summary.get("duration_ms") or ctx.duration_ms` — the test used a truthy
+  duration so the fallback never fired) → null/zero cases added.
+  **`size` decision: extend `_ROW_KEYS` with `("dashboards","panels")`**, not null-mapping — the
+  measurement is right there (`len(dashboards)`) and discarding it to ship a null is a worse answer
+  than the constant 4. Now a **superset** of `pagination._ROW_KEYS`, safe only in that direction
+  (audit sits outside pagination; a key audit knows and pagination doesn't means the list was never
+  truncated). A test pins the shared prefix **order**, since `_result_size_and_first_keys` returns on
+  first match.
+  **`tier_hit` survives overflow — proven**: all three shedding stages driven, **plus a guard test
+  asserting the driver actually overflows** (else the overflow tests silently degrade into happy-path
+  tests). Mutant "shed `tier_hit` at stage 1" → 5 failures.
+  **Three further false premises found:** (1) **`duration_ms` had no data path either** — same
+  species as `tier_hit`, and nobody had noticed; measured in the wrapper via D1's sanctioned
+  mechanism. **This extends D1 beyond its letter; the author flagged it for review rather than
+  quietly widening scope — operator ACCEPTS** (same defect, same fix, one JSON key to revert).
+  (2) `_build_result_summary`'s last-resort branch **hard-sliced the encoded JSON string**, returning
+  an undecodable document that dropped *every* field including the never-dropped set — reachable via
+  a long `node_name` (which comes from LangGraph config, not this module); fixed with a bounded
+  rebuild. (3) the error path's **`size: 0` was a sentinel** the code itself labelled as such — it
+  would have read as "measured, empty"; now null.
+  Confirmed: `audit.py:46-56` is the right anchor; `log_tool_call` is dead **and** targets the wrong
+  index (legacy `malcolm_ai_audit-*` daily). Not modelled on it.
+  **⚠️ Loudest finding → became `M3-I1-06`: the drain has no caller.**
+- **`M3-I1-04` → `886d22b3`.** De-scoped to docs by D4. Boundary note landed in the **sibling's**
+  tree at `prop-dspy-route-0709-dspy-optimized-routing/M1-measure/iteration-3-hardening-and-telemetry.md`
+  (T6/P2.3's real home — issues `M1-I3-04`/`-05`), in Prerequisites, matching the form of the
+  sibling's own `ModelDef.__slots__` note. Titled **"BOUNDARY," not "AGREEMENT"** — nothing was
+  agreed, and every T6 design call was left to them.
+  **⭐ THE 4TH AND DECISIVE FALSE PREMISE — the whole issue was answered "no" before M3 was planned.**
+  The **sibling's OQ-003 is RESOLVED** (`open-questions/resolved/OQ-003-telemetry-index-coupling.md`,
+  `status: resolved`, decider **rcooley, 2026-07-09**) and it resolved **against us**: **Option C —
+  isolated `malcolm_ai_routing-*`, alias toward `malcolm_ai_telemetry-*` later**, explicitly
+  rejecting the shared index. **T6 is NOT a co-producer of our index at all.** Operator
+  independently re-verified. ⇒ **Our proposal is the stale side**: the cross-cutting "P5 owns, T6
+  co-produces" row (`grounding-telemetry-fitness-07-09-2026.md:160`, `:389`) is **contradicted by a
+  resolved sibling OQ**, as is our own `supersession-patches.md:121-130` ("the sibling's T6 producer
+  aligns to it"). D4 cancelled the helper for the right reason but by the wrong route — **OQ-003
+  alone was already dispositive.** → **Follow-up owed: reconcile the proposal + supersession patch.**
+  **⚠️ THE AGENT REFUSED OPERATOR DECISION D4(b) — AND WAS RIGHT (the 3rd such overturn on this
+  initiative).** "Fix the hyphen at `:255`, it is one character" was **the operator's error**: per
+  resolved OQ-003, `malcolm_ai_telemetry-*` is the **wrong index for T6**, so the one-character fix
+  would have written a **newly false** sentence encoding the *rejected* Option A into a
+  `Status: Stable` proposal. Three independent supports: this initiative **already committed in
+  writing** not to edit the stable sibling (`supersession-patches.md:121-130`); the house pattern is
+  **mark, don't rewrite** (roadmap A2 leaves its own hyphen at `:61` standing under a "superseded"
+  marker); and the correction is already landed at the true source (A2 — `:255` merely *quotes* it).
+  **Repo-wide sweep: every remaining `malcolm-ai-telemetry` hit is a deliberate quotation of the
+  superseded spelling — none should be mechanically fixed.** A blanket replace would have destroyed
+  meaning. *Evidence for rule 21: the operator's "it is one character" was itself an unverified claim.*
+  **Further sibling-tree drift reported (theirs to fix):** `M1-I3-04`/`-05` still carry
+  `Blocked by: OQ-003` + the `blocked` label though it resolved 2026-07-09; `M1-I3-04`'s description
+  still presupposes Option A (flagged twice by their own reviews, never applied); resolved OQ-003's
+  `## Deferral` still reads "Not applicable (status `open`)".
