@@ -5,7 +5,7 @@ permalink: prop-grounding-0709/planning/milestone-index
 sop-version: 1.3
 initiative: prop-grounding-0709-grounding-telemetry-fitness
 proposal: docs/ai-integration/proposals/grounding-telemetry-fitness-07-09-2026.md
-last-updated: 2026-07-16
+last-updated: 2026-07-17
 ---
 
 # Milestone Index — Grounding RAG, Telemetry & Model-Fitness (prop-grounding-0709)
@@ -31,13 +31,19 @@ mechanics already owned by `prop-dspy-route-0709`).
 **Total**: ~18–22d aggregate across M1–M3 (P1–P5). No stretch milestone (the proposal
 has no stretch phase; Initiative B is a separate future proposal).
 
-> **Execution progress (2026-07-16, `langchain-poc @ 16f70d9c`, pushed origin+rlyeh):** the
-> `Status` column above is the **planning** status (terminal `ready`). **Execution:** **M1
-> EXECUTED + live-verified** (M1-I1 + M1-I2 done; grounding live on rlyeh, 6331 docs; footgun
-> neutralized; `space_type→cosinesimil` fix). **M2-I1 EXECUTED + live-swept** (corpus-fitness
-> eval built + 720-cell live sweep → A1 answer: adopt the `verbose` Tier-1 shape). **Remaining:
-> M2-I2 (model-fitness matrix), M3 (observe).** Per-iteration detail in the Decision history below
-> and the iteration files' Execution-outcome bullets.
+> **Execution progress (2026-07-17, `langchain-poc @ e85ddd7b`, pushed origin+rlyeh, all 3 hosts synced):**
+> the `Status` column above is the **planning** status (terminal `ready`). **Execution: M1 COMPLETE +
+> live-verified. M2 COMPLETE — both iterations executed, live-swept and fast-forwarded.** M2-I1
+> (corpus-fitness eval) → A1 answer: adopt the `verbose` Tier-1 shape. **M2-I2 (model-fitness matrix)
+> executed R1→R3 + Phase 3: 18 cells × 39 held-out records × 3 runs = 2106 live invocations, 0 errors;
+> 18 docs in `malcolm_ai_benchmarks-model_fitness-000001` (independently verified). Result: phi4 wins
+> routing at every quant (0.923 / 0.897 / 0.846) then a cliff to 0.256–0.590 — fp16→q4 costs no
+> measurable routing accuracy and buys 2.8× throughput.** The spec's `argmax route_score` was
+> deliberately **not** shipped (at n=39 the paired bootstrap cannot resolve gaps under ~4 records); the
+> non-dominated set ships instead. **Phase 3 caught 2 defects the hermetic suite structurally could
+> not** — a fabricated 24 GiB class budget (real: 49140 MiB; the M2-I1 OOM was vLLM contention, not
+> capacity) and a CLI that never wired `telemetry_fn`. **Remaining: M3 (observe).** Per-iteration detail
+> in the iteration files' Execution-outcome bullets.
 
 ## Iteration breakdown (Phase 4 — 2026-07-09)
 
