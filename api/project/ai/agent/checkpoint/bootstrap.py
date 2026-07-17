@@ -2,14 +2,23 @@
 
 Invoked at API-container start when AI_CHECKPOINT_BOOTSTRAP_ON_START=true.
 
-Actions (both idempotent):
+Actions (all idempotent), for each of three independent indices -- the
+checkpoint store, the OTel trace-span index, and the runtime telemetry fact
+table:
   1. PUT /_index_template/{prefix}  (OpenSearch upserts)
   2. If {prefix}-000001 does not exist, create it.
+
+The telemetry index additionally gets a rollover write alias
+({prefix} -> {prefix}-000001); the ISM policy that rolls it is M3-I2-02's.
+
+All three share ONE OpenSearch client, endpoint and credential path (OQ-006:
+same cluster, resolved 2026-07-13).
 
 Exit code 0 on success or on any expected "already exists" race; non-zero on
 hard failure (auth, network, malformed template).
 
-Refs: prop-langgraph-0513 P2.2; iteration plan M1-I2-02.
+Refs: prop-langgraph-0513 P2.2; iteration plan M1-I2-02; prop-grounding-0709
+P5.1 (M3-I1-02).
 """
 
 from __future__ import annotations
@@ -28,6 +37,9 @@ LOG = logging.getLogger("ai.checkpoint.bootstrap")
 
 TEMPLATE_JSON_PATH = Path(__file__).parent / "index_template.json"
 TRACES_TEMPLATE_JSON_PATH = Path(__file__).parent / "traces_index_template.json"
+TELEMETRY_TEMPLATE_JSON_PATH = (
+    Path(__file__).parent / "malcolm_ai_telemetry_index_template.json"
+)
 
 
 def _parse_curlrc(path: str) -> dict:
@@ -155,6 +167,71 @@ def _ensure_traces_index(client: OpenSearch, prefix: str) -> None:
         raise
 
 
+def _put_telemetry_template(client: OpenSearch, prefix: str) -> None:
+    """Register the malcolm_ai_telemetry-* index template (M3-I1-02).
+
+    Mirrors :func:`_put_traces_template` but for the runtime telemetry fact
+    table registered by M3-I1-01. That mapping is ``dynamic:strict``, so the
+    template is what makes an unmapped column a loud failure rather than an
+    inferred one -- registering it BEFORE the concrete index exists is the
+    whole point. Idempotent: OpenSearch upserts on PUT.
+    """
+    body = json.loads(TELEMETRY_TEMPLATE_JSON_PATH.read_text())
+    body["index_patterns"] = [f"{prefix}-*"]
+    resp = client.indices.put_index_template(name=prefix, body=body)
+    LOG.info("PUT _index_template/%s (telemetry) -> %s", prefix, resp)
+
+
+def _ensure_telemetry_index(client: OpenSearch, prefix: str) -> None:
+    """Create ``{prefix}-000001`` behind the ``{prefix}`` write alias (M3-I1-02).
+
+    Unlike the checkpoint/traces siblings above, the concrete index is created
+    with a **rollover write alias** (``{prefix}`` -> ``{prefix}-000001``,
+    ``is_write_index: true``) so producers address the stable alias and never
+    the numbered index. This mirrors the idiom already proven three times in
+    the eval shippers -- ``tests/eval/matrix_runner.py:472``,
+    ``tests/eval/corpus_fitness_tier_emit.py:305`` and
+    ``tests/benchmark_to_opensearch.py:254`` -- all of which are
+    ``INDEX = f"{PREFIX}-000001"`` / ``ALIAS = PREFIX`` with already-exists
+    tolerance. Those express it over raw ``requests``; here it is the same
+    semantics through the checkpoint bootstrap's existing OpenSearch client
+    (OQ-006: same cluster, one client, no second credential path).
+
+    The alias is created here; the **ISM rollover policy that rolls it** is
+    M3-I2-02's and is deliberately NOT written here. This only creates the
+    target the policy will later attach to.
+
+    Idempotent: treats ``resource_already_exists_exception`` as a no-op so
+    concurrent bootstraps don't fail.
+
+    Known gap (bounded, mirrors the shippers): if the concrete index already
+    exists WITHOUT the alias -- i.e. something other than this function created
+    it -- the exists-check returns early and the alias is not retro-fitted. The
+    three shippers have the same property (a blind PUT tolerating
+    ``already_exists`` likewise never adds a missing alias). For a net-new
+    index whose only creator is this function, the case is unreachable; if a
+    foreign creator ever appears, alias repair belongs here.
+    """
+    index = f"{prefix}-000001"
+    if client.indices.exists(index=index):
+        LOG.info("Telemetry index %s already exists; no-op", index)
+        return
+    try:
+        resp = client.indices.create(
+            index=index,
+            body={"aliases": {prefix: {"is_write_index": True}}},
+        )
+        LOG.info("Created telemetry index %s (write alias %s) -> %s", index, prefix, resp)
+    except RequestError as e:
+        info = getattr(e, "info", {}) or {}
+        err = (info.get("error") or {}) if isinstance(info, dict) else {}
+        err_type = err.get("type") if isinstance(err, dict) else None
+        if e.status_code == 400 and err_type == "resource_already_exists_exception":
+            LOG.info("Telemetry index %s created concurrently; no-op", index)
+            return
+        raise
+
+
 def _ensure_index(client: OpenSearch, prefix: str) -> None:
     index = f"{prefix}-000001"
     if client.indices.exists(index=index):
@@ -181,10 +258,14 @@ def main() -> int:
     )
     prefix = os.environ.get("AI_CHECKPOINT_INDEX_PREFIX", "malcolm_ai_checkpoints")
     traces_prefix = os.environ.get("AI_TRACES_INDEX_PREFIX", "malcolm_ai_traces")
+    telemetry_prefix = os.environ.get(
+        "AI_TELEMETRY_INDEX_PREFIX", "malcolm_ai_telemetry"
+    )
     LOG.info(
-        "Starting bootstrap (checkpoint prefix=%s, traces prefix=%s)",
+        "Starting bootstrap (checkpoint prefix=%s, traces prefix=%s, telemetry prefix=%s)",
         prefix,
         traces_prefix,
+        telemetry_prefix,
     )
     try:
         client, url = _build_client()
@@ -192,6 +273,8 @@ def main() -> int:
         _ensure_index(client, prefix)
         _put_traces_template(client, traces_prefix)
         _ensure_traces_index(client, traces_prefix)
+        _put_telemetry_template(client, telemetry_prefix)
+        _ensure_telemetry_index(client, telemetry_prefix)
     except TransportError as e:
         LOG.error("OpenSearch transport error: %s", e)
         return 2
@@ -199,7 +282,10 @@ def main() -> int:
         LOG.exception("Bootstrap failed: %s", e)
         return 1
     LOG.info(
-        "Bootstrap complete (checkpoint=%s, traces=%s)", prefix, traces_prefix
+        "Bootstrap complete (checkpoint=%s, traces=%s, telemetry=%s)",
+        prefix,
+        traces_prefix,
+        telemetry_prefix,
     )
     return 0
 
