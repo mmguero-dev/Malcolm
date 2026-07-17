@@ -36,6 +36,7 @@ of its three stages.
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import json
 from pathlib import Path
@@ -676,60 +677,54 @@ class FakeClient:
         return self.response
 
 
-@pytest.mark.asyncio
-async def test_drain_ships_one_bulk_line_pair_per_entry() -> None:
+def test_drain_ships_one_bulk_line_pair_per_entry() -> None:
     client = FakeClient()
-    result = await drain_audit_trail([make_entry(), make_entry()], client=client)
+    result = asyncio.run(drain_audit_trail([make_entry(), make_entry()], client=client))
     assert result == {"status": "ok", "shipped": 2}
     _, body = client.calls[0]
     lines = [line for line in body.split("\n") if line]
     assert len(lines) == 4  # action + doc, twice
 
 
-@pytest.mark.asyncio
-async def test_the_bulk_body_docs_carry_the_full_column_set() -> None:
+def test_the_bulk_body_docs_carry_the_full_column_set() -> None:
     """The wire-level assertion: what is actually SENT, not what was projected.
 
     If a projection filter were ever reintroduced between ``entry_to_doc`` and
     the request, every test above would still pass and this one would not.
     """
     client = FakeClient()
-    await drain_audit_trail([make_entry()], client=client)
+    asyncio.run(drain_audit_trail([make_entry()], client=client))
     _, body = client.calls[0]
     doc = json.loads([line for line in body.split("\n") if line][1])
     assert set(doc) == set(DRAIN_COLUMNS)
     assert "tier_hit" in doc
 
 
-@pytest.mark.asyncio
-async def test_drain_targets_the_write_alias() -> None:
+def test_drain_targets_the_write_alias() -> None:
     client = FakeClient()
-    await drain_audit_trail([make_entry()], client=client)
+    asyncio.run(drain_audit_trail([make_entry()], client=client))
     action = json.loads(client.calls[0][1].split("\n")[0])
     assert action["index"]["_index"] == DEFAULT_TELEMETRY_PREFIX
 
 
-@pytest.mark.asyncio
-async def test_an_empty_trail_ships_nothing() -> None:
+def test_an_empty_trail_ships_nothing() -> None:
     client = FakeClient()
-    assert await drain_audit_trail([], client=client) == {"status": "empty", "shipped": 0}
+    assert asyncio.run(drain_audit_trail([], client=client)) == {"status": "empty", "shipped": 0}
     assert client.calls == []
 
 
-@pytest.mark.asyncio
-async def test_the_drain_never_raises_when_the_cluster_explodes() -> None:
+def test_the_drain_never_raises_when_the_cluster_explodes() -> None:
     """Telemetry describing a graph run must never fail the graph run -- and
     per OQ-006 this index shares Malcolm's OpenSearch, whose degradation is an
     explicitly accepted coupling. Best-effort is load-bearing, not politeness.
     """
     client = FakeClient(raises=RuntimeError("connection refused"))
-    result = await drain_audit_trail([make_entry()], client=client)
+    result = asyncio.run(drain_audit_trail([make_entry()], client=client))
     assert result["status"] == "error"
     assert result["shipped"] == 0
 
 
-@pytest.mark.asyncio
-async def test_a_strict_mapping_rejection_is_reported_not_swallowed() -> None:
+def test_a_strict_mapping_rejection_is_reported_not_swallowed() -> None:
     """``_bulk`` returns 200 with per-item errors on a strict rejection -- it
     does NOT set a non-2xx status. Since the drain cannot raise, a rejection
     that is not counted here is a rejection nobody ever learns about.
@@ -739,15 +734,14 @@ async def test_a_strict_mapping_rejection_is_reported_not_swallowed() -> None:
         "items": [{"index": {"error": {"type": "strict_dynamic_mapping_exception"}}}],
     }
     client = FakeClient(response=FakeResponse(200, payload))
-    result = await drain_audit_trail([make_entry()], client=client)
+    result = asyncio.run(drain_audit_trail([make_entry()], client=client))
     assert result["status"] == "error"
     assert result["rejected"] == 1
 
 
-@pytest.mark.asyncio
-async def test_a_non_2xx_bulk_response_is_an_error() -> None:
+def test_a_non_2xx_bulk_response_is_an_error() -> None:
     client = FakeClient(response=FakeResponse(503, {"error": "unavailable"}))
-    result = await drain_audit_trail([make_entry()], client=client)
+    result = asyncio.run(drain_audit_trail([make_entry()], client=client))
     assert result["status"] == "error"
 
 
