@@ -39,6 +39,88 @@ This iteration realizes proposal `prop-grounding-0709/P5.3` (dashboards + retent
 - **Iteration 1 (`M3-observe/iteration-1`) complete** — the telemetry index (`M3-I1-01`), its rollover alias + bootstrap (`M3-I1-02`), and the producer drain (`M3-I1-03`) must exist before dashboards can render, ISM can attach, or hashing/redaction can wrap the write.
 - **All Iteration-2 open questions are resolved** — **OQ-006** (telemetry cluster coupling + retention/redaction tunability) was decided on **2026-07-13 by rcooley**: telemetry **co-locates on Malcolm's existing OpenSearch** (same-cluster — the `M3-I2-04` introspection tool queries the telemetry index directly, on the connection the agent already holds; the failure-mode coupling is explicitly accepted and belongs in M3's `risk-acceptance-log.md`); the **ISM retention window is customer-tunable via an env var** with a **~30–90 day default**; and **redaction depth is likewise env-tunable** rather than hard-coded. Folded into `M3-I2-01`, `M3-I2-02`, and `M3-I2-04`; **no issue in this iteration carries an open OQ.** The reciprocal `blocks-issues` edges (`M3-I2-01`, `M3-I2-02`, `M3-I2-04`) are recorded on the resolved OQ-006 file.
 
+## Execution corrections (2026-07-17) — BINDING over the pre-execution issue text
+
+Landed during the **M3-I1** kickoff pre-flight (rule 22), because the decisions could not wait:
+two of this iteration's premises are false against `langchain-poc @ 89e498d1` (**146 commits** past
+the `@89b4dc56` anchors) and one of them contradicts an OQ resolution. Recorded here now so that
+whoever executes M3-I2 inherits the decisions rather than re-deriving them.
+
+**Anchors are healthy — 6 of 7 byte-exact.** `shared-object-creation.sh:225/504/546/590` all
+**SURVIVED** at their exact lines; `middleware/audit.py:162/178` **SURVIVED**. The defects are
+semantic. (See M3-I1's fold-in for the general lesson: a mechanical line-check would have passed
+this plan clean.)
+
+### False premises found
+
+1. **⭐ "ENV-TUNABLE REDACTION DEPTH" HAS NO DEPTH TO TUNE — and this contradicts OQ-006 as written.**
+   This file asserts it four times as settled fact (`:24`, `:46`, `:52`, `:86`), including
+   `:52`'s *"the env var tunes its depth, it does not replace it."* But `_redact_params`
+   (`agent/middleware/audit.py:178-196`) is a **flat, single-level, key-name substring match** —
+   its own docstring reads *"Return a shallow-redacted copy"* / *"Only the top level is scanned"*
+   (operator re-verified verbatim). **No recursion, no nested traversal, no depth parameter.**
+   Values pass through **unchanged and un-inspected**. The `_REDACT_SUBSTRINGS` axis (`:162-170`:
+   `api_key, apikey, token, password, secret, credential, authorization`) is a **breadth/blocklist**
+   axis, not depth. ⇒ The issue's "reuse, don't duplicate the shipped redactor" constraint and its
+   "env-tunable depth" constraint are **mutually exclusive as written**: a depth knob requires
+   building the recursive traversal the issue forbids building. → **RESOLVED by D2, below.**
+   **⚠️ This surfaced a REAL DEFECT IN SHIPPED CODE, not just a planning error:** a sensitive value
+   nested one level down — `{"filter": {"api_key": "..."}}` — **is persisted verbatim today** by
+   the existing audit path. Single production call site: `audit.py:382`. See D2 for disposition.
+2. **`docs/index-management.md` does not support the claim cited to it** (`:27`, `:34`, `:62`). The
+   file exists (11 lines, last touched May 8 — it **predates the AI work**) and **never mentions AI
+   indices, `malcolm_ai_*`, or telemetry**. It is an argument from silence dressed as documentation.
+   The *narrow* claims are independently TRUE and were verified: **no ISM policy JSON exists anywhere
+   in the repo**, and **no ISM policy is applied to any AI index**. But the strong claim at `:62`
+   ("No ISM policy exists anywhere in the repo today") is **FALSE** — **Malcolm already ships a
+   working ISM path for Arkime**: `arkime/scripts/initarkime.sh:68-73` (`INDEX_MANAGEMENT_ENABLED`
+   → `db.pl ... ism ...`), with `INDEX_MANAGEMENT_RETENTION_TIME=90d` already in
+   `config/arkime.env.example:28`. ⇒ **M3-I2-02 is net-new for AI indices but NOT precedent-free.**
+   Re-point the evidence at the code, not at this doc, and study the Arkime path before authoring.
+3. **"Reuse the shipped pipeline verbatim — no new machinery" (`:66`, `:72`) ignores that the only
+   AI-dashboard prior art BYPASSES that pipeline.** `api/project/ai/tests/benchmark_dashboards.py`
+   generates ndjson in Python and POSTs **directly** to `_import` (`:725-727`); its docstring says
+   it emits a bundle *"in the same shape"* `shared-object-creation.sh` imports — deliberately
+   **shaped like, not routed through**. Two viable paths exist; the plan silently assumes the one
+   the prior art rejected, and does not mention the rebuild or the timestamp gate. → **RESOLVED by
+   D3, below.** *Useful prior art either way:* three `malcolm_ai_*` index-pattern saved objects
+   already ship (`benchmark_dashboards.py:45-47`) with **fixed object IDs so re-import overwrites in
+   place** — a convention a new bundle should follow.
+
+### Operator decisions — 2026-07-17, rcooley. Do not re-litigate.
+
+- **D2 — DROP the redaction-depth knob. Ship fixed shallow redaction + `query_hash`, and DISCLOSE
+  the nested-value hole as a known limitation with a named follow-up owner.** This is a **deliberate
+  partial de-scope of the OQ-006 resolution**, made with the code in hand: OQ-006 resolved
+  "redaction depth is env-tunable" against an assumed recursive redactor that **does not exist**.
+  Rather than smuggle a redactor rewrite into a PII issue scoped to *reuse*, M3-I2 ships the
+  honest surface. **⚠️ The disclosure is mandatory, not optional** — `_redact_params` is shallow by
+  design and nested secrets reach the fact table. An undisclosed known hole in a PII deliverable is
+  strictly worse than a disclosed one. `M3-I2-05`'s "at the default and at a non-default redaction
+  depth" acceptance clause is **void** (it tests a knob that will not exist); replace it with an
+  assertion that **top-level redaction + hashing hold**, plus an **xfail/documented test pinning the
+  nested-value gap** so the limitation is executable knowledge rather than a sentence in a doc.
+  **Follow-up to file (NOT M3 scope):** recursive redaction in `_redact_params`, which fixes the
+  live audit path as well as telemetry.
+- **D3 — ship dashboards via `dashboards/dashboards/<uuid>.json` + `shared-object-creation.sh`**,
+  i.e. the plan as written, **not** the `benchmark_dashboards.py` direct-POST precedent. These are
+  operator-facing Malcolm dashboards and belong in Malcolm proper. **Two consequences the plan does
+  not mention and the executor MUST handle:**
+  1. **A dashboards-helper image rebuild is REQUIRED.** Bundles are baked in at build time —
+     `Dockerfiles/dashboards-helper.Dockerfile:56` (`ADD dashboards/dashboards /opt/dashboards`).
+     *(This intersects the dashboards-helper rebuild already tracked as a live carryover in
+     [[project_langgraph_migration]] — sequence them together.)*
+  2. **⚠️ A `.updated_at` freshness gate will SILENTLY SKIP the bundle.**
+     `shared-object-creation.sh:585` imports **only** if the file's `.updated_at` is newer than the
+     installed object's. A bundle with a stale or missing timestamp **is skipped with no error** —
+     the import "succeeds" and nothing appears. This is a Phase-3-shaped trap:
+     [[feedback_hermetic_test_blind_spots]] species 1, a default path no hermetic test will drive.
+     `M3-I2-05` must assert the bundle **actually landed**, by querying the saved object back — not
+     by checking the script's exit code.
+  On-disk format is **old-style JSON** (`{"objects": [...], "version": ...}`), **not** ndjson —
+  `:216` detects it and `:225` converts to ndjson at runtime; the real discovery glob is `:594`
+  (`find ... -name "*.ndjson"`).
+
 ## Issues
 
 ### M3-I2-01: Query hashing + write-time redaction at the drain boundary

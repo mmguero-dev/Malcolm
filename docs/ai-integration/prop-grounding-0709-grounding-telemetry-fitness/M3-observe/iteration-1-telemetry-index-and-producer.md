@@ -48,6 +48,138 @@ This iteration realizes proposal `prop-grounding-0709/P5.1` (telemetry index) an
 - **Soft:** the `tier_hit`/`tier_expected`/`tier_correct`/`route_confidence` columns are populated by M1 (P2.3 tier-hit emit) and M2 (P3.3 tier-attribution); authored here as unfilled schema. Their **definition** is already settled (OQ-007, below), so the schema is authoritative even while the values are pending.
 - **All Iteration-1 open questions are resolved** — **OQ-006** (telemetry cluster coupling + retention/redaction tunability) and **OQ-007** (`tier_expected` labeling source, shared with M2) were both decided on **2026-07-13 by rcooley**. OQ-006: telemetry **co-locates on Malcolm's existing OpenSearch** (same-cluster; failure-mode coupling explicitly accepted), with the ISM retention window and redaction depth **customer-tunable via env** (the tunability clauses land in Iteration 2). OQ-007: **`tier_expected` is the eval-corpus label** (join, Option A) authored in M2's `M2-I1-01`, and **this iteration's runtime telemetry mirrors the identical definition** — no runtime heuristic. Both decisions are folded into `M3-I1-01` and `M3-I1-02`; **no issue in this iteration carries an open OQ.** The reciprocal `blocks-issues` edges are recorded on the resolved OQ files (OQ-006 → `M3-I1-02`; OQ-007 → `M3-I1-01`).
 
+## Execution corrections (2026-07-17) — BINDING over the pre-execution issue text
+
+Kickoff pre-flight per [[feedback_multi_agent_execution]] rule 22: every code citation in this
+file was re-opened at its cited range against `langchain-poc @ 89e498d1` — **146 commits** past
+the `@89b4dc56` anchors. Corrections below are **binding**; where they conflict with the issue
+prose above, these win.
+
+**⭐ THE HEADLINE, AND IT INVERTS THE SIBLINGS' LESSON: the anchors did NOT rot — the CLAIMS did.**
+8 of 10 code citations are **byte-exact** after 146 commits (M3-I2's are 6/7; the proposal's are
+10/10). The sibling trees found 13 and 5 false premises *from line drift*; this tree found **zero**
+worth fixing. **A mechanical line-check would have passed this plan clean.** Every real defect is
+semantic: the cited line still says what it said, but the claim *about* it is untrue. ⇒ Rule 22's
+mechanical anchor-check is **necessary but not sufficient** — it verifies that a citation still
+*points* somewhere, never that the sentence built on it is *true*. Feed this to the SOP amendment.
+
+### False premises found (verified in-pass; operator independently re-verified 1, 2, 5)
+
+1. **`tier_hit` HAS NO DATA PATH — this would have shipped a permanently-null column.** Issue
+   `M3-I1-03` says the drain carries "the tier-hit signal emitted by the M1 grounding tools." It
+   cannot. The tools emit it in their **return dict** (`agent/tools.py:659` `"tier_hit": "1"`,
+   `:678` `"tier_hit": "2"`), but `_build_result_summary` (`agent/middleware/audit.py:258-309`)
+   records **only** `outcome`/`node_name`/`size`/`first_row_keys`/`error` and drops it, and
+   `AuditEntry` (`agent/state.py:38-60`) is `model_config = ConfigDict(frozen=True)` with exactly
+   6 fields — nowhere to put it. A drain sourced from `state.audit_trail` emits `tier_hit: null`
+   forever. **This is species 5 of [[feedback_hermetic_test_blind_spots]]** (a number that looks
+   like a measurement but isn't), caught pre-execution for once rather than in Phase 3.
+   → **RESOLVED by operator decision D1, below.**
+2. **`route_confidence` HAS NEVER EXISTED IN CODE.** The proposal (`:381`) groups it with the tier
+   triple as though M2 mirrors all four; **it does not**. `corpus_fitness_tier_emit.py`
+   (`TierAttributionDoc`, `:187-214`, `extra="forbid"`) implements exactly `tier_hit` /
+   `tier_expected` / `tier_correct` — a **triple, not a quartet**. Repo-wide
+   `grep route_confidence` over `*.py`/`*.json`/`*.yml` → **0 hits** (operator re-verified; it
+   lives only in planning prose and the proposal). There is **no producer and no offline mirror**.
+   OQ-007's "one shared definition" guarantee covers **three** fields.
+   → `M3-I1-01` maps `route_confidence` as **nullable, explicitly unpopulated**, disclosed as
+   having no producer. It is **not** part of the OQ-007 mirror claim. Do not describe the mapping
+   as "mirroring M2" for this field — that sentence would be false the day it is written.
+3. **The T6 citation is misattributed AND the contract contradicts itself.**
+   `dspy-optimized-routing-07-09-2026.md:L251-L262` does **not** contain the quoted "must align
+   before landing to avoid a rename later" — that phrase is at **`:152`** (a cross-cutting table
+   row). Worse: T6's *actual* stated mechanism (`:251-256`) is **"the existing OTel→OpenSearch path
+   (`api/project/ai/agent/tracing.py`)"** — which **P5.1 explicitly forbids extending**
+   (`traces` is OTel/Data-Prepper-locked, `dynamic:true`). A **shared writer helper does not fit a
+   producer specced to emit via OTel spans.** Also: `:255` still spells the index
+   **`malcolm-ai-telemetry-*` with HYPHENS** — the exact rename OQ-003 exists to prevent. And
+   "co-producer" is **not the sibling's word** (it appears only in *our* proposal, `:160`/`:389`) —
+   the role is assigned to them, never accepted. → **RESOLVED by operator decision D4, below.**
+4. **The rollover write-alias is NOT net-new** (this file `:65` and the milestone-index Phase-4
+   finding both claim it is). The `is_write_index` alias idiom already ships **three times**:
+   `tests/eval/matrix_runner.py:472`, `tests/eval/corpus_fitness_tier_emit.py:305`,
+   `tests/benchmark_to_opensearch.py:254` — all `INDEX = f"{PREFIX}-000001"` / `ALIAS = PREFIX`
+   with `already_exists` tolerance. **Mirror that proven idiom; do not invent one.** What IS
+   genuinely net-new is the **ISM rollover policy** (M3-I2-02) — the plan conflated the two.
+   *Confirmed true:* no ISM policy exists anywhere in `api/`; `malcolm_ai_telemetry` has no index,
+   template, or creating code. `tests/benchmark_to_opensearch.py:24` already **reserves** the name
+   as "the planned runtime fact table."
+5. **`size` will be a CONSTANT `4` for exactly the grounding tools M3 cares about.**
+   `_ROW_KEYS` (`agent/middleware/audit.py:204`) is `("rows", "documents", "sessions")`; the
+   grounding tools return `dashboards` / `panels`. Neither matches, so
+   `_result_size_and_first_keys` falls through to `return len(result), None` (`:239`) — `size` =
+   the **dict-key count**, and `first_row_keys` = `None`. The plan's `result_summary`→`size`
+   mapping (`:75`) therefore emits a meaningless constant. → `M3-I1-03` must either extend
+   `_ROW_KEYS` with `("dashboards", "panels")` or map `size` as null for these tools. **Do not
+   ship the constant 4** — a `4` reads as a measurement; it isn't one.
+
+### Anchor corrections (all minor — the symbols survived)
+
+- `bootstrap.py:117` `_put_traces_template` → **`def` is at `:116`** (`:117` is its docstring). Off-by-one.
+- `bootstrap.py:182` "prefix env in `main()`" → **incomplete**: `main()` reads **two** env vars,
+  `AI_CHECKPOINT_INDEX_PREFIX` (`:182`) **and** `AI_TRACES_INDEX_PREFIX` (`:183`). The full pattern
+  `M3-I1-02` must mirror for `AI_TELEMETRY_INDEX_PREFIX` is **`:182-183` plus the paired calls at
+  `:193-194`**.
+- `api/project/ai/audit.py:75` "async write style to reuse" → `:75` is `async def log_tool_call`, a
+  **wrapper that only delegates**; the reusable async-httpx write body is **`:46-56`** inside
+  `log()`. ⚠️ **`log_tool_call` has ZERO callers repo-wide — it is dead code.** Do not model the
+  drain on an unexercised path without saying so.
+- **SURVIVED byte-exact** (do not re-check): `middleware/audit.py:52-68`, `:162`, `:178`;
+  `traces_index_template.json:14` (`dynamic:true`); `index_template.json:14` (`dynamic:strict`);
+  `audit.py:22`; `tracing.py:364-380` (the "no ISM rollover yet" comment is real and quoted correctly).
+
+### Inherited-machinery truths (consume, do not rebuild)
+
+- **⚠️ `ship_matrix_cells` is in `tests/eval/matrix_runner.py:508`, NOT in `benchmark_to_opensearch`**
+  (which ships `ship_run(record)` at `:292` for the *routing* benchmark). Three shippers exist, each
+  owning its own `BENCHMARK`/`PREFIX`/`TEMPLATE`, sharing only `credentials()`/`_session()`.
+  *(This corrects an error in the operator's own carried notes — logged as evidence for rule 21.)*
+- `_session()` (`benchmark_to_opensearch.py:158-165`) returns **`None` when no creds**, which is what
+  makes shipping self-disable. `credentials()` (`:140-155`) prefers env, else parses the curlrc via
+  `malcolm_utils.ParseCurlFile` — the value **is quoted** (`user: "u:p"`).
+- **⚠️ THE SILENT-DROP HAZARD IS `cell_to_doc`-SPECIFIC, NOT a property of `dynamic:strict`.**
+  `matrix_runner.py:446-459` projects `{k: v for k, v in cell.items() if k in mapped and v is not None}`
+  **before** the bulk request, so an unmapped column never reaches OpenSearch and strict never fires.
+  Note `and v is not None` **also drops null-valued mapped fields** — directly relevant to the nullable
+  `route_confidence`/`tier_hit` columns above. **`matrix_runner.py:228-229` asserts strict "fails
+  loudly" — that comment is FALSE**; the correct description is 46 lines later at `:274-281`. Two
+  comments in one file assert opposites. **If M3-I1-01/03 copy the projection pattern, they must copy
+  a `CI_COLUMNS`-style pinning test with it.**
+- `tier_hit` enum is `Literal["1","2","none"]` (`corpus_fitness_tier_emit.py:200`), **but the runtime
+  tools can only ever emit `"1"` or `"2"`** — `"none"` is an eval-side computed value. A runtime
+  mapping mirroring the eval enum will never see `"none"` from the tool path. Mirror the enum for
+  apples-to-apples comparison, but **do not write a test asserting runtime emits `"none"`.**
+
+### Operator decisions — 2026-07-17, rcooley. Do not re-litigate.
+
+- **D1 — `tier_hit` reaches the drain via `_build_result_summary`.** Add `tier_hit` to the compact
+  JSON that `_build_result_summary` (`middleware/audit.py:258-309`) encodes into
+  `AuditEntry.result_summary` (which is a **`str`**, `state.py:55` — verified). This is **additive
+  and leaves the frozen `AuditEntry` untouched**; that model is langgraph-0513 substrate shared
+  beyond this initiative, and mutating it is out of scope. ⚠️ **`_build_result_summary` is bounded by
+  `_RESULT_SUMMARY_MAX_LEN` and sheds fields on overflow** (`first_row_keys` first, then `error`
+  truncated) — **`tier_hit` MUST join the never-dropped set**, or it silently vanishes on large
+  results and we ship the null column by a different door. A regression test must cover the
+  overflow path, not just the happy path.
+- **D4 — `M3-I1-04` is REDUCED to a contract note; no shared writer helper is built.** Building a
+  writer helper against a producer specced to emit via OTel spans would be machinery for a
+  mechanism that contradicts P5.1. Instead: (a) write the boundary note **into the sibling's
+  planning tree** addressed to *whoever executes dspy T6* — per rule 20, the agreement's purpose is
+  to bind a session that does not exist yet, so a note in *our* tree or a scratchpad would
+  evaporate; (b) **fix the hyphenated `malcolm-ai-telemetry-*` at its source** (`:255`) to the
+  resolved underscore name — that is the rename OQ-003 exists to prevent, and it is one character.
+  `M3-I1-04` already `Blocks: none`, so this de-scoping costs the DAG nothing.
+- **D-route_confidence — map nullable + disclose** (see false premise 2). Consistent with the
+  initiative's standing rule: *an unmeasured value must be `None` + an explicit status, never `0.0`,
+  never a silently-absent key.*
+- **D-env-naming — `AI_TELEMETRY_*`**, matching the `AI_CHECKPOINT_INDEX_PREFIX` /
+  `AI_TRACES_INDEX_PREFIX` precedent in the same `main()` this issue extends. NB Malcolm ships a
+  separate deployment-level `INDEX_MANAGEMENT_*` convention (`config/arkime.env.example:24-36`,
+  applied by `arkime/scripts/initarkime.sh:68-73`) — **deliberately not reused**: it is Arkime-scoped
+  and would couple AI-telemetry retention to session-data retention, which have different budgets.
+  Its `INDEX_MANAGEMENT_RETENTION_TIME=90d` default does, however, anchor M3-I2-02's default to the
+  **top of the plan's 30–90d band**.
+
 ## Issues
 
 ### M3-I1-01: Telemetry fact-table index template
