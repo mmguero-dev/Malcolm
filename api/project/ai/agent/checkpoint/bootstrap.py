@@ -9,7 +9,9 @@ table:
   2. If {prefix}-000001 does not exist, create it.
 
 The telemetry index additionally gets a rollover write alias
-({prefix} -> {prefix}-000001); the ISM policy that rolls it is M3-I2-02's.
+({prefix} -> {prefix}-000001) plus the ISM rollover->delete retention policy
+that rolls and expires it (M3-I2-02); the retention window is env-tunable
+(AI_TELEMETRY_RETENTION_DAYS, default 90d).
 
 All three share ONE OpenSearch client, endpoint and credential path (OQ-006:
 same cluster, resolved 2026-07-13).
@@ -31,7 +33,7 @@ import sys
 from pathlib import Path
 
 from opensearchpy import OpenSearch
-from opensearchpy.exceptions import RequestError, TransportError
+from opensearchpy.exceptions import ConflictError, RequestError, TransportError
 
 LOG = logging.getLogger("ai.checkpoint.bootstrap")
 
@@ -40,6 +42,43 @@ TRACES_TEMPLATE_JSON_PATH = Path(__file__).parent / "traces_index_template.json"
 TELEMETRY_TEMPLATE_JSON_PATH = (
     Path(__file__).parent / "malcolm_ai_telemetry_index_template.json"
 )
+TELEMETRY_ISM_POLICY_JSON_PATH = (
+    Path(__file__).parent / "malcolm_ai_telemetry_ism_policy.json"
+)
+
+#: Index setting the ISM ``rollover`` action reads to know which write alias to
+#: roll. Set on the telemetry index template so every index in the series --
+#: ``-000001`` and every rolled ``-00000N`` -- carries it; without it the
+#: rollover action fails with "Missing rollover_alias index setting".
+TELEMETRY_ROLLOVER_ALIAS_SETTING = (
+    "index.plugins.index_state_management.rollover_alias"
+)
+
+
+def _telemetry_ism_policy_id(prefix: str) -> str:
+    """Policy id for a given telemetry prefix (mirrors the template naming).
+
+    Derived from the prefix, not baked into the JSON, so a smoke/test prefix
+    registers its own policy rather than clobbering production's -- exactly how
+    :func:`_put_telemetry_template` rewrites ``index_patterns`` from the prefix.
+    """
+    return f"{prefix}_ism"
+
+
+def _telemetry_retention_days() -> int:
+    """Resolve the env-tunable retention window (days).
+
+    OQ-006 (resolved 2026-07-13, rcooley): the retention window is customer-
+    tunable per deployment -- disk budgets and data-handling policies differ --
+    so it lives in an env var, not the policy JSON. Default 90d sits at the top
+    of the ~30-90d band and aligns with Arkime's ``INDEX_MANAGEMENT_RETENTION_TIME``
+    (``config/arkime.env.example:28``). Sibling of ``AI_TELEMETRY_INDEX_PREFIX``.
+
+    Numeric-env precedent: ``int(os.environ.get("AI_EXECUTE_RATE_LIMIT", "30"))``
+    (``api/project/ai/routes.py:44``). A non-numeric override raises here and
+    fails the bootstrap loudly, rather than silently retaining forever.
+    """
+    return int(os.environ.get("AI_TELEMETRY_RETENTION_DAYS", "90"))
 
 
 def _parse_curlrc(path: str) -> dict:
@@ -178,6 +217,15 @@ def _put_telemetry_template(client: OpenSearch, prefix: str) -> None:
     """
     body = json.loads(TELEMETRY_TEMPLATE_JSON_PATH.read_text())
     body["index_patterns"] = [f"{prefix}-*"]
+    # Inject the ISM rollover_alias setting (M3-I2-02). The rollover ACTION in
+    # the ISM policy rolls the alias named by this setting; putting it on the
+    # TEMPLATE (rather than only on -000001 at create time) is what makes every
+    # rolled index -00000N carry it, so the *second* and later rollovers don't
+    # stall on "Missing rollover_alias index setting". The alias name equals the
+    # bare prefix -- the same write alias _ensure_telemetry_index creates.
+    tmpl = body.setdefault("template", {})
+    settings = tmpl.setdefault("settings", {})
+    settings[TELEMETRY_ROLLOVER_ALIAS_SETTING] = prefix
     resp = client.indices.put_index_template(name=prefix, body=body)
     LOG.info("PUT _index_template/%s (telemetry) -> %s", prefix, resp)
 
@@ -232,6 +280,100 @@ def _ensure_telemetry_index(client: OpenSearch, prefix: str) -> None:
         raise
 
 
+def _render_telemetry_ism_policy(prefix: str, retention_days: int) -> dict:
+    """Load the ISM policy JSON and render the two per-deployment values.
+
+    The on-disk JSON is a valid, standalone-readable default (90d, the
+    production prefix). This function rewrites exactly two things from the
+    environment, mirroring how :func:`_put_telemetry_template` rewrites
+    ``index_patterns`` from the prefix:
+
+    * the ``delete`` transition's ``min_index_age`` -> ``{retention_days}d``
+      (the env-tunable retention window, OQ-006);
+    * every ``ism_template.index_patterns`` entry -> ``{prefix}-*`` so a
+      smoke/test prefix attaches its policy to its OWN indices, never
+      production's.
+
+    Returns the request body for ``put_policy`` (``{"policy": {...}}``).
+    """
+    body = json.loads(TELEMETRY_ISM_POLICY_JSON_PATH.read_text())
+    policy = body["policy"]
+
+    age = f"{retention_days}d"
+    delete_transitions = 0
+    for state in policy.get("states", []):
+        for transition in state.get("transitions", []):
+            if transition.get("state_name") == "delete":
+                transition.setdefault("conditions", {})["min_index_age"] = age
+                delete_transitions += 1
+    if delete_transitions == 0:
+        # The JSON is owned here; a missing delete transition means a silent
+        # "retain forever" policy shipped. Fail loud rather than apply it.
+        raise ValueError(
+            "ISM policy JSON has no transition to the 'delete' state; "
+            "retention window would never be applied"
+        )
+
+    for tmpl in policy.get("ism_template", []):
+        tmpl["index_patterns"] = [f"{prefix}-*"]
+
+    return body
+
+
+def _put_telemetry_ism_policy(client: OpenSearch, prefix: str) -> None:
+    """Register the rollover->delete ISM policy and attach it (M3-I2-02).
+
+    NET-NEW: no ISM policy exists for any AI index today (repo-wide grep for
+    ``_plugins/_ism``/``ism_template``/``policy_id`` finds only unrelated Zeek
+    field names). The Arkime ISM path (``arkime/scripts/initarkime.sh:66-73``)
+    governs SESSION data on its own ``INDEX_MANAGEMENT_*`` budget and is
+    deliberately NOT reused -- coupling AI-telemetry retention to session-data
+    retention would be wrong (different budgets, OQ-006).
+
+    Two attach mechanisms, on purpose (order-independent + idempotent):
+
+    * ``ism_template`` in the policy body auto-applies the policy to indices
+      created *after* the policy exists -- i.e. the rolled ``-00000N`` indices.
+    * ``add_policy`` on the already-created ``-000001`` (which predates the
+      policy in ``main()``'s order, so ``ism_template`` would not retro-apply to
+      it) attaches it explicitly.
+
+    Idempotent: a re-PUT of an existing policy returns 409
+    ``version_conflict_engine_exception`` (ISM requires seq_no/primary_term for
+    updates); treated as a no-op, matching the already-exists tolerance of the
+    index helpers. ``add_policy`` is idempotent by API contract ("does not
+    change the policy if the index already has one").
+    """
+    policy_id = _telemetry_ism_policy_id(prefix)
+    retention_days = _telemetry_retention_days()
+    body = _render_telemetry_ism_policy(prefix, retention_days)
+
+    ism = client.plugins.index_management
+    try:
+        resp = ism.put_policy(policy=policy_id, body=body)
+        LOG.info(
+            "PUT _plugins/_ism/policies/%s (retention=%dd) -> %s",
+            policy_id,
+            retention_days,
+            resp,
+        )
+    except (ConflictError, RequestError) as e:
+        info = getattr(e, "info", {}) or {}
+        err = (info.get("error") or {}) if isinstance(info, dict) else {}
+        err_type = err.get("type") if isinstance(err, dict) else None
+        if e.status_code == 409 or err_type in (
+            "version_conflict_engine_exception",
+            "resource_already_exists_exception",
+        ):
+            LOG.info("ISM policy %s already exists; no-op", policy_id)
+        else:
+            raise
+
+    index = f"{prefix}-000001"
+    resp = ism.add_policy(index=index, body={"policy_id": policy_id})
+    LOG.info("POST _plugins/_ism/add/%s (policy_id=%s) -> %s", index, policy_id, resp)
+
+
 def _ensure_index(client: OpenSearch, prefix: str) -> None:
     index = f"{prefix}-000001"
     if client.indices.exists(index=index):
@@ -275,6 +417,7 @@ def main() -> int:
         _ensure_traces_index(client, traces_prefix)
         _put_telemetry_template(client, telemetry_prefix)
         _ensure_telemetry_index(client, telemetry_prefix)
+        _put_telemetry_ism_policy(client, telemetry_prefix)
     except TransportError as e:
         LOG.error("OpenSearch transport error: %s", e)
         return 2

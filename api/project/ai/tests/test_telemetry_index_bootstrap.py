@@ -94,9 +94,42 @@ class _FakeIndices:
         return self.indices[index].get("aliases", {})
 
 
+class _FakeIndexManagement:
+    """Records ISM policy PUTs + add-policy calls (M3-I2-02 wires this in main()).
+
+    Added when M3-I2-02 taught ``main()`` to register the rollover->delete ISM
+    policy: a real OpenSearch client always exposes
+    ``client.plugins.index_management``, so the ``main()`` tests below -- which
+    inject this fake at the ``_build_client`` seam -- need the same surface or
+    ``main()`` would ``AttributeError`` and return 1. The ISM *behaviour* is
+    asserted in ``test_telemetry_ism_policy.py``; here it only needs to not blow
+    up the pre-existing wiring assertions.
+    """
+
+    def __init__(self) -> None:
+        self.policies: dict[str, dict] = {}
+        self.put_policy_calls: list[str] = []
+        self.add_policy_calls: list[tuple[str, str | None]] = []
+
+    def put_policy(self, policy, body=None, params=None, headers=None):  # noqa: ANN001
+        self.put_policy_calls.append(policy)
+        self.policies[policy] = body
+        return {"acknowledged": True}
+
+    def add_policy(self, index, body=None, params=None, headers=None):  # noqa: ANN001
+        self.add_policy_calls.append((index, (body or {}).get("policy_id")))
+        return {"failures": False, "updated_indices": 1}
+
+
+class _FakePlugins:
+    def __init__(self) -> None:
+        self.index_management = _FakeIndexManagement()
+
+
 class _FakeClient:
     def __init__(self) -> None:
         self.indices = _FakeIndices()
+        self.plugins = _FakePlugins()
 
 
 @pytest.fixture
