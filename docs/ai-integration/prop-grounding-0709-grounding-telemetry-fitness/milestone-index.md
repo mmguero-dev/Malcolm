@@ -341,3 +341,35 @@ carries an open blocking OQ; no risk-acceptance override was needed.
   down; grounding index intact (6331). Artifacts committed `16f70d9c`: `report_baseline.json` (first
   regression-gate baseline) + `corpus_fitness/RESULTS-2026-07-16.md`. **M2-I1 FULLY COMPLETE. Next =
   M2-I2 (model-fitness matrix); then M3 (observe).**
+- **2026-07-17 (M3-I1 kickoff pre-flight — anchors verified, 8 false premises recorded)** — Execution
+  of **M3-I1** (telemetry-index-and-producer) started under the multi-agent SOP; integration branch
+  `prop-grounding-0709/M3-I1` off `langchain-poc @ 89e498d1`. **Rule-22 pre-flight (3 parallel
+  verifier agents) re-opened every code citation against 146 commits of drift.** ⭐ **The anchors did
+  NOT rot — the CLAIMS did** (8/10 byte-exact in I1, 6/7 in I2, 10/10 in the proposal; the sibling
+  trees found 13 and 5 false premises *from line drift*, this tree found ~0). **A mechanical
+  line-check would have passed the plan clean** — rule 22 is necessary but not sufficient. 8 false
+  *semantic* premises recorded in a kickoff fold-in (`c304ab74`): `tier_hit` had no data path;
+  `route_confidence` has never existed in code; the T6 citation is misattributed AND its mechanism
+  (OTel spans) contradicts P5.1; the rollover write-alias is not net-new (3 precedents); `size` would
+  be a constant 4; "env-tunable redaction depth" has no depth to tune (and the shipped redactor
+  leaks nested secrets); `index-management.md` doesn't support its citation; the "reuse the pipeline"
+  premise ignores that the only AI-dashboard prior art bypasses it. 6 operator decisions pinned (D1–D4
+  + route_confidence-nullable + `AI_TELEMETRY_*` naming).
+- **2026-07-17 (M3-I1 EXECUTED — all 6 issues merged; acceptance gate PASS)** — Iteration M3-I1
+  executed end-to-end on `prop-grounding-0709/M3-I1` (tip `271629e6`, unpushed, awaiting Phase-5 ff).
+  **R1** `01` (telemetry index template, 19 fields `dynamic:strict`, `20a0658a`) → **R2** `02∥03∥04`
+  (bootstrap+rollover-alias `30b61fa7` ∥ producer drain `a77874e9` ∥ T6 boundary-note-in-sibling-tree
+  `886d22b3`) → **R3** `06` (drain→`routes.py` wiring, `1611cfea` — **a NEW issue created at R2 close**
+  because the drain shipped with no caller: [[feedback_hermetic_test_blind_spots]] shape 2, caught
+  *pre*-Phase-3 for the first time) → **R4** `05` (integrity type-acceptance oracle, `271629e6`).
+  Operator fold-in `c0a57baa` fixed 7 `@pytest.mark.asyncio` tests in the merged `03` that silently
+  didn't run without the unpinned plugin (a subagent-venv false green). **Acceptance gate PASS:
+  `api/project/ai/tests/` = 1443 passed / 18 skipped / 0 failed** (production-pinned venv, skip
+  count 18). **145 net-new hermetic tests, all mutation-verified.** ⭐ **THE HEADLINE FINDING (`886d22b3`
+  + operator re-verify): the sibling's OQ-003 is RESOLVED as Option C (isolated `malcolm_ai_routing-*`,
+  rejecting the shared index) — so T6 is NOT a co-producer of our index, and our proposal is the stale
+  side.** A subagent **refused operator decision D4(b)** ("fix the hyphen") and was right — the fix
+  would have encoded the rejected Option A into a stable doc (3rd operator-overturn of the iteration;
+  4 total premise-corrections). **Deferred to Phase 3 (rlyeh live cluster): real bootstrap
+  registration + a live `dynamic:strict` accept of a drained doc + the `/ask` drain-latency cost.
+  Next = M3-I2 (dashboards + retention) — D2/D3 already pinned — then Phase 3, then Phase 5 ff.**

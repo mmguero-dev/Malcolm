@@ -403,3 +403,67 @@ mechanical anchor-check is **necessary but not sufficient** — it verifies that
   `Blocked by: OQ-003` + the `blocked` label though it resolved 2026-07-09; `M1-I3-04`'s description
   still presupposes Option A (flagged twice by their own reviews, never applied); resolved OQ-003's
   `## Deferral` still reads "Not applicable (status `open`)".
+
+## Round-3 / Round-4 outcomes + iteration close (2026-07-17)
+
+- **R3 `M3-I1-06` → `1611cfea`** (the wiring issue R2 surfaced). Drain wired into the graph-end path
+  in `routes.py` (+106) behind the existing `AI_AUDIT_ENABLED` gate, best-effort (a drain exception
+  is swallowed + logged, **never fails the request** — tested explicitly) + `test_telemetry_wiring.py`
+  (**10 tests**). **7-mutation table, all killed** — including empty-`traceId` join key and the
+  gate-always-on and error-propagation mutants; the tests drive the **real** `/ask`/`/workflow`/
+  `/execute` entrypoints, not the drain directly.
+  **⭐ The author caught a duplicate-emission bug in the operator's own wiring recipe and was right:**
+  the recipe said "one call at each `graph.invoke` site"; applied to `/confirm` that re-drains a
+  **cumulative** `audit_trail` (append-reducer, auto-ids, no dedup) and re-emits every pre-pause row.
+  Fix: drain only the **three thread-starting** entrypoints; `/confirm` deliberately undrained (a
+  thread drains exactly once). **Known cost, documented:** a destructive tool's *post-resume* row is
+  not telemetered — a follow-up owns it. The recipe's `getattr(handler, "last_trace_id")` also
+  assumed a local `handler` that doesn't exist here; adapted to read it off the graph's bound
+  `RunnableConfig` callbacks.
+- **⚠️ OPERATOR FOLD-IN `c0a57baa` — a false-green in already-merged M3-I1-03, caught by
+  Phase-3-style re-verification.** `test_telemetry_drain.py` marked **7** tests `@pytest.mark.asyncio`.
+  `pytest-asyncio` is **NOT pinned in `api/requirements.txt`**, and **no other test in the repo** uses
+  that marker — the convention is an explicit `asyncio.run()` in a sync `def` (verified: ~11 files).
+  In a production-faithful venv those 7 tests **do not run** ("async functions are not natively
+  supported"); the M3-I1-03 subagent's venv had drifted to include the plugin, giving a **false
+  green** on 7 tests. This is [[feedback_hermetic_test_blind_spots]] shape 3 (an *un-run* test read as
+  passed) crossed with [[feedback_python_env_conventions]] (a subagent venv must mirror production, not
+  add convenience plugins). Converted all 7 to `asyncio.run()`; **0 `pytest.mark.asyncio` remain
+  tree-wide**; all 57 drain tests now genuinely run and pass without the plugin. *The subagent's own
+  reported counts were the tell — an operator re-run in a clean venv is why it surfaced before Phase 3.*
+- **R4 `M3-I1-05` → `271629e6`** (acceptance gate). `test_telemetry_integrity.py` (**28 tests**).
+  **The operator's prompt premise was FALSE — caught in-pass (the 4th such overturn this iteration):**
+  the brief said "nobody asserts `DRAIN_COLUMNS ⊆ template_properties`"; M3-I1-03 **already** asserts
+  it **bidirectionally** (`test_drain_columns_are_all_mapped_in_the_template` +
+  `test_every_mapped_column_is_emitted_by_the_drain`, both loading the real artifacts) — operator
+  re-verified at `test_telemetry_drain.py:113,119`. The key-set seam was already crossed, and the two
+  sets are **exactly equal** (19 = 19). The subagent pivoted to the genuinely-uncovered axis: **type
+  acceptance under `dynamic:strict`** — a strict-mapping type-acceptance oracle driving real documents
+  (tier-1/tier-2, overflow, error, HITL, ndjson wire body) from the real `_build_result_summary` →
+  `entry_to_doc` → template. **4-mutation table incl. a vacuity self-check** (mutate the oracle to
+  always-accept → 9 self-tests fail). **No production defect** — the drain emits mapping-compatible
+  types on every path today; the gate guards that invariant against future drift.
+
+### ✅ ITERATION 1 ACCEPTANCE GATE — PASS (2026-07-17, integration tip `271629e6`)
+Full AI suite on the integration tip in a venv pinned from `api/requirements.txt`:
+**`api/project/ai/tests/` = 1443 passed / 18 skipped / 0 failed** (operator-run; **skip count 18 =
+the venv-stable figure** — a drifted venv reports more and gives a false green, per M2-I2-03).
+Net-new tests this iteration: **template 31 + bootstrap 19 + drain 57 + wiring 10 + integrity 28 =
+145**, all hermetic (no live cluster, no LLM), all mutation-verified by their authors.
+**All 6 issues (01–06) merged; ff-only invariant to `langchain-poc` intact; operator worktree accrued
+0 commits Phase 1→here.**
+
+**Deferred to Phase 3 (live cluster on rlyeh) — nothing silently dropped:** the bootstrap actually
+registering the template + rollover alias on live OpenSearch; a real graph-end drain emitting a
+document that a live `dynamic:strict` index **accepts** (the integrity oracle is hermetic — only a
+live write proves strict doesn't reject); the `/ask` latency cost of the synchronous best-effort
+drain when `AI_AUDIT_ENABLED=true`.
+
+**Follow-ups owed (tracked, non-blocking):**
+1. **Reconcile the proposal + `supersession-patches.md:121-130` against the sibling's resolved OQ-003**
+   (Option C, isolated `malcolm_ai_routing-*`) — our "P5 owns, T6 co-produces" framing
+   (`grounding-telemetry-fitness-07-09-2026.md:160,389`) is contradicted by a resolved sibling OQ.
+2. **`AI_BRANCH_OVERVIEW.md:339-352`** says "three index families" + calls ISM/rollover a
+   "post-M2 follow-on" — telemetry is now a **fourth** and the claim has a counterexample. Unowned.
+3. **A destructive tool's post-`/confirm`-resume audit row is not telemetered** (the drain-once policy
+   above). Needs dedup (stable doc ids or a drained-watermark) before `/confirm` can safely drain.
