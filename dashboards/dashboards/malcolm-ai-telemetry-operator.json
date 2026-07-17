@@ -1,0 +1,183 @@
+{
+  "objects": [
+    {
+      "id": "malcolm-ai-telemetry-operator-dashboard",
+      "type": "dashboard",
+      "updated_at": "2026-07-17T00:00:00.000Z",
+      "version": "1",
+      "attributes": {
+        "title": "Malcolm AI \u2014 Telemetry (Operator)",
+        "hits": 0,
+        "description": "Operator view of the malcolm_ai_telemetry-* fact table (prop-grounding-0709 M3-I2-03): tool volume, HITL override rate, outcome:error stalls, latency by model, and an activity timeline.",
+        "panelsJSON": "[{\"version\": \"7.10.0\", \"gridData\": {\"x\": 0, \"y\": 0, \"w\": 12, \"h\": 10, \"i\": \"1\"}, \"panelIndex\": \"1\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_1\"}, {\"version\": \"7.10.0\", \"gridData\": {\"x\": 12, \"y\": 0, \"w\": 18, \"h\": 10, \"i\": \"2\"}, \"panelIndex\": \"2\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_2\"}, {\"version\": \"7.10.0\", \"gridData\": {\"x\": 30, \"y\": 0, \"w\": 18, \"h\": 10, \"i\": \"3\"}, \"panelIndex\": \"3\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_3\"}, {\"version\": \"7.10.0\", \"gridData\": {\"x\": 0, \"y\": 10, \"w\": 24, \"h\": 16, \"i\": \"4\"}, \"panelIndex\": \"4\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_4\"}, {\"version\": \"7.10.0\", \"gridData\": {\"x\": 24, \"y\": 10, \"w\": 24, \"h\": 16, \"i\": \"5\"}, \"panelIndex\": \"5\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_5\"}]",
+        "optionsJSON": "{\"hidePanelTitles\": false, \"useMargins\": true}",
+        "version": 1,
+        "timeRestore": true,
+        "timeTo": "now",
+        "timeFrom": "now-30d",
+        "refreshInterval": {
+          "pause": true,
+          "value": 0
+        },
+        "kibanaSavedObjectMeta": {
+          "searchSourceJSON": "{\"query\": {\"query\": \"\", \"language\": \"kuery\"}, \"filter\": []}"
+        }
+      },
+      "references": [
+        {
+          "name": "panel_1",
+          "type": "visualization",
+          "id": "malcolm-ai-telemetry-error-stalls"
+        },
+        {
+          "name": "panel_2",
+          "type": "visualization",
+          "id": "malcolm-ai-telemetry-hitl-override"
+        },
+        {
+          "name": "panel_3",
+          "type": "visualization",
+          "id": "malcolm-ai-telemetry-tool-volume"
+        },
+        {
+          "name": "panel_4",
+          "type": "visualization",
+          "id": "malcolm-ai-telemetry-latency-by-model"
+        },
+        {
+          "name": "panel_5",
+          "type": "visualization",
+          "id": "malcolm-ai-telemetry-activity-timeline"
+        }
+      ]
+    },
+    {
+      "id": "malcolm-ai-telemetry-tool-volume",
+      "type": "visualization",
+      "updated_at": "2026-07-17T00:00:00.000Z",
+      "version": "1",
+      "attributes": {
+        "title": "Tool volume (invocations by tool)",
+        "visState": "{\"title\": \"Tool volume (invocations by tool)\", \"type\": \"horizontal_bar\", \"aggs\": [{\"id\": \"1\", \"enabled\": true, \"type\": \"count\", \"schema\": \"metric\", \"params\": {}}, {\"id\": \"2\", \"enabled\": true, \"type\": \"terms\", \"schema\": \"segment\", \"params\": {\"field\": \"tool_name\", \"orderBy\": \"1\", \"order\": \"desc\", \"size\": 20, \"otherBucket\": false, \"missingBucket\": false}}], \"params\": {\"type\": \"histogram\", \"grid\": {\"categoryLines\": false}, \"categoryAxes\": [{\"id\": \"CategoryAxis-1\", \"type\": \"category\", \"position\": \"left\", \"show\": true, \"scale\": {\"type\": \"linear\"}, \"labels\": {\"show\": true, \"filter\": false, \"truncate\": 200}, \"title\": {}}], \"valueAxes\": [{\"id\": \"ValueAxis-1\", \"name\": \"LeftAxis-1\", \"type\": \"value\", \"position\": \"bottom\", \"show\": true, \"scale\": {\"type\": \"linear\", \"mode\": \"normal\"}, \"labels\": {\"show\": true, \"rotate\": 0, \"filter\": false, \"truncate\": 100}, \"title\": {\"text\": \"Invocations\"}}], \"seriesParams\": [{\"show\": true, \"type\": \"histogram\", \"mode\": \"stacked\", \"data\": {\"label\": \"Invocations\", \"id\": \"1\"}, \"valueAxis\": \"ValueAxis-1\", \"drawLinesBetweenPoints\": true, \"showCircles\": true}], \"addTooltip\": true, \"addLegend\": true, \"legendPosition\": \"right\", \"times\": [], \"addTimeMarker\": false, \"labels\": {\"show\": false}}}",
+        "uiStateJSON": "{}",
+        "description": "",
+        "version": 1,
+        "kibanaSavedObjectMeta": {
+          "searchSourceJSON": "{\"query\": {\"query\": \"\", \"language\": \"kuery\"}, \"filter\": [], \"indexRefName\": \"kibanaSavedObjectMeta.searchSourceJSON.index\"}"
+        }
+      },
+      "references": [
+        {
+          "name": "kibanaSavedObjectMeta.searchSourceJSON.index",
+          "type": "index-pattern",
+          "id": "malcolm-ai-telemetry-index-pattern"
+        }
+      ]
+    },
+    {
+      "id": "malcolm-ai-telemetry-hitl-override",
+      "type": "visualization",
+      "updated_at": "2026-07-17T00:00:00.000Z",
+      "version": "1",
+      "attributes": {
+        "title": "HITL override rate (by user_decision)",
+        "visState": "{\"title\": \"HITL override rate (by user_decision)\", \"type\": \"pie\", \"aggs\": [{\"id\": \"1\", \"enabled\": true, \"type\": \"count\", \"schema\": \"metric\", \"params\": {}}, {\"id\": \"2\", \"enabled\": true, \"type\": \"terms\", \"schema\": \"segment\", \"params\": {\"field\": \"user_decision\", \"orderBy\": \"1\", \"order\": \"desc\", \"size\": 10, \"otherBucket\": false, \"missingBucket\": false}}], \"params\": {\"type\": \"pie\", \"addTooltip\": true, \"addLegend\": true, \"legendPosition\": \"right\", \"isDonut\": true, \"labels\": {\"show\": false, \"values\": true, \"last_level\": true, \"truncate\": 100}}}",
+        "uiStateJSON": "{}",
+        "description": "",
+        "version": 1,
+        "kibanaSavedObjectMeta": {
+          "searchSourceJSON": "{\"query\": {\"query\": \"\", \"language\": \"kuery\"}, \"filter\": [], \"indexRefName\": \"kibanaSavedObjectMeta.searchSourceJSON.index\"}"
+        }
+      },
+      "references": [
+        {
+          "name": "kibanaSavedObjectMeta.searchSourceJSON.index",
+          "type": "index-pattern",
+          "id": "malcolm-ai-telemetry-index-pattern"
+        }
+      ]
+    },
+    {
+      "id": "malcolm-ai-telemetry-error-stalls",
+      "type": "visualization",
+      "updated_at": "2026-07-17T00:00:00.000Z",
+      "version": "1",
+      "attributes": {
+        "title": "Error stalls (outcome:error count)",
+        "visState": "{\"title\": \"Error stalls (outcome:error count)\", \"type\": \"metric\", \"aggs\": [{\"id\": \"1\", \"enabled\": true, \"type\": \"count\", \"schema\": \"metric\", \"params\": {\"customLabel\": \"outcome:error (stalls)\"}}], \"params\": {\"addTooltip\": true, \"addLegend\": false, \"type\": \"metric\", \"metric\": {\"percentageMode\": false, \"useRanges\": false, \"colorSchema\": \"Green to Red\", \"metricColorMode\": \"None\", \"colorsRange\": [{\"from\": 0, \"to\": 10000}], \"labels\": {\"show\": true}, \"invertColors\": false, \"style\": {\"bgFill\": \"#000\", \"bgColor\": false, \"labelColor\": false, \"subText\": \"\", \"fontSize\": 42}}}}",
+        "uiStateJSON": "{}",
+        "description": "",
+        "version": 1,
+        "kibanaSavedObjectMeta": {
+          "searchSourceJSON": "{\"query\": {\"query\": \"outcome:\\\"error\\\"\", \"language\": \"kuery\"}, \"filter\": [], \"indexRefName\": \"kibanaSavedObjectMeta.searchSourceJSON.index\"}"
+        }
+      },
+      "references": [
+        {
+          "name": "kibanaSavedObjectMeta.searchSourceJSON.index",
+          "type": "index-pattern",
+          "id": "malcolm-ai-telemetry-index-pattern"
+        }
+      ]
+    },
+    {
+      "id": "malcolm-ai-telemetry-latency-by-model",
+      "type": "visualization",
+      "updated_at": "2026-07-17T00:00:00.000Z",
+      "version": "1",
+      "attributes": {
+        "title": "Latency by model (avg / p95 duration_ms)",
+        "visState": "{\"title\": \"Latency by model (avg / p95 duration_ms)\", \"type\": \"table\", \"aggs\": [{\"id\": \"1\", \"enabled\": true, \"type\": \"avg\", \"schema\": \"metric\", \"params\": {\"field\": \"duration_ms\", \"customLabel\": \"Avg latency (ms)\"}}, {\"id\": \"2\", \"enabled\": true, \"type\": \"percentiles\", \"schema\": \"metric\", \"params\": {\"field\": \"duration_ms\", \"percents\": [95], \"customLabel\": \"p95 latency (ms)\"}}, {\"id\": \"3\", \"enabled\": true, \"type\": \"terms\", \"schema\": \"bucket\", \"params\": {\"field\": \"model_id\", \"orderBy\": \"1\", \"order\": \"desc\", \"size\": 30, \"otherBucket\": false, \"missingBucket\": false, \"customLabel\": \"Model\"}}], \"params\": {\"perPage\": 15, \"showPartialRows\": false, \"showMetricsAtAllLevels\": false, \"showTotal\": false, \"totalFunc\": \"sum\", \"percentageCol\": \"\"}}",
+        "uiStateJSON": "{}",
+        "description": "",
+        "version": 1,
+        "kibanaSavedObjectMeta": {
+          "searchSourceJSON": "{\"query\": {\"query\": \"\", \"language\": \"kuery\"}, \"filter\": [], \"indexRefName\": \"kibanaSavedObjectMeta.searchSourceJSON.index\"}"
+        }
+      },
+      "references": [
+        {
+          "name": "kibanaSavedObjectMeta.searchSourceJSON.index",
+          "type": "index-pattern",
+          "id": "malcolm-ai-telemetry-index-pattern"
+        }
+      ]
+    },
+    {
+      "id": "malcolm-ai-telemetry-activity-timeline",
+      "type": "visualization",
+      "updated_at": "2026-07-17T00:00:00.000Z",
+      "version": "1",
+      "attributes": {
+        "title": "Activity timeline (events over time, split by event_type)",
+        "visState": "{\"title\": \"Activity timeline (events over time, split by event_type)\", \"type\": \"area\", \"aggs\": [{\"id\": \"1\", \"enabled\": true, \"type\": \"count\", \"schema\": \"metric\", \"params\": {}}, {\"id\": \"2\", \"enabled\": true, \"type\": \"date_histogram\", \"schema\": \"segment\", \"params\": {\"field\": \"@timestamp\", \"interval\": \"auto\", \"drop_partials\": false, \"min_doc_count\": 1, \"extended_bounds\": {}}}, {\"id\": \"3\", \"enabled\": true, \"type\": \"terms\", \"schema\": \"group\", \"params\": {\"field\": \"event_type\", \"orderBy\": \"1\", \"order\": \"desc\", \"size\": 10, \"otherBucket\": false, \"missingBucket\": false}}], \"params\": {\"type\": \"area\", \"grid\": {\"categoryLines\": false}, \"categoryAxes\": [{\"id\": \"CategoryAxis-1\", \"type\": \"category\", \"position\": \"bottom\", \"show\": true, \"scale\": {\"type\": \"linear\"}, \"labels\": {\"show\": true, \"filter\": false, \"truncate\": 200}, \"title\": {}}], \"valueAxes\": [{\"id\": \"ValueAxis-1\", \"name\": \"LeftAxis-1\", \"type\": \"value\", \"position\": \"left\", \"show\": true, \"scale\": {\"type\": \"linear\", \"mode\": \"normal\"}, \"labels\": {\"show\": true, \"rotate\": 0, \"filter\": false, \"truncate\": 100}, \"title\": {\"text\": \"Events\"}}], \"seriesParams\": [{\"show\": true, \"type\": \"area\", \"mode\": \"stacked\", \"data\": {\"label\": \"Events\", \"id\": \"1\"}, \"valueAxis\": \"ValueAxis-1\", \"drawLinesBetweenPoints\": true, \"showCircles\": true}], \"addTooltip\": true, \"addLegend\": true, \"legendPosition\": \"right\", \"times\": [], \"addTimeMarker\": false, \"labels\": {\"show\": false}}}",
+        "uiStateJSON": "{}",
+        "description": "",
+        "version": 1,
+        "kibanaSavedObjectMeta": {
+          "searchSourceJSON": "{\"query\": {\"query\": \"\", \"language\": \"kuery\"}, \"filter\": [], \"indexRefName\": \"kibanaSavedObjectMeta.searchSourceJSON.index\"}"
+        }
+      },
+      "references": [
+        {
+          "name": "kibanaSavedObjectMeta.searchSourceJSON.index",
+          "type": "index-pattern",
+          "id": "malcolm-ai-telemetry-index-pattern"
+        }
+      ]
+    },
+    {
+      "id": "malcolm-ai-telemetry-index-pattern",
+      "type": "index-pattern",
+      "updated_at": "2026-07-17T00:00:00.000Z",
+      "version": "1",
+      "attributes": {
+        "title": "malcolm_ai_telemetry-*",
+        "timeFieldName": "@timestamp",
+        "fields": "[{\"name\": \"@timestamp\", \"type\": \"date\", \"esTypes\": [\"date\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"traceId\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"thread_id\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"event_type\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"node_name\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"tool_name\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"params_redacted\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"outcome\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"size\", \"type\": \"number\", \"esTypes\": [\"long\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"user_decision\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"destructive\", \"type\": \"boolean\", \"esTypes\": [\"boolean\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"duration_ms\", \"type\": \"number\", \"esTypes\": [\"long\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"model_id\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"surface\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"query_hash\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"tier_hit\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"tier_expected\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"tier_correct\", \"type\": \"boolean\", \"esTypes\": [\"boolean\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"route_confidence\", \"type\": \"number\", \"esTypes\": [\"float\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"_id\", \"type\": \"string\", \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": false}, {\"name\": \"_index\", \"type\": \"string\", \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": false}, {\"name\": \"_score\", \"type\": \"number\", \"count\": 0, \"scripted\": false, \"searchable\": false, \"aggregatable\": false, \"readFromDocValues\": false}]"
+      },
+      "references": []
+    }
+  ],
+  "version": "7.10.0"
+}
