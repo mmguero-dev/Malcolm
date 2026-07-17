@@ -417,8 +417,8 @@ DISCLOSURES: tuple[Disclosure, ...] = (
         key="cpu_path_not_live_verified",
         title="⚠️ The CPU-only memory path is BUILT and unit-tested, NOT live-verified",
         body=(
-            "The profiled classes this round are **GPU only** (rlyeh ~24 GB + one "
-            "mythos GPU laptop). The peak-RSS/RAM-delta substitute required by "
+            "The profiled class this round is **GPU only** (rlyeh, a measured "
+            "49140 MiB RTX 6000 Ada). The peak-RSS/RAM-delta substitute required by "
             "OQ-005(c) is implemented and hermetically tested but **has never been "
             "run against a live CPU-only box**. It additionally carries a "
             "structural constraint that is easy to miss: **`psutil` sees only its "

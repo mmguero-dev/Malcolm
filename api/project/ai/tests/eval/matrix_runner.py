@@ -400,9 +400,15 @@ async def _default_lifecycle(ollama_url: str, model_def) -> bool:
     """Default Ollama lifecycle for one model — **imported**, never re-written.
 
     Reuses ``benchmark_models``' helpers verbatim in its own order: ensure the
-    tag is pulled, unload whatever is resident (the M2-I1 live sweep hit CUDA
-    OOM at ~24 GB — only one model resident at a time), wait for VRAM to clear,
-    then warm the model in. Non-Ollama providers are a no-op.
+    tag is pulled, unload whatever is resident (only one model resident at a
+    time), wait for VRAM to clear, then warm the model in. Non-Ollama providers
+    are a no-op.
+
+    Phase-3 correction (2026-07-16): this used to justify the unload with "the
+    M2-I1 live sweep hit CUDA OOM at ~24 GB", implying a 24 GB card. rlyeh's
+    cards are 49140 MiB each; M2-I1 OOM'd through **contention** with an
+    unrelated vLLM pinned to GPU 0, not through capacity. Unloading between
+    models is still correct — the reason was wrong.
 
     Returns ``False`` on a hard pull failure so the caller can fail-soft-skip
     that cell (mirroring ``benchmark_models``' skip), rather than scoring a
@@ -640,7 +646,7 @@ async def run_matrix(
         ``quant`` filter, else :class:`EmptyPopulationError`.
     hardware_class
         The hardware class label this slice was measured on (e.g.
-        ``"rlyeh-gpu-24gb"``). Free-text; ``OLLAMA_URL`` selects the endpoint.
+        ``"rlyeh-gpu-48gb"``). Free-text; ``OLLAMA_URL`` selects the endpoint.
     quant
         Optional filter on the model ids' quant tier (via
         ``benchmark_report.quant_of``, e.g. ``"q4_K_M"``).
@@ -980,7 +986,7 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--hardware-class", required=True,
-        help="hardware class label for this slice (e.g. rlyeh-gpu-24gb)",
+        help="hardware class label for this slice (e.g. rlyeh-gpu-48gb)",
     )
     parser.add_argument(
         "--quant", default=None,

@@ -67,7 +67,11 @@ from project.ai.tests.eval.hardware_telemetry import (  # noqa: E402
 )
 
 GIB = 1024 ** 3
-GPU_CLASS = "rlyeh-gpu-24gb"
+MIB = 1024 ** 2
+#: The MEASURED rlyeh budget (nvidia-smi: 49140 MiB). Phase-3 correction —
+#: this was a fabricated `24 * GIB` until 2026-07-16.
+RLYEH_BUDGET = 49140 * MIB
+GPU_CLASS = "rlyeh-gpu-48gb"
 LAPTOP_CLASS = "mythos-laptop-gpu-8gb"
 CPU_CLASS = "cpu-only-16gb"
 
@@ -292,9 +296,13 @@ def test_fit_check_on_the_vram_column():
     hw = get_hardware_class(GPU_CLASS)
     assert hw.mem_kind == MEM_KIND_VRAM
     assert fit_check(hw, mem_bytes=6 * GIB) == (True, FIT_OK)
-    assert fit_check(hw, mem_bytes=30 * GIB) == (False, FIT_EXCEEDS)
+    # 30 GiB now FITS: the card is 49140 MiB, not the 24 GiB this test used to
+    # assume. Exceeding a 48 GiB budget takes a genuinely enormous model —
+    # which is exactly why the fit-check does not discriminate on this class.
+    assert fit_check(hw, mem_bytes=30 * GIB) == (True, FIT_OK)
+    assert fit_check(hw, mem_bytes=60 * GIB) == (False, FIT_EXCEEDS)
     # exactly at the budget fits
-    assert fit_check(hw, mem_bytes=24 * GIB) == (True, FIT_OK)
+    assert fit_check(hw, mem_bytes=RLYEH_BUDGET) == (True, FIT_OK)  # exactly at budget
 
 
 def test_fit_check_on_the_rss_column():
@@ -326,17 +334,28 @@ def test_exceeds_budget_render_string_is_the_issue_literal():
 
 
 def test_pinned_live_classes_are_registered_with_the_right_kind_and_budget():
-    """Fold-in §C pins the live classes: rlyeh GPU (~24 GB) + one mythos GPU
-    laptop (8-16 GB)."""
+    """The only MEASURED class is rlyeh's; everything else is labelled unverified.
+
+    Phase-3 correction (2026-07-16): this test used to assert
+    ``rlyeh.mem_budget_bytes == 24 * GIB`` — a number the operator *inferred* from
+    an OOM symptom and never measured. ``nvidia-smi`` reports 49140 MiB. The test
+    now pins the measured value, and pins that every unmeasured class *says* it is
+    unmeasured, so a fabricated budget cannot masquerade as a profiled one again.
+    """
     rlyeh = get_hardware_class(GPU_CLASS)
     assert rlyeh.kind == KIND_GPU
-    assert rlyeh.mem_budget_bytes == 24 * GIB
+    assert rlyeh.mem_budget_bytes == RLYEH_BUDGET     # measured, not inferred
     assert rlyeh.mem_kind == MEM_KIND_VRAM
+    assert "measured" in rlyeh.label
 
+    # The laptop classes were never profiled and their VRAM was never read
+    # (mythos-gpulap1 has no NVIDIA driver and no ollama). Their budgets are
+    # guesses at a spec sheet, so the label must disown them.
     for cid, budget in [("mythos-laptop-gpu-8gb", 8), ("mythos-laptop-gpu-16gb", 16)]:
         hw = get_hardware_class(cid)
         assert hw.kind == KIND_GPU
         assert hw.mem_budget_bytes == budget * GIB
+        assert "UNVERIFIED" in hw.label
 
     cpu = get_hardware_class(CPU_CLASS)
     assert cpu.kind == KIND_CPU
@@ -415,7 +434,7 @@ def test_happy_path_gpu_class_measures_every_column():
     assert out["latency_p95_ms"] == pytest.approx(2900.0)
     assert out["mem_vram_bytes"] == 6 * GIB
     assert out["mem_ps_size_bytes"] == 6 * GIB
-    assert out["class_budget_bytes"] == 24 * GIB
+    assert out["class_budget_bytes"] == RLYEH_BUDGET
     assert out["fits_class"] is True
     assert out["fit_status"] == FIT_OK
 
@@ -823,7 +842,7 @@ def test_telemetry_columns_survive_cell_to_doc():
     assert doc["fit_status"] == FIT_OK
     assert doc["latency_p50_ms"] is not None
     assert doc["cold_load_ms"] is not None
-    assert doc["class_budget_bytes"] == 24 * GIB
+    assert doc["class_budget_bytes"] == RLYEH_BUDGET
     # the bulky detail is still dropped
     assert "records" not in doc
 

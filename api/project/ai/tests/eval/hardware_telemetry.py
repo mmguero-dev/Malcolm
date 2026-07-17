@@ -54,8 +54,13 @@ like a comfortable fit.
 
 ⚠️ The CPU-only path ships hermetically tested ONLY
 ----------------------------------------------------
-Fold-in §C pins the live classes to **rlyeh GPU (~24 GB)** and **one mythos GPU
-laptop (8-16 GB)**. **No CPU-only class is being profiled**, so
+Fold-in §C pinned the live classes to rlyeh's GPU and one mythos GPU laptop.
+**Phase 3 (2026-07-16) reduced this to rlyeh alone** (operator decision):
+``mythos-gpulap1`` has an RTX 5000 Ada Laptop GPU but **no NVIDIA driver and no
+ollama**, and is a live kubelet node, so its VRAM was never measurable and the
+class was dropped rather than guessed at. See :data:`HARDWARE_CLASSES` — the
+rlyeh budget was also **corrected there from a fabricated 24 GiB to a measured
+49140 MiB**. **No CPU-only class is being profiled**, so
 :func:`sample_ollama_rss` and the whole ``mem_rss_bytes`` path are **built and
 unit-tested but never live-verified**. This is recorded, not dropped (the path is
 in the issue spec and in the OQ-005 resolution). It additionally carries a
@@ -147,6 +152,9 @@ __all__ = [
 ]
 
 _GIB = 1024 ** 3
+#: `nvidia-smi` reports VRAM in MiB, so a measured budget is expressed in the
+#: units it was measured in rather than rounded to GiB (see HARDWARE_CLASSES).
+_MIB = 1024 ** 2
 
 #: Nanoseconds per millisecond — every Ollama duration field is in **ns**.
 _NS_PER_MS = 1_000_000
@@ -191,9 +199,15 @@ DEFAULT_PROBES = 9
 #: ``route_score``'s job, and it is hardware-invariant).
 DEFAULT_PROBE_PROMPT = "hi"
 
-#: Bounds residency between probes. The M2-I1 live sweep hit CUDA OOM at ~24 GB;
-#: ``keep_alive`` is what stops a swept model from lingering in VRAM. Long enough
-#: that the warm probes stay genuinely warm.
+#: Bounds residency between probes — ``keep_alive`` is what stops a swept model
+#: from lingering in VRAM. Long enough that the warm probes stay genuinely warm.
+#:
+#: **Phase-3 correction (2026-07-16):** this constant's rationale used to read
+#: "the M2-I1 live sweep hit CUDA OOM at ~24 GB", implying a 24 GB ceiling. That
+#: was a **misdiagnosis** — rlyeh's cards are 49140 MiB each. M2-I1 OOM'd because
+#: an unrelated vLLM occupies GPU 0 (~43.7 GB of 49140 MiB), so accumulating
+#: models had far less headroom than the box appears to offer. Bounding residency
+#: is still the right defence — the reason is **contention, not capacity**.
 DEFAULT_KEEP_ALIVE = "5m"
 
 #: Default per-probe HTTP timeout (seconds). A cold load of a large model on a
@@ -226,10 +240,33 @@ class HardwareClass:
         return MEM_KIND_VRAM if self.kind == KIND_GPU else MEM_KIND_RSS
 
 
-#: The profiled classes. **Live classes pinned by fold-in §C (2026-07-16,
-#: rcooley): rlyeh GPU (~24 GB) + one mythos GPU laptop (8-16 GB)** — the laptop
-#: is registered at both budgets because the *budget* is what makes a class a
-#: class.
+#: The registered classes.
+#:
+#: **⚠️ Phase-3 correction (2026-07-16). Only ``rlyeh-gpu-48gb`` is MEASURED.**
+#: This registry previously carried ``rlyeh-gpu-24gb`` at a 24 GiB budget. That
+#: number was **wrong, and it was never measured** — the operator inferred a card
+#: size from an OOM *symptom* recorded in the M2-I1 notes and wrote it into a
+#: customer-facing class label. ``nvidia-smi`` on rlyeh reports **2 x NVIDIA
+#: RTX 6000 Ada Generation, 49140 MiB each**. The real cause of M2-I1's OOM was
+#: **contention, not capacity**: an unrelated root-owned vLLM
+#: (``Devstral-Small-24B``, ``--tensor-parallel-size=1``) holds ~43.7 GB on GPU 0,
+#: leaving it ~2.6 GB free while GPU 1 sits empty. An inference wearing a
+#: measurement's clothes is the exact defect class this iteration exists to catch;
+#: it is recorded here rather than quietly corrected.
+#:
+#: Per :class:`HardwareClass`, a budget is the class's **advertised capacity**,
+#: not one box's free VRAM at one moment — so the vLLM occupant does *not* lower
+#: this budget. It only dictates *which* GPU a live sweep may use.
+#:
+#: ⚠️ **The ``mythos-laptop-*`` budgets are UNVERIFIED INFERENCES — never measured,
+#: never profiled.** ``mythos-gpulap1`` does have an RTX 5000 Ada Generation Laptop
+#: GPU (confirmed via ``lspci``), but the host has **no NVIDIA driver loaded**
+#: (no ``/dev/nvidia*``) and **no ollama binary**, and it is a live kubelet node —
+#: so its VRAM could not be read and the class was **dropped from the live sweep
+#: (operator decision, 2026-07-16)**. The 8/16 GiB figures are guesses at a spec,
+#: exactly the kind of number the rlyeh correction above exists to warn about.
+#: **Do not fit-check against them and do not render them as measured** until a
+#: driver is provisioned and ``nvidia-smi`` is actually read.
 #:
 #: ⚠️ ``cpu-only-16gb`` is **built but not live-verified** — no CPU-only class is
 #: being profiled this round (fold-in §C). It exists because OQ-005(c) requires
@@ -237,23 +274,26 @@ class HardwareClass:
 #: that path testable at all. Do not read a CPU-only row as measured until a
 #: live run produces one.
 HARDWARE_CLASSES: dict[str, HardwareClass] = {
-    "rlyeh-gpu-24gb": HardwareClass(
-        class_id="rlyeh-gpu-24gb",
+    "rlyeh-gpu-48gb": HardwareClass(
+        class_id="rlyeh-gpu-48gb",
         kind=KIND_GPU,
-        mem_budget_bytes=24 * _GIB,
-        label="rlyeh GPU (~24 GB VRAM)",
+        # MEASURED, not inferred: `nvidia-smi --query-gpu=memory.total` reports
+        # 49140 MiB on both cards (2026-07-16). Kept in the units nvidia-smi
+        # reports rather than rounded to "48 GiB", so the provenance is legible.
+        mem_budget_bytes=49140 * _MIB,
+        label="rlyeh GPU — NVIDIA RTX 6000 Ada Generation (49140 MiB VRAM, measured)",
     ),
     "mythos-laptop-gpu-8gb": HardwareClass(
         class_id="mythos-laptop-gpu-8gb",
         kind=KIND_GPU,
         mem_budget_bytes=8 * _GIB,
-        label="mythos GPU laptop (8 GB VRAM)",
+        label="mythos GPU laptop (8 GB VRAM) — UNVERIFIED, VRAM never measured, never profiled",
     ),
     "mythos-laptop-gpu-16gb": HardwareClass(
         class_id="mythos-laptop-gpu-16gb",
         kind=KIND_GPU,
         mem_budget_bytes=16 * _GIB,
-        label="mythos GPU laptop (16 GB VRAM)",
+        label="mythos GPU laptop (16 GB VRAM) — UNVERIFIED, VRAM never measured, never profiled",
     ),
     "cpu-only-16gb": HardwareClass(
         class_id="cpu-only-16gb",
@@ -787,8 +827,8 @@ def make_telemetry_fn(
 
         cells = await run_matrix(
             models=[...],
-            hardware_class="rlyeh-gpu-24gb",
-            telemetry_fn=make_telemetry_fn(hardware_class="rlyeh-gpu-24gb"),
+            hardware_class="rlyeh-gpu-48gb",
+            telemetry_fn=make_telemetry_fn(hardware_class="rlyeh-gpu-48gb"),
         )
 
     **Arguments are validated here, at factory time** — before ``run_matrix``

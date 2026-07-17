@@ -482,7 +482,7 @@ def test_argparse_even_runs_exits_with_usage_error():
 
 
 def test_argparse_happy_path_defaults_to_the_test_split():
-    args = _parse_args(["--models", "a,b", "--hardware-class", "rlyeh-gpu-24gb"])
+    args = _parse_args(["--models", "a,b", "--hardware-class", "rlyeh-gpu-48gb"])
     assert args.split == "test"
     assert args.runs == DEFAULT_RUNS
     assert args.quant is None

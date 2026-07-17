@@ -60,7 +60,7 @@ from project.ai.tests.eval.model_fitness_report import (
 pytestmark = [pytest.mark.unit, pytest.mark.eval]
 
 GIB = 1024 ** 3
-CLASS_24 = "rlyeh-gpu-24gb"
+CLASS_GPU = "rlyeh-gpu-48gb"
 CLASS_CPU = "cpu-only-16gb"
 
 #: Small enough to keep the suite fast, large enough for the percentile tails to
@@ -92,7 +92,7 @@ def _records(hits: int, n: int = EXPECTED_TEST_SPLIT_N, param: float = 0.75):
     ]
 
 
-def gpu_cell(model: str, hits: int, *, hardware_class: str = CLASS_24, **overrides):
+def gpu_cell(model: str, hits: int, *, hardware_class: str = CLASS_GPU, **overrides):
     """A healthy ``model_fitness/1.0`` GPU cell with full telemetry."""
     n = overrides.pop("n", EXPECTED_TEST_SPLIT_N)
     param = overrides.pop("param", 0.75)
@@ -167,7 +167,7 @@ def failed_cell(model: str, status: str = "aborted", **overrides):
         "model": model,
         "family": "phi4 (14B)",
         "quant": "q4_K_M",
-        "hardware_class": CLASS_24,
+        "hardware_class": CLASS_GPU,
         "split": "test",
         "stratum": "all",
         "corpus_version": "1.0.0",
@@ -191,7 +191,7 @@ def render(cells, **kwargs):
     return render_report(cells, **kwargs)
 
 
-def recommend(cells, hardware_class=CLASS_24, **kwargs):
+def recommend(cells, hardware_class=CLASS_GPU, **kwargs):
     kwargs.setdefault("resamples", RESAMPLES)
     return recommend_for_class(annotate_cells(cells, resamples=RESAMPLES),
                                hardware_class, **kwargs)
@@ -709,7 +709,7 @@ class TestMemoryColumnsAreNeverMerged:
     def test_a_class_reporting_two_memory_kinds_is_flagged_loudly(self):
         """A single class cannot honestly have both — say so, don't merge."""
         confused = cpu_cell("cpu-ish", 35)
-        confused["hardware_class"] = CLASS_24
+        confused["hardware_class"] = CLASS_GPU
         confused["class_budget_bytes"] = 24 * GIB
         out = render([gpu_cell("gpu-model", 35), confused])
         assert "produced more than one memory kind" in out
@@ -1018,13 +1018,13 @@ class TestLoadingAndDeduplication:
         De-duplicating by ``run_id`` would silently keep only one class.
         """
         cells = latest_cells([
-            gpu_cell("m", 35, hardware_class=CLASS_24, run_id="20260716_120000"),
+            gpu_cell("m", 35, hardware_class=CLASS_GPU, run_id="20260716_120000"),
             gpu_cell("m", 35, hardware_class="mythos-laptop-gpu-8gb",
                      run_id="20260716_130000"),
         ])
         assert len(cells) == 2
         assert {c["hardware_class"] for c in cells} == {
-            CLASS_24, "mythos-laptop-gpu-8gb"
+            CLASS_GPU, "mythos-laptop-gpu-8gb"
         }
 
     def test_an_empty_sink_renders_a_loud_stub_and_claims_nothing(self):

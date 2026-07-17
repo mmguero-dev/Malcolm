@@ -109,7 +109,7 @@ def make_cell(
         "model": model,
         "family": "phi4",
         "quant": "q4_K_M",
-        "hardware_class": "rlyeh-gpu-24gb",
+        "hardware_class": "rlyeh-gpu-48gb",
         "split": "test",
         "stratum": "all",
         "corpus_version": "1.0",
