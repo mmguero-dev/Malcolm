@@ -861,3 +861,104 @@ def test_no_telemetry_fn_means_no_telemetry_keys():
         select_fn_factory=always_correct_factory, **_KW,
     ))
     assert "tokens_per_sec" not in cells[0]
+
+
+# --------------------------------------------------------------------------
+# Phase-3 regression: the CLI must wire the telemetry seam
+# --------------------------------------------------------------------------
+
+
+def test_cli_wires_the_telemetry_seam_by_default():
+    """``main()`` must pass ``telemetry_fn``, or the live matrix has no hardware axis.
+
+    Phase-3 regression (2026-07-16). ``main()`` was authored by M2-I2-01 before
+    ``hardware_telemetry`` existed, and M2-I2-03 was scoped to its own module plus
+    ``TEMPLATE`` — so **nobody owned the wiring**. The CLI, which is the *only*
+    live path, silently emitted cells with no tok/s, no VRAM, no cold/warm and no
+    fit-check. It never errored; it just produced half a matrix.
+
+    Every hermetic test injects ``telemetry_fn`` directly into ``run_matrix``, so
+    none of them exercised the default wiring — the identical blind spot that let
+    the sibling initiative ship a silently-empty ``git_sha`` (its tests injected
+    the sha at the ``build_baseline`` seam). This test drives ``main`` and asserts
+    on what it *hands to* ``run_matrix``; it fails against the unwired code.
+    """
+    import project.ai.tests.eval.matrix_runner as mr
+
+    seen = {}
+
+    async def fake_run_matrix(**kwargs):
+        seen.update(kwargs)
+        return []
+
+    orig = mr.run_matrix
+    try:
+        mr.run_matrix = fake_run_matrix
+        run(mr.main([
+            "--models", "phi4-q4_K_M",
+            "--hardware-class", "rlyeh-gpu-48gb",
+            "--no-opensearch",
+        ]))
+    finally:
+        mr.run_matrix = orig
+
+    assert seen["telemetry_fn"] is not None, (
+        "main() did not wire telemetry_fn — the live matrix would carry no "
+        "hardware telemetry at all"
+    )
+    assert callable(seen["telemetry_fn"])
+
+
+def test_cli_no_telemetry_flag_is_an_explicit_opt_out():
+    """Routing is hardware-invariant, so a route-only run is legitimate — but it
+    must be *asked for*, never the accidental default."""
+    import project.ai.tests.eval.matrix_runner as mr
+
+    seen = {}
+
+    async def fake_run_matrix(**kwargs):
+        seen.update(kwargs)
+        return []
+
+    orig = mr.run_matrix
+    try:
+        mr.run_matrix = fake_run_matrix
+        run(mr.main([
+            "--models", "phi4-q4_K_M",
+            "--hardware-class", "rlyeh-gpu-48gb",
+            "--no-opensearch", "--no-telemetry",
+        ]))
+    finally:
+        mr.run_matrix = orig
+
+    assert seen["telemetry_fn"] is None
+
+
+def test_cli_rejects_an_unknown_hardware_class_before_pulling_anything():
+    """An unknown class must fail at factory time, not after an hour of sweeping.
+
+    ``make_telemetry_fn`` validates the class id up front; wiring it into the CLI
+    means a typo'd ``--hardware-class`` dies immediately. Mirrors the hazard-1
+    discipline: fail *before* constructing anything expensive.
+    """
+    import project.ai.tests.eval.matrix_runner as mr
+
+    called = []
+
+    async def fake_run_matrix(**kwargs):
+        called.append(kwargs)
+        return []
+
+    orig = mr.run_matrix
+    try:
+        mr.run_matrix = fake_run_matrix
+        with pytest.raises(Exception):
+            run(mr.main([
+                "--models", "phi4-q4_K_M",
+                "--hardware-class", "no-such-class-typo",
+                "--no-opensearch",
+            ]))
+    finally:
+        mr.run_matrix = orig
+
+    assert not called, "run_matrix was reached despite an unknown hardware class"

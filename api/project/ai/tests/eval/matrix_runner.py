@@ -1009,6 +1009,15 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
         "--no-opensearch", action="store_true",
         help="JSONL only; skip the OpenSearch ship",
     )
+    parser.add_argument(
+        "--no-telemetry", action="store_true",
+        help=(
+            "skip hardware telemetry (tok/s, memory, cold/warm, fit-check) and "
+            "score routing only. Routing accuracy is hardware-invariant, so this "
+            "is a legitimate cheap run — but the cells it writes CANNOT fill a "
+            "per-class matrix. Telemetry is ON by default."
+        ),
+    )
     return parser.parse_args(list(argv))
 
 
@@ -1018,6 +1027,27 @@ async def main(argv: Sequence[str] | None = None) -> list[dict]:
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     out_path = Path(args.out) if args.out else _default_results_path()
 
+    # ---- Wire the M2-I2-03 telemetry seam. -----------------------------------
+    # Phase-3 fix (2026-07-16): this was MISSING. ``main()`` was written by
+    # M2-I2-01 before ``hardware_telemetry`` existed, and M2-I2-03 was scoped to
+    # its own module plus TEMPLATE — so nobody owned the wiring, and the CLI (the
+    # ONLY live path) silently produced cells with no tok/s, no VRAM, no
+    # cold/warm and no fit-check. It did not error; it just emitted half a matrix.
+    # The hermetic tests could not catch it: they call ``run_matrix`` directly and
+    # inject ``telemetry_fn``, so they never exercise the default wiring — the
+    # same blind spot that let the sibling initiative ship a silently-empty
+    # ``git_sha``.
+    #
+    # Imported inside ``main`` so only the live CLI path pays for it and the
+    # module's import graph is unchanged. ``make_telemetry_fn`` validates the
+    # class id and ``probes`` at factory time, so an unknown class fails HERE —
+    # before a single model is pulled — rather than after an hour of sweeping.
+    telemetry_fn = None
+    if not args.no_telemetry:
+        from project.ai.tests.eval.hardware_telemetry import make_telemetry_fn
+
+        telemetry_fn = make_telemetry_fn(hardware_class=args.hardware_class)
+
     cells = await run_matrix(
         models=models,
         hardware_class=args.hardware_class,
@@ -1026,6 +1056,7 @@ async def main(argv: Sequence[str] | None = None) -> list[dict]:
         stratum=args.stratum,
         runs=args.runs,
         results_path=out_path,
+        telemetry_fn=telemetry_fn,
         ship_fn=(lambda _cells: {"status": "skipped", "reason": "--no-opensearch"})
         if args.no_opensearch
         else None,
