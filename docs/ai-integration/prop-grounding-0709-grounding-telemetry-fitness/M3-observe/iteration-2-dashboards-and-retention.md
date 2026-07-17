@@ -213,6 +213,29 @@ retention to session-data retention (different budgets). Numeric-env precedent f
 **R1 gate: `api/project/ai/tests/` = 1499 passed / 18 skipped / 1 xfailed** (production-pinned venv, skip 18;
 the xfail is M3-I2-01's pinned nested-redaction hole). All three compose cleanly.
 
+## Round-2 execution outcome (2026-07-17)
+
+- **`M3-I2-04` → `536ec19b`** (introspection tool + dashboard). New READ-only `@tool`
+  **`telemetry:query_history`** (`agent/telemetry_query.py` — a new module keeping the drain write-only)
+  querying `malcolm_ai_telemetry-*` on the agent's existing OS connection (same-cluster, OQ-006). Returns
+  `{query_hash, seen_count, tiers, last_seen, status}`; **never returns raw query text**; empty query
+  short-circuits with no OS call; index-absent (404) + outage degrade to `not_seen`/`unavailable`, never
+  raise. **⭐ Reuses `hash_query` from M3-I2-01** (consume-not-fork; mutation: swap for a raw `sha256` → 5
+  tests fail incl. `test_search_term_equals_hash_query_exactly`) so the tool's search key matches what the
+  drain wrote. Introspection dashboard bundle (`dashboards/dashboards/malcolm-ai-telemetry-introspection.json`,
+  6 objects) keyed on `query_hash`/`tier_hit`/`tier_correct`; ships a **byte-identical** copy of M3-I2-03's
+  index-pattern object (same id) because `shared-object-creation.sh` imports bundles separately in ~alpha
+  order → a cross-bundle reference would dangle on first import; a byte-identical copy is an idempotent
+  `overwrite=true` no-op instead (test-pinned identical to the operator bundle's IP).
+  **Tool-count invariant bumped 18→19 in BOTH places** — `test_tools.py:775` AND a **second** hardcoded
+  assertion the operator's prompt missed, `test_grounding_retrieval.py:405` (`..._count_18`), found on the
+  first full-suite run. Registered in `_DIRECT_TOOL_MIN_ARGS` (audit-wrap coverage) + added
+  `assert direct_names == set(_DIRECT_TOOL_MIN_ARGS)` so a future missing tool fails loudly instead of
+  silently skipping. **No false premises** — all inherited anchors re-verified live.
+
+**R2 gate: `api/project/ai/tests/` = 1533 passed / 18 skipped / 1 xfailed** (operator-run independently on
+the merged integration tip in a full-production-pinned venv; skip 18).
+
 ## Issues
 
 ### M3-I2-01: Query hashing + write-time redaction at the drain boundary
