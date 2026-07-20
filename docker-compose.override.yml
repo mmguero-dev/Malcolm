@@ -34,6 +34,12 @@ services:
     # Only interpolated by the ollama-llama-3_1-8b card; inert while
     # AI_DEFAULT_MODEL selects a card with a literal `model:` field.
     - OLLAMA_MODEL=llama3.1:8b
+    # Arkime trusts an identity HEADER, not Basic Auth: arkime/etc/config.ini
+    # sets `userNameHeader=x-forwarded-user` and nginx fills it from the
+    # Basic-Auth user. This agent talks to arkime:8005 directly, bypassing
+    # nginx, so without this every Arkime tool call 401s. Must name a user
+    # Arkime knows. Overridable from the environment for other deployments.
+    - ARKIME_FORWARDED_USER=${ARKIME_FORWARDED_USER:-rcooley}
     - PYTHONPATH=/usr/src/app
     ports:
     - 127.0.0.1:5000:5000

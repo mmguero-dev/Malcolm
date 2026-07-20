@@ -87,6 +87,7 @@ from pydantic import BaseModel, Field
 
 from ..connections import (
     ARKIME_AUTH,
+    ARKIME_HEADERS,
     ARKIME_URL,
     ARKIME_VERIFY_SSL,
     MALCOLM_API_AUTH,
@@ -429,6 +430,7 @@ async def arkime_list_sessions(expression: str = "*", limit: int = 100) -> dict[
         f"{ARKIME_URL}/api/sessions",
         verify=ARKIME_VERIFY_SSL,
         auth=ARKIME_AUTH,
+        headers=ARKIME_HEADERS,
         params={"expression": expression, "length": limit, "date": "-1"},
     )
 
@@ -446,6 +448,7 @@ async def arkime_build_query(expression: str = "*") -> dict[str, Any]:
         f"{ARKIME_URL}/api/buildquery",
         verify=ARKIME_VERIFY_SSL,
         auth=ARKIME_AUTH,
+        headers=ARKIME_HEADERS,
         json={"expression": expression, "date": "-1"},
     )
 
@@ -467,6 +470,7 @@ async def arkime_get_session_detail(session_id: str, node: str = "") -> dict[str
         url,
         verify=ARKIME_VERIFY_SSL,
         auth=ARKIME_AUTH,
+        headers=ARKIME_HEADERS,
     )
 
 
@@ -510,6 +514,7 @@ async def arkime_export_pcap(expression: str = "*") -> dict[str, Any]:
         f"{ARKIME_URL}/api/sessions/pcap",
         verify=ARKIME_VERIFY_SSL,
         auth=ARKIME_AUTH,
+        headers=ARKIME_HEADERS,
         params={"expression": expression, "date": "-1"},
     )
 
@@ -546,6 +551,7 @@ async def arkime_hunt_create(
         f"{ARKIME_URL}/api/hunt",
         verify=ARKIME_VERIFY_SSL,
         auth=ARKIME_AUTH,
+        headers=ARKIME_HEADERS,
         json=body,
     )
 
@@ -567,6 +573,7 @@ async def arkime_hunt_status(hunt_id: Optional[str] = None) -> dict[str, Any]:
         f"{ARKIME_URL}/api/hunts",
         verify=ARKIME_VERIFY_SSL,
         auth=ARKIME_AUTH,
+        headers=ARKIME_HEADERS,
     )
 
 

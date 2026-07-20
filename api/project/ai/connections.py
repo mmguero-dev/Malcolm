@@ -65,6 +65,32 @@ ARKIME_URL = os.environ.get("ARKIME_URL", "https://arkime:8005")
 ARKIME_VERIFY_SSL = os.environ.get(
     "ARKIME_SSL_CERTIFICATE_VERIFICATION", "false"
 ).lower() not in ("false", "0", "no", "")
+# ⚠️ Arkime does NOT use HTTP Basic Auth. ``arkime/etc/config.ini`` sets
+# ``userNameHeader=x-forwarded-user``, so the viewer trusts an identity HEADER
+# and Malcolm's nginx populates it from the Basic-Auth user on browser
+# requests. A server-side caller like this agent bypasses nginx (it talks to
+# ``https://arkime:8005`` directly), so it must send the header itself —
+# otherwise EVERY Arkime call 401s.
+#
+# ``ARKIME_USER``/``ARKIME_PASSWORD`` below are kept only because they were
+# the original (non-functional) design: they are not Malcolm variables,
+# nothing in ``scripts/configure`` ever set them, and Basic Auth would not
+# have satisfied Arkime even if they had been. Verified live 2026-07-20:
+# no header -> 401; ``X-Forwarded-User: <user>`` -> 200.
+#
+# ⚠️ TRUST BOUNDARY: because Arkime trusts this header unconditionally, the
+# value here is an assertion of identity, not proof of it. That is the same
+# trust model nginx relies on, but it means this service identity can act as
+# any Arkime user. Prefer a dedicated, least-privileged account over a human's.
+# FOLLOW-UP: the honest version propagates the REQUESTING user's identity
+# (routes.py already resolves a ``user_id`` per request) rather than a single
+# static service identity, so Arkime's own audit reflects who actually asked.
+# That needs the user threaded through the graph to the tool layer.
+ARKIME_FORWARDED_USER = os.environ.get("ARKIME_FORWARDED_USER", "")
+ARKIME_HEADERS: dict[str, str] = (
+    {"X-Forwarded-User": ARKIME_FORWARDED_USER} if ARKIME_FORWARDED_USER else {}
+)
+
 _ark_user = os.environ.get("ARKIME_USER", os.environ.get("MALCOLM_API_USER", ""))
 _ark_pass = os.environ.get("ARKIME_PASSWORD", os.environ.get("MALCOLM_API_PASSWORD", ""))
 ARKIME_AUTH = (_ark_user, _ark_pass) if _ark_user else None
