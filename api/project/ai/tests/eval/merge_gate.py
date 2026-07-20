@@ -672,6 +672,7 @@ def _live_runtime(model: str) -> dict:
     """
     from langgraph.checkpoint.memory import MemorySaver
 
+    from project.ai.agent.checkpoint.serde import make_checkpoint_serde
     from project.ai.agent.graph import compile_graph
     from project.ai.config.models.catalog import ModelCatalog
     from project.ai.config.models.factory import build_chat_model

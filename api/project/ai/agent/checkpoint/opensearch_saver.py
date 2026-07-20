@@ -52,7 +52,9 @@ from langgraph.checkpoint.base import (
     get_checkpoint_id,
     get_checkpoint_metadata,
 )
-from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer  # noqa: F401 (docstring ref)
+
+from .serde import make_checkpoint_serde
 
 if TYPE_CHECKING:
     from opensearchpy import OpenSearch
@@ -174,10 +176,14 @@ class OpenSearchSaver(BaseCheckpointSaver):
                 ``{index_prefix}-000001``. Tests pass a unique prefix to
                 isolate their data; production uses the default.
             serde: Optional override of the LangChain serializer protocol.
-                Defaults to ``JsonPlusSerializer()``, which is the
-                standard langgraph 0.3.x choice.
+                Defaults to :func:`make_checkpoint_serde`, a
+                ``JsonPlusSerializer`` with our custom state types explicitly
+                allow-listed so checkpoint deserialization neither warns
+                ("unregistered type … blocked in a future version") nor
+                silently degrades a typed field to a raw dict. See
+                ``agent/checkpoint/serde.py``.
         """
-        super().__init__(serde=serde or JsonPlusSerializer())
+        super().__init__(serde=serde or make_checkpoint_serde())
         self.client = client
         self.index_prefix = index_prefix
         self.index_name = f"{index_prefix}-000001"
