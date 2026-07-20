@@ -71,10 +71,14 @@ def _load_env():
 
 
 # Server registry: name -> (module, default_port)
-# Module paths are relative to PYTHONPATH (api/project when running locally).
+# Module paths are package-relative via __package__ so the registry resolves
+# under EITHER import root: PYTHONPATH=api (documented `python -m
+# project.ai.mcp.run_servers`) or PYTHONPATH=api/project. The previous
+# hardcoded "ai.mcp.*" only resolved under the latter, so every documented
+# invocation died with ModuleNotFoundError (found 2026-07-17).
 SERVERS = {
-    "malcolm": ("ai.mcp.malcolm_server", 8085),
-    "malcolm-api": ("ai.mcp.malcolm_api_server", 8088),
+    "malcolm": (f"{__package__}.malcolm_server", 8085),
+    "malcolm-api": (f"{__package__}.malcolm_api_server", 8088),
     # Service MCPs (Arkime, OpenSearch, NetBox) are external — see docs/adr/007
 }
 
