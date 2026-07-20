@@ -40,6 +40,14 @@ logger = logging.getLogger(__name__)
 
 ai_bp = Blueprint("ai", __name__)
 
+# Tools that /ask should EXECUTE inline (drive past the tool_executor
+# interrupt and return their result set) rather than turn into a navigation
+# URL. These are non-destructive, non-navigation retrieval tools whose value
+# is the data they return. Keeping this an explicit allow-list means /ask's
+# default "route then abandon at the interrupt" contract is unchanged for
+# every other tool — only these opt into execution.
+_EXECUTE_INLINE_TOOLS = frozenset({"grounding:search_dashboards"})
+
 # Rate limiter for /execute — tracks calls per user per minute
 _rate_limit_window = 60  # seconds
 _rate_limit_max = int(os.environ.get("AI_EXECUTE_RATE_LIMIT", "30"))  # calls per window
@@ -385,6 +393,38 @@ def ask_route():
         if model_used:
             break
 
+    # === Discovery tools: execute-inline, not navigate ===
+    # /ask normally abandons at the static tool_executor interrupt and returns
+    # a navigation URL without running any tool. The grounding discovery tool
+    # is different: it has no URL to navigate to — its VALUE is the ranked
+    # result set it returns — so for this (non-destructive) selection we drive
+    # the graph PAST the interrupt to actually run it. Done BEFORE the drain
+    # below, deliberately, so the grounding tool's audit row (which carries
+    # tier_hit) is shipped in the SAME single drain as the routing rows — no
+    # second drain, so no double-emit of the pre-interrupt rows. This is the
+    # only runtime path that populates the telemetry introspection dashboard.
+    discovery_data: dict | None = None
+    if (
+        tool in _EXECUTE_INLINE_TOOLS
+        and paused_at_executor
+        and final_values.get("pending_confirmation") is None
+    ):
+        try:
+            async def _run_inline_tool(snap, max_resumes=4):
+                while snap is not None and snap.next and max_resumes > 0:
+                    await graph.ainvoke(None, config=config)
+                    snap = graph.get_state(config)
+                    max_resumes -= 1
+                return snap
+
+            snapshot = _run_async(_run_inline_tool(snapshot))
+            final_values = snapshot.values if snapshot else final_values
+            paused_at_executor = bool(snapshot and snapshot.next == ("tool_executor",))
+            discovery_data = _last_tool_message_data(final_values.get("messages") or [])
+        except Exception:
+            logger.exception("/ask inline discovery execution failed for tool=%s", tool)
+            discovery_data = None
+
     # M3-I1-06: drain the accumulated audit trail into malcolm_ai_telemetry-*.
     # Unconditional (not gated on the pause): /ask deliberately abandons the
     # thread at the static tool_executor interrupt, so this single invoke IS
@@ -470,6 +510,36 @@ def ask_route():
             "params": params,
             "data": tool_data,
             "model_used": model_used,
+            "duration_ms": duration_ms,
+        })
+
+    # === Discovery mode: inline results from an executed grounding tool ===
+    # The tool already ran (above), so return its ranked dashboards for the
+    # widget to render as links — no navigation, no pause.
+    if discovery_data is not None:
+        dashboards = (
+            discovery_data.get("dashboards", [])
+            if isinstance(discovery_data, dict) else []
+        )
+        results = [
+            {
+                "title": d.get("title", "(untitled dashboard)"),
+                "url": f"/dashboards/app/dashboards#/view/{d['uuid']}",
+                "rationale": d.get("rationale") or d.get("text") or "",
+            }
+            for d in dashboards
+            if isinstance(d, dict) and d.get("uuid")
+        ]
+        n = len(results)
+        return jsonify({
+            "status": "ok" if "error" not in discovery_data else "error",
+            "intent": tool,
+            "results": results,
+            "auto_navigate": False,
+            "message": (
+                f"Found {n} dashboard{'s' if n != 1 else ''} matching your topic."
+                if n else "No matching dashboards found."
+            ),
             "duration_ms": duration_ms,
         })
 

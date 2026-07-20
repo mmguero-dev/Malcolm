@@ -231,6 +231,9 @@
         }
         renderBotMsg(entry.tool, entry.message, histActions);
       }
+      else if (entry.type === 'discovery') {
+        renderDiscoveryMsg(entry.tool, entry.message, entry.results || []);
+      }
       else if (entry.type === 'confirm') {
         // Replay only — the thread is almost certainly resolved by now, and
         // live buttons would just earn a 409.
@@ -546,6 +549,48 @@
       scrollToBottom();
     }
 
+    // Discovery results: a grounding search returned a ranked list of
+    // dashboards. Each is a same-origin link; the rationale (if any) is the
+    // link's tooltip. Reuses the existing .maw-msg-link styling.
+    function renderDiscoveryMsg(tool, message, results) {
+      var el = document.createElement('div');
+      el.className = 'maw-msg maw-msg-bot';
+      var toolTag = document.createElement('span');
+      toolTag.className = 'maw-tool-tag';
+      toolTag.textContent = tool;
+      el.appendChild(toolTag);
+      if (message) {
+        var msg = document.createElement('span');
+        msg.className = 'maw-msg-text';
+        msg.textContent = ' ' + message;
+        el.appendChild(msg);
+      }
+      for (var i = 0; i < results.length; i++) {
+        var r = results[i];
+        var url = r.url || '';
+        if (!url || (url.charAt(0) !== '/' && url.indexOf(window.location.origin) !== 0)) continue;
+        var link = document.createElement('a');
+        link.className = 'maw-msg-link';
+        link.href = url;
+        link.textContent = r.title || 'Dashboard →';
+        if (r.rationale) link.title = r.rationale;
+        (function(u) {
+          link.addEventListener('click', function(e) {
+            e.preventDefault();
+            window.location.href = u;
+          });
+        })(url);
+        el.appendChild(link);
+      }
+      chatLog.appendChild(el);
+    }
+
+    function addDiscoveryMessage(tool, message, results) {
+      renderDiscoveryMsg(tool, message, results);
+      appendHistory({type: 'discovery', tool: tool, message: message, results: results});
+      scrollToBottom();
+    }
+
     function addErrorMessage(text) {
       renderErrorMsg(text);
       appendHistory({type: 'error', text: text});
@@ -856,6 +901,13 @@
         if (data.paused_at === 'destructive_confirmation_required') {
           if (data.message) addBotMessage(tool, data.message, []);
           addConfirmMessage(data.pending, data.thread_id);
+          return;
+        }
+
+        // Discovery results: a grounding search ran and returned a ranked list
+        // of dashboards. Render them as links inline; do not auto-navigate.
+        if (data.results && data.results.length) {
+          addDiscoveryMessage(tool, data.message, data.results);
           return;
         }
 

@@ -1,0 +1,25 @@
+# /discover — Semantic dashboard discovery via grounding RAG (Tier-1 nav search)
+#
+# Unlike /open (which opens a specific, named dashboard by keyword match),
+# /discover answers "which dashboards are relevant to this TOPIC?" using
+# semantic retrieval over the dashboard corpus. It is the one routable path
+# that actually dispatches a grounding tool, so it is also what emits the
+# `tier_hit` signal that the telemetry introspection dashboard aggregates.
+slash: discover
+description: Find relevant dashboards by topic (semantic search)
+hint: "<topic>"
+examples:
+  - "/discover what dashboards cover DNS tunneling"
+  - "/discover find dashboards about lateral movement"
+  - "/discover which dashboards show SSH activity"
+tool: grounding:search_dashboards
+llm:
+  default: >-
+    grounding:search_dashboards — Semantically DISCOVER which Malcolm
+    dashboards are relevant to a topic (RAG retrieval over the dashboard
+    corpus). Returns a ranked list of matching dashboards.
+    Use when: "what dashboards cover X", "find dashboards about X", "which
+    dashboards show X", "is there a dashboard for X" — the analyst wants to
+    FIND relevant dashboards by topic, NOT open one specific named dashboard
+    (that is opensearch_dashboards:open).
+    query: the natural-language topic to search for (e.g. "dns tunneling").
