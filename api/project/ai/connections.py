@@ -17,8 +17,47 @@ OPENSEARCH_URL = os.environ.get("OPENSEARCH_URL", "https://opensearch:9200")
 OPENSEARCH_VERIFY_SSL = os.environ.get(
     "OPENSEARCH_SSL_CERTIFICATE_VERIFICATION", "false"
 ).lower() not in ("false", "0", "no", "")
-_os_user = os.environ.get("OPENSEARCH_USER", "admin")
-_os_pass = os.environ.get("OPENSEARCH_PASSWORD", "admin")
+def _resolve_opensearch_auth():
+    """Resolve OpenSearch ``(user, password)``. Never raises.
+
+    Resolution order:
+
+    1. Explicit ``OPENSEARCH_USER`` / ``OPENSEARCH_PASSWORD`` env.
+    2. **The curlrc named by ``OPENSEARCH_CREDS_CONFIG_FILE``** — this is what
+       Malcolm actually sets in the api container; the env pair above is *not*
+       set there. Parsed with ``malcolm_utils.ParseCurlFile`` (the value is
+       curl-config format and **quoted**: ``user: "u:p"``), the same parser
+       ``tests/benchmark_to_opensearch.credentials()`` uses, rather than
+       re-deriving the quoting.
+    3. The historical ``("admin", "admin")`` fallback, kept for stock
+       deployments that rely on it.
+
+    **Why this exists (Phase-3 finding, 2026-07-17):** step 2 was missing, so
+    every consumer of :data:`OPENSEARCH_AUTH` silently authenticated as
+    ``admin/admin`` and got **401** against a real Malcolm cluster. That
+    broke the M3 telemetry drain (0 docs written, a logged warning only) *and*
+    had been silently failing the legacy ``audit.py`` writes all along — the
+    ``malcolm_ai_audit-*`` index did not exist on the dev stack. Hermetic tests
+    never caught it because they inject a fake client, so the real credential
+    path never ran.
+    """
+    user, pw = os.environ.get("OPENSEARCH_USER"), os.environ.get("OPENSEARCH_PASSWORD")
+    if user and pw:
+        return user, pw
+    curlrc = os.environ.get("OPENSEARCH_CREDS_CONFIG_FILE")
+    if curlrc:
+        try:
+            import malcolm_utils
+
+            creds = malcolm_utils.ParseCurlFile(curlrc)
+            if creds.get("user"):
+                return creds["user"], creds.get("password", "")
+        except Exception:  # noqa: BLE001 — auth resolution must never break import
+            pass
+    return "admin", "admin"
+
+
+_os_user, _os_pass = _resolve_opensearch_auth()
 OPENSEARCH_AUTH = (_os_user, _os_pass) if _os_user else None
 
 # --- Arkime ---
