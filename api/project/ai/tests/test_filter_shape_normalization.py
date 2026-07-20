@@ -263,3 +263,55 @@ def test_build_action_filter_carries_time_range(monkeypatch):
     assert action["type"] == "url", action
     assert captured["from_time"] == "now-6y"
     assert captured["to_time"] == "now"
+
+
+# ===========================================================================
+# The model also packs the time range INTO a filter field (observed live
+# 2026-07-20: {"time_range": "now-2y, now"}) — it must not become a bogus
+# match_phrase filter, and must feed the time picker.
+# ===========================================================================
+
+from project.ai.config.tools.translators import lift_time_from_filters
+
+
+def test_lift_time_from_filters_splits_from_comma():
+    frm, to, cleaned = lift_time_from_filters({"time_range": "now-6y, now", "source.ip": "10.0.0.1"})
+    assert frm == "now-6y"
+    assert to == "now"
+    assert cleaned == {"source.ip": "10.0.0.1"}   # time key removed
+
+
+def test_lift_time_from_filters_single_value():
+    frm, to, cleaned = lift_time_from_filters({"time": "now-7d"})
+    assert frm == "now-7d" and to == ""
+    assert cleaned == {}
+
+
+def test_lift_time_leaves_plain_filters_untouched():
+    frm, to, cleaned = lift_time_from_filters({"source.ip": "10.0.0.1"})
+    assert (frm, to) == ("", "")
+    assert cleaned == {"source.ip": "10.0.0.1"}
+
+
+def test_build_action_filter_lifts_time_packed_in_filters(monkeypatch):
+    """The exact live shape: model puts the range in a time_range filter field."""
+    from project.ai import routes
+    from project.ai.config.dashboards import DashboardCatalog
+
+    monkeypatch.setattr(DashboardCatalog, "exists", lambda self, u: True)
+    cap = {}
+
+    def _fake_url(self, uuid, filters=None, from_time=None, to_time=None):
+        cap["filters"] = filters
+        cap["from_time"] = from_time
+        return f"/x?f={from_time}"
+
+    monkeypatch.setattr(DashboardCatalog, "dashboard_url_with_filters", _fake_url)
+    action = routes._build_action(
+        "opensearch_dashboards:filter",
+        {"_dashboard_id": "d1", "filters": {"time_range": "now-6y, now"}},
+    )
+    assert action["type"] == "url"
+    assert cap["from_time"] == "now-6y"
+    # the time_range must NOT survive as a field filter
+    assert not (cap["filters"] or {})

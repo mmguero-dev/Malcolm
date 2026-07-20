@@ -45,6 +45,36 @@ def times_of(params):
     return frm, to
 
 
+_TIME_FILTER_KEYS = ("time_range", "time", "@timestamp", "timestamp", "time_period")
+
+
+def lift_time_from_filters(filters):
+    """Pop a time range that the model packed INTO a filters dict.
+
+    Besides time_range_from/time_range_to, the model sometimes packs the whole
+    range into a single filter field — observed live 2026-07-20 as
+    ``{"time_range": "now-2y, now"}``. Left in the filters it renders as a
+    bogus ``match_phrase`` on a non-existent field (and the dashboard time
+    picker never changes); lifted out it feeds the time picker instead.
+    Returns ``(from, to, cleaned_filters)``. Value may be "from, to" or just
+    "from". Non-dict input passes through untouched.
+    """
+    if not isinstance(filters, dict):
+        return "", "", filters
+    frm = to = ""
+    cleaned = dict(filters)
+    for k in _TIME_FILTER_KEYS:
+        if k not in cleaned:
+            continue
+        val = cleaned.pop(k)
+        parts = [p.strip() for p in str(val).split(",") if p.strip()]
+        if parts and not frm:
+            frm = parts[0]
+            if len(parts) > 1:
+                to = parts[1]
+    return frm, to, cleaned
+
+
 def arkime_open(params):
     """Translate arkime:open params to arkime:list_sessions params."""
     frm, to = times_of(params)

@@ -29,7 +29,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from .agent.state import AgentState, WorkflowContext
 from .agent.telemetry_drain import DrainContext, drain_audit_trail, hash_query
 from .connections import AI_EXECUTE_ENABLED
-from .config.tools.translators import _filters_of, times_of
+from .config.tools.translators import _filters_of, lift_time_from_filters, times_of
 from .field_mappings import (
     ecs_filters_to_arkime_expression,
     build_arkime_url,
@@ -1533,8 +1533,13 @@ def _build_action(tool, params):
         dc = DashboardCatalog()
         dashboard_id = params.get("_dashboard_id")  # injected by ask_route from context
         if dashboard_id and dc.exists(dashboard_id):
-            new_filters = _filters_of(params)
             frm, to = times_of(params)
+            # The model also packs the range into a filter field sometimes
+            # (observed: {"time_range": "now-2y, now"}); lift it out so it
+            # drives the time picker instead of becoming a match_phrase filter.
+            lf, lt, new_filters = lift_time_from_filters(_filters_of(params))
+            frm = frm or lf
+            to = to or lt
             url = dc.dashboard_url_with_filters(
                 dashboard_id, filters=new_filters or None,
                 from_time=frm or None,
