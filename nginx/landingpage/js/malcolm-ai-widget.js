@@ -388,11 +388,16 @@
         for (var i = msgs.length - 1; i >= 0; i--) {
           if (msgs[i].type !== 'tool') continue;
           var payload = JSON.parse(msgs[i].content);
+          // A SAFETY REFUSAL and a downstream TOOL ERROR are different
+          // events and must not read alike. "We declined to run this" is a
+          // working guard; "the backend rejected us" is a broken dependency.
+          // Rendering both as one red blob would let a misconfiguration hide
+          // behind a safety message.
           if (payload && payload.refused) {
-            return {kind: 'refused', text: payload.error || 'Refused.'};
+            return {kind: 'refused', text: 'Not run — ' + (payload.error || 'refused by safety guard.')};
           }
           if (payload && payload.error) {
-            return {kind: 'refused', text: String(payload.error)};
+            return {kind: 'toolerror', text: 'Approved, but the tool failed: ' + String(payload.error)};
           }
           break;
         }
@@ -1053,6 +1058,7 @@
     '.maw-confirm-ok { color: #86efac; }',
     '.maw-confirm-denied { color: #d4d4d8; }',
     '.maw-confirm-refused { color: #fca5a5; }',
+    '.maw-confirm-toolerror { color: #fdba74; }',
     '.maw-confirm-stale { color: #a1a1aa; font-style: italic; }',
 
     /* Command popup */
