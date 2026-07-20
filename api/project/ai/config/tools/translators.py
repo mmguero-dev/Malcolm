@@ -46,9 +46,24 @@ def netbox_search(params):
 
 
 def arkime_export(params):
-    """Translate arkime:export params to arkime:export_pcap params."""
+    """Translate arkime:export params to arkime:export_pcap params.
+
+    Reads ``filters`` like its sibling :func:`arkime_open`, falling back to a
+    literal ``expression`` when the model supplies one.
+
+    This translator was **never executed before M4-I1-06** — nothing called
+    ``ToolManifest.resolve()`` — and it read only ``params["expression"]``,
+    a key the model does not emit. ``manifest.yml`` advertises ``expression``
+    for this tool, but that block feeds ``get_param_schema`` (SafetyGate
+    step-2) and the live stack runs ``safety_mode=single``, so the model
+    emits ECS ``filters`` here exactly as it does for every other command.
+    The result was a constant empty expression, measured live on rlyeh.
+    """
+    expression = params.get("expression") or ecs_filters_to_arkime_expression(
+        params.get("filters", {})
+    )
     return {
-        "expression": params.get("expression", ""),
+        "expression": expression,
         "start_time": params.get("time_from", ""),
         "end_time": params.get("time_to", ""),
     }

@@ -12,6 +12,8 @@ import re
 
 import yaml
 
+from project.ai.field_mappings import normalize_filters
+
 logger = logging.getLogger(__name__)
 
 _SAFE_FIELD_RE = re.compile(r'^[a-zA-Z0-9_.]+$')
@@ -102,11 +104,11 @@ class DashboardCatalog:
 
     def dashboard_url_with_filters(self, uuid, filters=None, from_time=None, to_time=None):
         base_url = self.dashboard_url(uuid, from_time, to_time)
-        # ``filters`` is LLM-authored; a non-empty non-dict (observed live as a
-        # list/str) passes the falsy check below and then explodes on .items().
-        # Degrade to "no filters" -> the unfiltered base_url.
-        if not isinstance(filters, dict):
-            filters = {}
+        # ``filters`` is LLM-authored and arrives in several shapes; the
+        # list-of-{field,value} form is routine, not exceptional. Normalise
+        # rather than discard — dropping it silently widened the dashboard to
+        # unfiltered. See ``field_mappings.normalize_filters``.
+        filters = normalize_filters(filters)
         if not base_url or not filters:
             return base_url
 

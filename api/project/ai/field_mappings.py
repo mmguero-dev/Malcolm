@@ -81,21 +81,82 @@ def _quote_arkime_value(value_str):
     return value_str
 
 
+def normalize_filters(filters):
+    """Coerce LLM-authored ``filters`` into the ``{field: value}`` dict shape.
+
+    ``filters`` is LLM-authored and is **not** reliably a dict. Commit
+    ``39196dbb`` established that: observed live as ``list``, ``str`` and
+    ``None`` across repeated identical /ask calls (~25% of requests), each
+    raising ``AttributeError: '<type>' object has no attribute 'items'`` and
+    surfacing as a hard 500. That fix stopped the 500s by degrading any
+    non-dict to ``{}``.
+
+    **But "no longer crashes" was not "still correct."** Measured live on
+    rlyeh 2026-07-20, the model's *routine* output for "export the pcap for
+    traffic from 10.0.0.1" is the list-of-objects form::
+
+        [{"field": "source.ip", "value": "10.0.0.1"}]
+
+    which the ``{}`` degrade turned into the ``"*"`` match-all below — so the
+    user's filter was silently DISCARDED and the query widened to everything.
+    That is strictly worse than a 500 for a destructive tool: an approved
+    ``arkime:export`` would have exported the whole capture. The 8/10 -> 10/10
+    measurement that signed off ``39196dbb`` counted successful responses, not
+    surviving filters, so it could not see this.
+
+    Recognised shapes:
+
+    * ``{"source.ip": "10.0.0.1"}``                       -> unchanged
+    * ``[{"field": "source.ip", "value": "10.0.0.1"}]``   -> ``{"source.ip": "10.0.0.1"}``
+    * ``[{"source.ip": "10.0.0.1"}]``                     -> merged dicts
+    * anything else (str, None, ...)                      -> ``{}``
+
+    Repeated fields collapse into a list value, which both converters already
+    render as an OR group.
+    """
+    if isinstance(filters, dict):
+        return filters
+    if not isinstance(filters, list):
+        return {}
+
+    out: dict = {}
+
+    def _put(field, value):
+        if field is None:
+            return
+        field = str(field)
+        if field in out:
+            existing = out[field]
+            if isinstance(existing, list):
+                existing.append(value)
+            else:
+                out[field] = [existing, value]
+        else:
+            out[field] = value
+
+    for item in filters:
+        if not isinstance(item, dict):
+            continue
+        if "field" in item and "value" in item:
+            _put(item.get("field"), item.get("value"))
+        else:
+            # A bare {field: value} mapping inside the list.
+            for k, v in item.items():
+                _put(k, v)
+    return out
+
+
 def ecs_filters_to_arkime_expression(filters: dict) -> str:
     """Translate ECS field:value filters to an Arkime expression string.
 
     Handles list values (from merge_filters) as OR expressions,
     and special character quoting.
 
-    ``filters`` is LLM-authored and is **not** reliably a dict: observed live
-    as a ``list``, a ``str`` and ``None`` across repeated identical /ask calls
-    (~25% of requests), each raising ``AttributeError: '<type>' object has no
-    attribute 'items'`` and surfacing as a hard 500. A non-dict carries no
-    usable field:value pairs, so it degrades to "no filters" -> the ``"*"``
-    match-all this function already returns for an empty dict.
+    ``filters`` is normalised first (see :func:`normalize_filters`) because
+    the LLM emits several shapes; an unrecognised one degrades to "no
+    filters" -> the ``"*"`` match-all returned below.
     """
-    if not isinstance(filters, dict):
-        filters = {}
+    filters = normalize_filters(filters)
     parts = []
     for ecs_field, value in filters.items():
         arkime_field = ECS_TO_ARKIME.get(ecs_field, ecs_field)
@@ -112,11 +173,10 @@ def ecs_filters_to_lucene_query(filters: dict) -> str:
 
     Handles list values as OR groups and quotes values with special characters.
 
-    Same LLM-authored-shape guard as :func:`ecs_filters_to_arkime_expression`:
-    a non-dict degrades to "no filters" -> the ``"*"`` match-all below.
+    Same LLM-authored-shape normalisation as
+    :func:`ecs_filters_to_arkime_expression` — see :func:`normalize_filters`.
     """
-    if not isinstance(filters, dict):
-        filters = {}
+    filters = normalize_filters(filters)
     parts = []
     for field, value in filters.items():
         if isinstance(value, list):
