@@ -8,7 +8,9 @@ last-regenerated: 2026-05-20
 
 # Open Questions Index
 
-**Last regenerated:** 2026-05-26 (OQ-004 and OQ-005 resolved via read-only spikes)
+**Last regenerated:** 2026-07-20 (hand-amended to register **OQ-007**, raised post-execution during the
+2026-07-20 trust-boundary review of `3f5e508b`; the 2026-05-26 content is otherwise unchanged —
+OQ-004 and OQ-005 resolved via read-only spikes)
 
 This file is **auto-generated** from the individual `OQ-NNN-<slug>.md` files in this folder and its `resolved/` and `deferred/` subfolders. **Do not hand-edit.** Regenerate at the end of each planning session and before tracker export (Phase 8).
 
@@ -16,7 +18,7 @@ This file is **auto-generated** from the individual `OQ-NNN-<slug>.md` files in 
 
 | ID | Title | Status | Owner | Blocks |
 |----|-------|--------|-------|--------|
-| _none_ | | | | |
+| [OQ-007](OQ-007-arkime-identity-header-trust-boundary.md) | **Arkime identity-header trust boundary — static service identity, or propagate the requesting user?** Raised 2026-07-20. `arkime/etc/config.ini:69` sets `userNameHeader=x-forwarded-user`, so Arkime trusts an identity **header unconditionally** — the value asserts an identity rather than proving one. The agent bypasses nginx and sends it itself (`connections.py:89-92`, five callsites in `tools.py`), so the service identity can act as **any** Arkime user and Arkime-side forensics cannot attribute agent actions to a human. Same trusted-network model nginx already relies on, but **newly reachable**: before M4 (2026-07-20) tool dispatch was broken and nothing had ever called Arkime. Dev-stack default is a human's account (`docker-compose.override.yml:42`). The long-term fix — propagate the requesting user through the graph to the tool layer — is **NOT DONE** (≈2.5–4d estimate, unreviewed). | open | rcooley (decider) | none (**blocks nothing**; depends on M4, which is executed) |
 
 ## Resolved
 

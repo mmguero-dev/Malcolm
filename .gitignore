@@ -59,3 +59,9 @@ __pypackages__/
 *.py[cod]
 *$py.class
 .DS_Store
+
+# Test coverage artifacts (see api/requirements-dev.txt)
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml

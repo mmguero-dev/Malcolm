@@ -1,0 +1,52 @@
+# Development / test dependencies for the Malcolm AI integration.
+#
+# WHY THIS FILE EXISTS
+# --------------------
+# `pytest` is deliberately NOT in api/requirements.txt (the production image
+# ships without it), and until now there was no other declaration either — so
+# the ~61 test files under api/project/ai/tests/ could not be run by anyone
+# who had not hand-built a venv. There is also no CI covering api/project/ai,
+# so an undeclared test environment meant the suite was effectively
+# single-machine. See docs/ai-integration/DEV_STACK.md ("Running the tests").
+#
+# These pins match the venv the suite is currently green on
+# (1594 passed / 18 skipped / 1 xfailed, 2026-07-20).
+#
+# ⚠️ The reference venv runs Python 3.12.x while the api container runs 3.14.x,
+# so a green suite here is NOT a production-interpreter result. Pair it with a
+# live run against the stack before trusting a behavioural claim.
+#
+# Usage (uv is this project's package manager):
+#
+#   uv venv --python 3.12 .venv-dev
+#   uv pip install --python .venv-dev/bin/python -r api/requirements.txt -r api/requirements-dev.txt
+#   .venv-dev/bin/python -m pytest api/project/ai/tests/ -q
+#
+# Coverage (see the note below on what it does and does not tell you):
+#
+#   .venv-dev/bin/python -m pytest api/project/ai/tests/ -q \
+#       --cov=api/project/ai --cov-report=term-missing:skip-covered
+#
+# COVERAGE CAVEAT, learned the hard way on 2026-07-20
+# ---------------------------------------------------
+# Production-code coverage is ~68%, but the number that mattered was a ZERO:
+# `agent/tools.py::_do_request` — the single chokepoint through which all 16
+# direct-HTTP tools reach the network — had 0% coverage of its body, because
+# every test monkeypatches `_do_request` itself rather than the transport
+# beneath it. That is how `arkime:export_pcap` shipped calling `.json()` on an
+# endpoint that returns raw PCAP bytes: the CALLER was covered, the callee
+# never ran. Watch the low-coverage I/O chokepoints, not the headline %.
+#
+# `respx` is included to make that fixable: it mocks httpx at the TRANSPORT
+# layer, so a test can hand a tool a realistic response (bytes for
+# /api/sessions/pcap, JSON elsewhere) and actually exercise _do_request.
+
+pytest==9.0.3
+pytest-asyncio==1.4.0
+pytest-cov==7.1.0
+coverage==7.15.2
+
+# Not yet used by any test — see the coverage caveat above. Present so the
+# HTTP-contract tests that would have caught the export_pcap defect can be
+# written without a dependency change.
+respx>=0.21,<0.23

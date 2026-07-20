@@ -343,9 +343,25 @@ Module-level constants honored from env vars (M2-I1-01 + the bootstrap module):
 | `OPENSEARCH_VERIFY_SSL`    | `OPENSEARCH_SSL_CERTIFICATE_VERIFICATION`| `false` (verify=False)        |
 | `OPENSEARCH_AUTH`          | `OPENSEARCH_USER` / `OPENSEARCH_PASSWORD`| `admin/admin`                 |
 | `ARKIME_VERIFY_SSL`        | `ARKIME_SSL_CERTIFICATE_VERIFICATION`    | `false`                       |
+| `ARKIME_HEADERS`           | `ARKIME_FORWARDED_USER`                  | *(unset — see below)*         |
 | `MALCOLM_API_VERIFY_SSL`   | `MALCOLM_API_VERIFY_SSL`                 | `false`                       |
 
 All `agent/tools.py` direct-HTTP @tool bodies pass `verify=OPENSEARCH_VERIFY_SSL` (and the per-service equivalents) through to `requests`. Operators wanting strict TLS on the OpenSearch traffic from the AI subsystem set `OPENSEARCH_SSL_CERTIFICATE_VERIFICATION=true` on the api container.
+
+#### ⚠️ Arkime auth is an identity HEADER, not Basic Auth — and it is a trust boundary
+
+Arkime does **not** use HTTP Basic Auth. `arkime/etc/config.ini` sets `userNameHeader=x-forwarded-user`, so the viewer trusts an identity **header**, and Malcolm's nginx populates it from the Basic-Auth user on browser requests. The AI agent talks to `https://arkime:8005` **directly**, bypassing nginx, so it must send the header itself — hence `ARKIME_FORWARDED_USER`. **Without it, every Arkime tool call returns HTTP 401.** (`ARKIME_USER`/`ARKIME_PASSWORD` still appear in `connections.py` but are inert: they are not Malcolm variables, `scripts/configure` never set them, and Basic Auth would not satisfy Arkime anyway.)
+
+**Arkime trusts this header unconditionally.** The value **asserts** an identity; it does not prove one. Two consequences operators should plan around:
+
+- The AI service identity can act as **any** Arkime user, including one more privileged than the human who asked.
+- Arkime's own audit log attributes every agent-initiated action to that one static identity, so Arkime-side forensics cannot distinguish which human caused what.
+
+This is the same trusted-network assumption nginx already relies on, so it is not a new class of risk for Malcolm — but it only became **reachable** on 2026-07-20, when M4 made tool dispatch work for the first time.
+
+**Recommended:** set `ARKIME_FORWARDED_USER` to a **dedicated, least-privileged Arkime service account**, not a human analyst's account. The dev-stack default (`docker-compose.override.yml`) is `rcooley`, which is convenient for development and wrong for anything else.
+
+**Not yet implemented:** propagating the *requesting* user's identity per request, so Arkime's audit reflects who actually asked. Tracked as [OQ-007](prop-langgraph-0513-langgraph-migration/open-questions/OQ-007-arkime-identity-header-trust-boundary.md) — it needs the user threaded from the Flask layer through the compiled graph down to the tool layer, which does not exist today.
 
 ### OpenSearch index conventions
 
@@ -484,4 +500,5 @@ The MCP servers (`api/project/ai/mcp/README.md`) ship two transports:
 - Strelka MCP server doesn't exist yet (`strelka:open` routes through OpenSearch).
 - Workflow YAML format is beta — may evolve toward more structured `tool: / args:` steps.
 - Three-step safety/routing/params split is designed but deferred — single mode at the current 13/14 accuracy on `phi4-q4_K_M` is sufficient for now.
+- **Arkime identity is asserted, not proven** — the agent sends `X-Forwarded-User` and Arkime trusts it unconditionally, so agent actions are attributed to one static identity rather than to the analyst who asked. Use a least-privileged service account; the per-request identity propagation that would fix attribution is unbuilt. See the Arkime trust-boundary note under *Centralized Connections* and [OQ-007](prop-langgraph-0513-langgraph-migration/open-questions/OQ-007-arkime-identity-header-trust-boundary.md).
 - `field_mappings.py` duplicates knowledge from Malcolm's `docs/queries-cheat-sheet.md` — could be generated from it or from Arkime's `/api/fields` endpoint at runtime in the future.

@@ -236,6 +236,18 @@ same pass and against the commit record.
       `manifest.yml` keys `destructive: true` by UI name — out of `ecbddbef`'s commit body and into
       the executor's docstring. It is a live HITL safety invariant that currently lives nowhere the
       next person to touch `_tool_executor` would look.
+- [ ] **Open follow-up (second instance of *Plan defects* §5):** the Arkime **identity-header trust
+      boundary**, filed as [[OQ-007-arkime-identity-header-trust-boundary]]. `3f5e508b` fixed a real
+      401 by sending `X-Forwarded-User` directly to Arkime (nginx is bypassed), and Arkime trusts
+      that header **unconditionally** — so the agent's static identity can act as any Arkime user
+      and Arkime's audit cannot attribute agent actions to the human who asked. Like `b38e4f35`,
+      this was invisible before M4 and became reachable the moment dispatch worked, which is exactly
+      the "what becomes dangerous" gap §5 names. **The header fix shipped; the identity-propagation
+      fix has NOT** — threading the requesting user from Flask through the graph to the tool layer
+      is unbuilt, unscoped and unreviewed (≈2.5–4d first-pass estimate in the OQ, gated on a design
+      decision that has not been made). Immediate low-cost mitigation available independently: a
+      dedicated least-privileged Arkime service account instead of the current `rcooley` default
+      (`docker-compose.override.yml:42`).
 - [ ] **Open follow-up:** effort actuals were never recorded and are now unrecoverable (commit
       timestamps span 46 minutes of agent cadence, not human effort), so M3's Recommendation 7
       (track actual vs. estimated at iteration close) is unhonoured for M4 — a second-order cost of
