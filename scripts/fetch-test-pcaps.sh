@@ -77,7 +77,15 @@ to scan — smart-ftp-files.pcap and the CTF capture will produce no file
 artifacts. To enable (docs/file-scanning.md recommends `interesting`):
 
     sed -i 's/^ZEEK_EXTRACTOR_MODE=none/ZEEK_EXTRACTOR_MODE=interesting/' config/zeek.env
-    docker compose restart zeek
+    docker compose up -d zeek          # NOT `restart` — see below
+    docker exec 31smart_malcolm-zeek-1 printenv ZEEK_EXTRACTOR_MODE   # verify
+
+⚠️ USE `up -d`, NOT `restart`. `docker compose restart` reuses the existing
+container's config and does NOT re-read env files, so the setting silently
+stays `none` while everything looks like it worked. Verified the hard way
+on rlyeh 2026-07-20: after `restart`, `printenv` in the container still
+reported `none`. Always confirm with the `printenv` line above rather than
+trusting the restart.
 
 That is a stack config change — decide deliberately before a recording.
 NOTE
