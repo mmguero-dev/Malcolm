@@ -1,29 +1,37 @@
 ---
 id: OQ-008
 title: The AI "Agent Introspection" telemetry dashboard is structurally empty — no normal-operation path writes a tier_hit row to malcolm_ai_telemetry-*
-status: open
+status: resolved
 raised-by: post-M4 demo-observability review (2026-07-20)
 raised-date: 2026-07-20
 raised-during: 2026-07-20 demo-observability dashboard wiring — `f40be135` (`docs(demo): real links to the telemetry/observability dashboards + honest status`)
-owner: null
+owner: rcooley
 decider: rcooley
 blocks-issues: []
 blocks-milestones: []
 tags: [observability, telemetry, dashboards, grounding, hitl, langgraph, open-question]
-resolved-date: null
-resolution-decided-by: null
+resolved-date: 2026-07-20
+resolution-decided-by: rcooley
 superseded-by: null
 supersedes: null
 ---
 
 # OQ-008: The "Agent Introspection" telemetry dashboard is structurally empty — no normal-operation path writes a `tier_hit` row to `malcolm_ai_telemetry-*`
 
-> **⚠️ RECORD-ONLY. No code, dashboard, or threshold was changed by this file.** The two grounding
-> tools, the drain, the `/confirm` policy and both dashboard bundles are untouched and behaving as
-> designed. This file exists so the operator can decide **which layer to change** to make the "Agent
-> Introspection" dashboard show data, and so the empty-dashboard symptom is a tracked planning item
-> rather than a surprise at demo time. **None of the options in §"Options" is implemented, scoped by
-> the SOP's Phase-4 process, or reviewed.**
+> **✅ RESOLVED 2026-07-20 (rcooley) — see §Resolution.** Fixed and LIVE-VERIFIED on rlyeh: a new
+> **`/discover`** command routes to `grounding:search_dashboards`, and a new **`_EXECUTE_INLINE_TOOLS`**
+> path in `/ask` drives past the `tool_executor` interrupt to actually run that (non-destructive)
+> grounding tool **before** the single drain, so its `tier_hit` audit row ships in that drain and
+> reaches the fact table. `malcolm_ai_telemetry-*` went **0 → 1** rows with `tier_hit` populated;
+> `route_score` still passes (0.927 ≥ 0.87 FLOOR); demo-critical routing unaffected. The body below
+> (symptom, root cause, options) is the **as-filed** analysis; §Resolution records what actually
+> shipped **and corrects a wrong premise in the original framing** — the `/confirm`-drain theory
+> (Options A/B) could never have fixed this, because grounding tools are non-destructive and so never
+> reach `/confirm` at all.
+>
+> _Original RECORD-ONLY banner (as filed): "No code, dashboard, or threshold was changed by this file
+> … none of the options in §Options is implemented." That was true at filing; it is now superseded by
+> §Resolution._
 
 ## Relationship to an already-known follow-up (read first)
 
@@ -203,5 +211,73 @@ signal comes from rather than *whether the executed path is telemetered.*
   M4's finding that `tier_hit` populates through the graph and lands in `AuditEntry`
   (`iteration-1-async-tool-dispatch.md:L214-L215`) — consistent: it lands in the audit trail, not the
   fact table.
+- **2026-07-20 (RESOLVED, rcooley)** — Shipped the fix across three commits and live-verified it on
+  rlyeh. Root cause narrowed to **cause 1 alone** (grounding tools absent from the `/ask` routing
+  vocabulary). **Corrected the as-filed framing:** this OQ (and its Options A/B) treated the empty
+  dashboard as the *"observability half of the `/confirm`-not-drained follow-up."* That premise was
+  **wrong for `tier_hit`** — grounding tools are **non-destructive**, so they never hit the
+  `interrupt_before=["tool_executor"]` gate and therefore **never reach `/confirm` at all**. Draining
+  `/confirm` (Options A/B) would only have telemetered executed *destructive* tools; it could never
+  have produced a grounding `tier_hit` row, because no grounding dispatch was ever pending at a
+  `/confirm`. The real fix had to make a grounding tool **run on the drained `/ask` path**. See
+  §Resolution. All anchors below re-verified on `langchain-poc` @ `cd72e7db`.
+
+## Resolution
+
+**Decision: make a grounding tool reachable from the *drained* `/ask` path.** This is the approach
+the shipping commit calls "Option A" (`cf57cc3a`, *"Option A for the empty introspection dashboard"*).
+It is **not** the OQ Options-table row A/B (drain `/confirm`) — those are ruled out by the corrected
+root cause above (a non-destructive tool never reaches `/confirm`). It is closest to **Options-table
+row C** (make grounding routable) but deliberately avoids C's stated risk — it does **not** widen the
+existing keyword vocabulary of the demo-critical `open the DNS dashboard` path; instead it adds a
+**distinct** command plus an inline-execution path so the tool runs and drains on the normal `/ask`
+invoke.
+
+**What shipped (three commits, `cf57cc3a` → `cd72e7db`, `langchain-poc`):**
+
+1. **A new `/discover` command** — `api/project/ai/config/commands/discover.yml`, `tool:
+   grounding:search_dashboards`. Semantic "which dashboards cover X" (distinct from `/open`'s "open
+   the named X"). This is what puts `grounding:search_dashboards` into the router's global vocabulary
+   so the model can select it — closing **cause 1**. (Verified in pass: file present, single `tool:`
+   key = `grounding:search_dashboards`.)
+2. **A new `_EXECUTE_INLINE_TOOLS` path in `/ask`** — `api/project/ai/routes.py:L49`
+   (`frozenset({"grounding:search_dashboards"})`) and `:L396-L426`. `/ask` normally abandons at the
+   static `tool_executor` interrupt and returns a nav URL without running any tool; a grounding
+   selection has **no URL** — its value *is* its result set — so for tools in this allow-list `/ask`
+   drives **past the interrupt** (`graph.ainvoke(None, config)` in `_run_inline_tool`) to actually
+   execute the (non-destructive) tool, **before** the single drain at `:L440-L446`. Ordering is the
+   whole point: running before the one `/ask` drain means the grounding audit row (carrying
+   `tier_hit`) ships in the **same single drain** as the routing rows — no second drain, no re-emit of
+   the pre-interrupt rows (which is exactly why `/confirm` stays undrained). Every other tool's "route
+   then abandon at the interrupt" contract is unchanged.
+3. **Widget rendering** — `malcolm-ai-widget.js` renders the inline `results` list as clickable
+   dashboard links (with history replay). Not on the telemetry path, but completes the capability.
+
+**LIVE-VERIFIED on rlyeh 2026-07-20 (reported by rcooley):**
+
+- `/discover what dashboards cover DNS` → executes `grounding:search_dashboards` and returns **5**
+  ranked dashboards inline (previously no `/ask` path could dispatch a grounding tool at all).
+- `malcolm_ai_telemetry-*` went from **0 → 1** rows with `tier_hit` populated — a
+  `grounding:search_dashboards` row with `tier_hit=1` now reaches the **fact table** the introspection
+  dashboard reads (not just the audit trail). The structural gap this OQ owned is closed.
+- **`route_score` still passes**: 0.927 ≥ the 0.87 FLOOR (205 records × 3). Expanding the router's
+  global vocabulary to include `grounding:search_dashboards` did **not** drop routing below the gate.
+- **Demo-critical routing unaffected**: `open the DNS dashboard` still routes to
+  `opensearch_dashboards:open` 3/3 — the new capability is a *distinct* command, not a re-weighting of
+  the keyword path.
+
+**Residual (honest limitation):** `tier_hit` populates **only as `/discover` (or otherwise
+grounding-routed) traffic accumulates**. The tier panels are not retroactive — a **fresh stack starts
+at 0** and stays empty until grounding is exercised. For a demo, seed a few `/discover` queries first
+(see `demo/demo-manual.md` Act 6.2b). This is warm-up, not the prior *structural* emptiness.
+
+**Decided by:** rcooley
+**Date:** 2026-07-20
+**Commits:** `cf57cc3a` (/discover + inline execute + widget), `5b00aea8`/`294c4983`/`cd72e7db` (the
+time-range fixes are independent of this OQ). Tip at resolution: `cd72e7db`.
+
+## Deferral
+
+Not applicable — resolved.
 </content>
 </invoke>

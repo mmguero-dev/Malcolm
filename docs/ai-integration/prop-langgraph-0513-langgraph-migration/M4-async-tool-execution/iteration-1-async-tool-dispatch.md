@@ -248,9 +248,15 @@ same pass and against the commit record.
       decision that has not been made). Immediate low-cost mitigation available independently: a
       dedicated least-privileged Arkime service account instead of the current `rcooley` default
       (`docker-compose.override.yml:42`).
-- [ ] **Open follow-up (observability half of the M3-I1-06 `/confirm`-not-drained note):** the
-      "Agent Introspection" telemetry dashboard is **structurally empty** — filed as
-      [[OQ-008-telemetry-introspection-dashboard-empty]]. Case (e) proved `tier_hit` populates
+- [x] **RESOLVED 2026-07-20 (was: observability half of the M3-I1-06 `/confirm`-not-drained note):**
+      the "Agent Introspection" telemetry dashboard was **structurally empty** — filed as
+      [[OQ-008-telemetry-introspection-dashboard-empty]], now **resolved** (moved to
+      `open-questions/resolved/`). Fix: a new `/discover` command + `_EXECUTE_INLINE_TOOLS` in
+      `routes.py` run a grounding tool on the drained `/ask` path (`cf57cc3a`), so `tier_hit` reaches
+      the fact table (LIVE-VERIFIED 0 → 1; `route_score` 0.927 ≥ 0.87). **The framing below was
+      corrected in the OQ:** tying this to `/confirm`-not-drained was wrong — grounding is
+      non-destructive and never reaches `/confirm`, so draining it could never have fixed this.
+      Case (e) proved `tier_hit` populates
       through the graph and lands in `AuditEntry`, but no normal-operation path writes a `tier_hit`
       (or executed-tool) row to the `malcolm_ai_telemetry-*` fact table the dashboard reads: the
       grounding tools (the only `tier_hit` producers) are not in the `/ask` routing vocabulary, and

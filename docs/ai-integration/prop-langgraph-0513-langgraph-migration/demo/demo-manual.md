@@ -198,7 +198,7 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 
 > A SOC analyst types "open arkime sessions for source ip ten-oh-oh-one". The LLM picks a routing-shortcut from the seven UI-level tools — `arkime:open` — and emits an ECS-style field name, `source.ip`. It does *not* write the query. Deterministic Python in `field_mappings.py` translates that to Arkime's native `ip.src` and builds the URL. LLM picks the action, Python builds the artifact — which is why a small local model is safe in front of a query language it doesn't reliably know.
 
-**Recovery if model flakes:** click into the input again and try one of these, all measured 3/3 on 2026-07-20: `open the DNS dashboard` (most stable dashboard query), `show me the SSH dashboard`, `suricata alerts`. ⚠️ **Do NOT use `who owns 10.50.1.10` (netbox:search) on camera — it routes correctly but navigates to a 404**: `NETBOX_MODE=disabled` on this stack, so nginx serves `/netbox/*` as a static miss. Either cut NetBox from the demo or re-enable NetBox (reconfigure + restart) first.
+**Recovery if model flakes:** click into the input again and try one of these, all measured 3/3 on 2026-07-20: `open the DNS dashboard` (most stable dashboard query), `show me the SSH dashboard`, `suricata alerts`. 🆕 **`who owns 10.50.1.10` (netbox:search) is USABLE AGAIN** — NetBox was re-enabled 2026-07-20 (`NETBOX_MODE=local`, nginx `/netbox/*` route restored), so it routes correctly *and* navigates instead of 404ing. (That config lives in the deployed, gitignored config on rlyeh — if you rebuild elsewhere with `NETBOX_MODE=disabled` it 404s again; re-enable via reconfigure + restart.)
 
 ### 2.3 Slash commands (~45 s)
 
@@ -208,21 +208,35 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 
 1. Navigate back to `https://172.18.0.25/`.
 2. Open the widget. Click the input.
-3. Type `/` — the autocomplete dropdown shows the five slash commands. Hold for a beat.
+3. Type `/` — the autocomplete dropdown shows the slash commands. Hold for a beat.
+   🆕 **There are now SIX** (was five): `/search /open /filter /pivot /export` **plus the new
+   `/discover`**. (Derived from the config tree — 6 glob-loaded YAMLs in `config/commands/`, no
+   exclusion filter; the on-camera dropdown count was not separately re-rehearsed, so glance at it
+   before you narrate a number.)
 4. Clear and type `/open dns`. Press Enter. Widget auto-navigates to the DNS dashboard.
    ✅ Verified 3/3 on 2026-07-20.
 5. Wait ~3 s for the dashboard to render.
-6. **Without navigating away**, click the floating FAB on the dashboard page (the widget is on every Malcolm page).
-7. ⚠️ 🆕 **CUT — do not run `/filter last 7 days`.** It is a **structural no-op**, not a
-   model flake: 3/3 runs returned `time:(from:'now-1d',to:'now')` — the default 24 hours,
-   never 7 days. `_build_action` reads only the `time_from`/`time_to` keys and the model
-   emits neither for this phrasing, so the range is silently discarded. On camera the URL
-   would visibly read `now-1d` while you say "seven days." **End the act at step 6**, or
-   demo a second `/open` instead.
+6. 🆕 **(Optional new beat) Semantic dashboard search — `/discover`, distinct from `/open`.** Clear
+   the input and type `/discover what dashboards cover DNS`. Press Enter. Unlike `/open` (which
+   *navigates* to one named dashboard), `/discover` returns an **inline ranked list** of matching
+   dashboards as clickable links — a RAG retrieval over the dashboard corpus. LIVE-VERIFIED
+   2026-07-20 → returns **5** dashboards. This is also the one path that seeds the Agent Introspection
+   telemetry (see Act 6.2b), so running a couple here doubles as prep for Act 6.
+7. **Without navigating away**, click the floating FAB on the dashboard page (the widget is on every Malcolm page).
+8. 🔁 🆕 **`/filter last N` now WORKS — but it is model-dependent on the time VALUE.** The prior
+   "structural no-op" was a real plumbing bug and it is **fixed** (2026-07-20, `5b00aea8` +
+   `294c4983`): the model emits the range under `time_range_from` (or packs it into a filter field),
+   and the code now reads **both** shapes via `translators.times_of` / `lift_time_from_filters` and
+   feeds the dashboard time picker. **What is NOT guaranteed is the value the model extracts:** in a
+   short test "filter on the last 6 years" resolved to `now-6y` 6/6 *after* a prompt hint was added
+   (`cd72e7db`), but earlier runs produced `now-2y` / `now-1d` — the same class of variability as
+   routing. So: the range now *applies* (the picker changes on camera), but rehearse the exact phrase
+   and confirm the picker shows the window you narrate before you record. If it lands wrong, re-run or
+   fall back to a second `/open`.
 
 **Say:**
 
-> Five slash commands defined as YAML in config/commands/. They're verb hints to the LLM, not deterministic code paths — the LLM still owns routing.
+> Six slash commands defined as YAML in config/commands/ — the newest, `/discover`, does semantic dashboard retrieval. They're verb hints to the LLM, not deterministic code paths — the LLM still owns routing.
 
 ### 2.4 Context-aware routing — **NOT COVERED HERE**
 
@@ -420,7 +434,7 @@ All three resolve live on rlyeh @ `899d2554`. Two forms per link: through the
 | Surface | Link (tunnel form) | What it actually shows |
 |---|---|---|
 | **Operator dashboard** | `https://localhost:8443/dashboards/app/dashboards#/view/malcolm-ai-telemetry-operator-dashboard` | ✅ REAL DATA — ~188 requests telemetered today: routing nodes, safety mode, **HITL `user_decision`**, **`duration_ms` latency**. This is the one to demo. |
-| **Agent Introspection dashboard** | `https://localhost:8443/dashboards/app/dashboards#/view/malcolm-ai-telemetry-introspection-dashboard` | ⚠️ RESOLVES BUT TIER PANELS ARE EMPTY — see the warning in 6.2b. Do **not** put this on screen. |
+| **Agent Introspection dashboard** | `https://localhost:8443/dashboards/app/dashboards#/view/malcolm-ai-telemetry-introspection-dashboard` | 🆕 NOW DEMOABLE **once seeded** — run a few `/discover` queries first (see 6.2b) and the tier panels populate. A fresh stack starts EMPTY. Previously a hard DO-NOT-DEMO; that was fixed 2026-07-20 (`/discover` + `_EXECUTE_INLINE_TOOLS`, OQ-008 resolved). |
 | **Trace Analytics** | Menu (☰) → **Observability → Traces** (span index now set to `malcolm_ai_traces-*`) | ✅ 2,689 spans; ~13 per `/ask`, `traceGroup: LangGraph`. Deep-linked app route differs on OSD 3.5 — navigate via the menu, don't hand-type a URL. |
 | **Raw fact table (fallback)** | Discover → index pattern `malcolm_ai_telemetry-*` | The underlying rows, if a panel misbehaves on camera. |
 
@@ -506,22 +520,33 @@ until imported out-of-band on 2026-07-20** (see the re-provision block in 6.0);
 the earlier "both saved dashboards present" note was wrong — they render the
 committed bundle only after an explicit import.
 
-> 🛑 **DO NOT demo the Agent Introspection tier panels — measured EMPTY 2026-07-20.**
-> The telemetry index has **zero rows with `tier_hit` populated**, so every tier panel
-> is blank. This is structural, not a rehearsal-warmup issue: `tier_hit` comes only from
-> grounding-tool dispatches, grounding tools are **not** in the `/ask` routing vocabulary
-> (so a normal query never reaches them), and the one path that does execute tools —
-> `/confirm` after a HITL approve — is deliberately **not** telemetry-drained. So no
-> normal-operation path writes a `tier_hit` row today. `tier_hit` IS live (proven through
-> the compiled graph, and it lands in the `/confirm` audit trail), it just never reaches
-> the fact table the dashboard reads. Tracked as a follow-up alongside the /confirm-drain gap.
+> 🆕 **The Agent Introspection tier panels are NOW DEMOABLE — but you must SEED them first.**
+> Fixed 2026-07-20 (OQ-008 resolved). The structural gap is closed: there is now a routable
+> grounding path — the new **`/discover`** command — plus an `_EXECUTE_INLINE_TOOLS` path in `/ask`
+> that actually runs the grounding tool and drains its `tier_hit` row into the fact table. So to
+> demo the tier panels:
+>
+> 1. In the widget, run a few `/discover` queries to seed `tier_hit` rows, e.g.:
+>    - `/discover what dashboards cover DNS`  (LIVE-VERIFIED 2026-07-20 → executes grounding, returns
+>      **5** dashboards)
+>    - `/discover find dashboards about lateral movement`
+> 2. Give the drain a few seconds, refresh the Agent Introspection dashboard, and the tier panels
+>    ("Which tier answered", "Query volume over time" split by `tier_hit`) now show data. Verified
+>    live: `malcolm_ai_telemetry-*` went **0 → 1** `tier_hit` rows after one `/discover`.
+>
+> ⚠️ **Honest caveat — a FRESH stack starts EMPTY.** `tier_hit` only accumulates as `/discover` (or
+> other grounding-routed) traffic runs; the panels are not retroactive. If you rebuilt the stack,
+> seed with a handful of `/discover` queries before this act or the panels will be blank on camera.
+> (`tier_correct` stays null by design — that panel is unlabeled-live regardless.)
 >
 > ✅ **The Operator dashboard IS demo-worthy.** ~188 telemetered requests today with real
-> routing, safety-mode, HITL `user_decision`, and `duration_ms` latency. Note its "tool
+> routing, safety-mode, HITL `user_decision`, and `duration_ms` latency. Its "tool
 > volume" panel shows the routing/stub nodes (`router.stub`, `safety_gate.stub`,
-> `safety_single`, `tool_selector`), NOT executed tools like `arkime:export_pcap` — same
-> reason: executed tools ride the undrained `/confirm` path. Frame it as "every request's
-> decision path and latency," not "which tools ran."
+> `safety_single`, `tool_selector`) — plus, once you have run any `/discover` queries,
+> a real executed-tool bucket for `grounding:search_dashboards` (the one tool `/ask` now
+> runs inline and drains). It still does NOT show tools that ride the undrained `/confirm`
+> path, e.g. `arkime:export_pcap`. Frame it as "every request's decision path and latency,"
+> and note `/discover`'s grounding call is the one executed tool that also appears.
 
 ---
 
@@ -545,9 +570,9 @@ committed bundle only after an explicit import.
 
 **Say:**
 
-> 🔁 **Forty-three** model cards, sixty-one dashboard definitions, five commands, five workflows, per-adapter prompt hints — all auto-discovered by glob. Drop a YAML file, no code change. The tool manifest is the single source of truth for the seven UI-level tools the LLM picks from; adding a new tool is one YAML entry plus one translator function in `translators.py`.
+> 🔁 **Forty-three** model cards, sixty-one dashboard definitions, six commands, five workflows, per-adapter prompt hints — all auto-discovered by glob. Drop a YAML file, no code change. The tool manifest is the single source of truth for the seven UI-level tools the LLM picks from; adding a new tool is one YAML entry plus one translator function in `translators.py`.
 
-*(Counts re-verified 2026-07-19: model cards **43** — "twenty-plus" was true but badly undersold; dashboards **61** ✅ exact; commands 5 ✅; workflows 5 ✅; UI-level tools 7 ✅ plus an `unknown` sentinel. 🆕 **Corrected 2026-07-20: the runtime execution registry ships 34 tools, not 20** — 19 direct `@tool`s + `core:next_page` + 14 MCP tools. The old figure of 20 was measured while the MCP servers were not running.)*
+*(Counts re-verified 2026-07-19: model cards **43** — "twenty-plus" was true but badly undersold; dashboards **61** ✅ exact; workflows 5 ✅; UI-level tools 7 ✅ plus an `unknown` sentinel. 🆕 **Commands are now 6, not 5** — `/discover` was added 2026-07-20 (`config/commands/discover.yml`, `grounding:search_dashboards`); verified as 6 glob-loaded YAMLs in the tree. 🆕 **The runtime execution registry ships 34 tools, not 20** — 19 direct `@tool`s + `core:next_page` + 14 MCP tools. The old figure of 20 was measured while the MCP servers were not running.)*
 
 ---
 
@@ -663,7 +688,7 @@ docker exec 31smart_malcolm-api-1 python -m project.ai.mcp.run_servers --list
 
 | Problem | What to do |
 |---------|------------|
-| Widget returns `unknown` for the act 2.2 / act 6 query | Swap to a more reliable query: `open arkime sessions for source ip 10.0.0.1` (**10/10**), `open the DNS dashboard`, `show me the SSH dashboard`, or `suricata alerts` (all 3/3 on 2026-07-20). 🆕 **`lateral movement detections` REMOVED** — the "3/3 deterministic" claim was false (three different dashboards in three runs). ⚠️ **`who owns 10.50.1.10` also REMOVED** — netbox:search routes fine but 404s (`NETBOX_MODE=disabled` on this stack). |
+| Widget returns `unknown` for the act 2.2 / act 6 query | Swap to a more reliable query: `open arkime sessions for source ip 10.0.0.1` (**10/10**), `open the DNS dashboard`, `show me the SSH dashboard`, or `suricata alerts` (all 3/3 on 2026-07-20). 🆕 **`who owns 10.50.1.10` (netbox:search) is USABLE AGAIN** — NetBox re-enabled 2026-07-20 (`NETBOX_MODE=local`, nginx `/netbox/*` route restored); it routes fine *and* navigates now (was 404 under the old `NETBOX_MODE=disabled`). 🆕 **`lateral movement detections` still REMOVED** — the "3/3 deterministic" claim was false (three different dashboards in three runs). |
 | 🆕 Query routes to the wrong dashboard | Re-run it — routing is non-deterministic sampling, not a broken build. If it misroutes twice, fall back to `open the DNS dashboard`. Do not ad-lib a rephrasing on camera. |
 | 🆕 `/ask` returns a refusal on the Act 2.5 export | Working as designed — unconstrained PCAP exports fail closed (`b38e4f35`). **Measured 1/12 runs**, so expect it roughly one take in twelve. Narrate it as the guard working; see `demo-script.md` Act 2.5. Re-running is fine — 11/12 export cleanly. |
 | Widget doesn't open when you click the FAB | Click slightly outside the centre — the FAB has a drag-detection threshold. Try once, give it a beat. Verify localStorage isn't stuck open. |

@@ -73,7 +73,9 @@ ssh rlyeh "$API $B/status"
 
 # The slash-command catalog the widget renders in its popup.
 ssh rlyeh "$API $B/commands"
-# expect: a JSON object with a "commands" list (/search /open /filter /pivot /export)
+# expect: a JSON object with a "commands" list — now SIX: /search /open /filter /pivot
+#         /export plus /discover (added 2026-07-20; semantic dashboard search via
+#         grounding:search_dashboards).
 ```
 
 ---
@@ -92,14 +94,17 @@ ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
 # expect intent=arkime:open, url .../sessions?expression=ip.src == 10.0.0.1
 
 # --- netbox:search — asset / ownership lookup ---
-# ✅ ROUTING 3/3 stable, ⚠️ but the URL 404s in the browser on THIS stack.
+# ✅ ROUTING 3/3 stable, ✅ and the URL now NAVIGATES (NetBox re-enabled 2026-07-20).
 ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
   -d '{\"query\":\"who owns 10.50.1.10\"}'"
 # expect intent=netbox:search, url /netbox/search/?q=10.50.1.10
-# ⚠️ NETBOX_MODE=disabled here: nginx has NO /netbox route (nginx_netbox_location_rt.conf
-#    is empty), so the browser gets 404 (served as a static-file miss). The tool is correct;
-#    the destination is turned off. To demo NetBox, re-enable it (reconfigure + restart).
-#    The NetBox API the AI tools call still works (it uses the container directly + a token).
+# ✅ NETBOX_MODE=local on this stack now: the nginx /netbox route is restored, so the browser
+#    resolves the destination instead of 404ing. (Earlier this doc noted NETBOX_MODE=disabled —
+#    that was true before the 2026-07-20 re-enable.) NETBOX_MODE lives in the deployed, gitignored
+#    config on rlyeh (not the repo). If you redeploy elsewhere with NETBOX_MODE=disabled, the tool
+#    still routes but the browser 404s again (nginx_netbox_location_rt.conf empty → static miss);
+#    re-enable via reconfigure + restart. The NetBox API the AI tools call works either way
+#    (container + token).
 
 # --- opensearch_dashboards:open — open a named dashboard ---
 # ✅ VERIFIED 3/3 stable for a NAMED dashboard.
@@ -112,6 +117,16 @@ ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
 # --- a search phrasing (also routes to a dashboard open in practice) ---
 ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
   -d '{\"query\":\"search for DNS traffic\"}'"
+
+# --- /discover — semantic dashboard search (grounding, NEW 2026-07-20) ---
+# 🆕 Unlike the others this does NOT return a nav URL — it EXECUTES a grounding tool
+#    inline and returns a ranked `results` list of dashboards. It is the one routable
+#    path that dispatches a grounding tool, so it is what populates `tier_hit` in
+#    malcolm_ai_telemetry-* (feeds the Agent Introspection dashboard). LIVE-VERIFIED
+#    2026-07-20: returns 5 dashboards; tier_hit rows in the fact table went 0 -> 1.
+ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
+  -d '{\"query\":\"/discover what dashboards cover DNS\"}'"
+# expect intent=grounding:search_dashboards, results:[...ranked dashboards...]
 ```
 
 ### Known non-deterministic / weak spots (test but don't rely on for a take)
@@ -123,8 +138,13 @@ ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
 ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
   -d '{\"query\":\"lateral movement detections\"}'"
 
-# ⚠ /filter with a relative time range is a STRUCTURAL no-op — the applied
-#   URL comes back with the default now-1d, not 7 days. Don't script it.
+# 🆕 /filter with a relative time range now APPLIES (fixed 2026-07-20, `5b00aea8` +
+#   `294c4983`): the code reads both the `time_range_from` shape and a range packed
+#   INTO a filter field (`translators.times_of` / `lift_time_from_filters`), so the
+#   dashboard time picker actually changes. CAVEAT: the VALUE the model extracts is
+#   model-dependent — "last 6 years" hit `now-6y` 6/6 in a short test after a prompt
+#   hint (`cd72e7db`) but earlier gave `now-2y`/`now-1d`. Plumbing is fixed; accuracy
+#   is only as good as the model. Rehearse the exact phrase; verify the picker.
 ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
   -d '{\"query\":\"filter to the last 7 days\"}'"
 
@@ -228,9 +248,10 @@ ssh rlyeh "$API -o /dev/null -w 'HTTP %{http_code}\n' -X POST $B/execute \
 To actually test `/execute`, an operator must set `AI_EXECUTE_ENABLED=true` and
 recreate the api container (`docker compose up -d api` — NOT `restart`, which
 does not re-read env). **Revert it afterwards.** When enabled, `/execute` still
-honors the HITL interrupt for destructive tools. Note grounding tools
-(`grounding:search_dashboards`, `grounding:get_dashboard_detail`) are NOT in the
-routing vocabulary, so `/execute` is the only route-level way to reach them.
+honors the HITL interrupt for destructive tools. 🆕 **Update 2026-07-20:**
+`grounding:search_dashboards` IS now in the routing vocabulary — reachable via the
+new `/discover` command (`/ask` runs it inline; see §2). `grounding:get_dashboard_detail`
+is still NOT routable, so `/execute` remains the only route-level way to reach that one.
 
 ---
 
