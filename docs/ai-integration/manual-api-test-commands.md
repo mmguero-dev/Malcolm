@@ -92,10 +92,14 @@ ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
 # expect intent=arkime:open, url .../sessions?expression=ip.src == 10.0.0.1
 
 # --- netbox:search — asset / ownership lookup ---
-# ✅ VERIFIED 3/3 stable.
+# ✅ ROUTING 3/3 stable, ⚠️ but the URL 404s in the browser on THIS stack.
 ssh rlyeh "$API -X POST $B/ask -H 'Content-Type: application/json' \
   -d '{\"query\":\"who owns 10.50.1.10\"}'"
 # expect intent=netbox:search, url /netbox/search/?q=10.50.1.10
+# ⚠️ NETBOX_MODE=disabled here: nginx has NO /netbox route (nginx_netbox_location_rt.conf
+#    is empty), so the browser gets 404 (served as a static-file miss). The tool is correct;
+#    the destination is turned off. To demo NetBox, re-enable it (reconfigure + restart).
+#    The NetBox API the AI tools call still works (it uses the container directly + a token).
 
 # --- opensearch_dashboards:open — open a named dashboard ---
 # ✅ VERIFIED 3/3 stable for a NAMED dashboard.

@@ -248,6 +248,16 @@ same pass and against the commit record.
       decision that has not been made). Immediate low-cost mitigation available independently: a
       dedicated least-privileged Arkime service account instead of the current `rcooley` default
       (`docker-compose.override.yml:42`).
+- [ ] **Open follow-up (observability half of the M3-I1-06 `/confirm`-not-drained note):** the
+      "Agent Introspection" telemetry dashboard is **structurally empty** — filed as
+      [[OQ-008-telemetry-introspection-dashboard-empty]]. Case (e) proved `tier_hit` populates
+      through the graph and lands in `AuditEntry`, but no normal-operation path writes a `tier_hit`
+      (or executed-tool) row to the `malcolm_ai_telemetry-*` fact table the dashboard reads: the
+      grounding tools (the only `tier_hit` producers) are not in the `/ask` routing vocabulary, and
+      the only path that executes selected tools — `/confirm` after a HITL approve — is deliberately
+      not drained (`routes.py:1378-1384`) because the append-only `audit_trail` reducer would re-emit
+      pre-pause rows. Measured live 2026-07-20: `exists: tier_hit` count = 0. Options recorded, not
+      decided; observability-only and bounded (**blocks nothing**).
 - [ ] **Open follow-up:** effort actuals were never recorded and are now unrecoverable (commit
       timestamps span 46 minutes of agent cadence, not human effort), so M3's Recommendation 7
       (track actual vs. estimated at iteration close) is unhonoured for M4 — a second-order cost of

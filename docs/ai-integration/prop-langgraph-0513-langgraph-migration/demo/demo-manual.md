@@ -198,7 +198,7 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 
 > A SOC analyst types "open arkime sessions for source ip ten-oh-oh-one". The LLM picks a routing-shortcut from the seven UI-level tools — `arkime:open` — and emits an ECS-style field name, `source.ip`. It does *not* write the query. Deterministic Python in `field_mappings.py` translates that to Arkime's native `ip.src` and builds the URL. LLM picks the action, Python builds the artifact — which is why a small local model is safe in front of a query language it doesn't reliably know.
 
-**Recovery if model flakes:** click into the input again and try one of these, all measured 3/3 on 2026-07-20: `open the DNS dashboard` (most stable dashboard query), `show me the SSH dashboard`, `suricata alerts`, `who owns 10.50.1.10`.
+**Recovery if model flakes:** click into the input again and try one of these, all measured 3/3 on 2026-07-20: `open the DNS dashboard` (most stable dashboard query), `show me the SSH dashboard`, `suricata alerts`. ⚠️ **Do NOT use `who owns 10.50.1.10` (netbox:search) on camera — it routes correctly but navigates to a 404**: `NETBOX_MODE=disabled` on this stack, so nginx serves `/netbox/*` as a static miss. Either cut NetBox from the demo or re-enable NetBox (reconfigure + restart) first.
 
 ### 2.3 Slash commands (~45 s)
 
@@ -424,15 +424,30 @@ All three resolve live on rlyeh @ `899d2554`. Two forms per link: through the
 | **Trace Analytics** | Menu (☰) → **Observability → Traces** (span index now set to `malcolm_ai_traces-*`) | ✅ 2,689 spans; ~13 per `/ask`, `traceGroup: LangGraph`. Deep-linked app route differs on OSD 3.5 — navigate via the menu, don't hand-type a URL. |
 | **Raw fact table (fallback)** | Discover → index pattern `malcolm_ai_telemetry-*` | The underlying rows, if a panel misbehaves on camera. |
 
-> ⚠️ **These dashboards are OUT-OF-BAND saved objects — a stack rebuild wipes them.**
-> They are committed at `dashboards/dashboards/malcolm-ai-telemetry-{operator,introspection}.json`
-> but the dashboards-helper image only imports `*.ndjson` from its BAKED `/opt/dashboards`,
-> so a fresh stack will NOT have them until the image is rebuilt. To re-provision without a
-> rebuild (this is exactly what was run 2026-07-20), and to re-point Trace Analytics:
+> ✅ **These dashboards auto-provision the standard Malcolm way — VERIFIED 2026-07-20.**
+> They are committed at `dashboards/dashboards/malcolm-ai-telemetry-{operator,introspection}.json`,
+> baked into the dashboards-helper image by `Dockerfiles/dashboards-helper.Dockerfile:56`
+> (`ADD dashboards/dashboards /opt/dashboards`), and imported by `shared-object-creation.sh`
+> on container start — it auto-converts the old-style `{objects:[]}` JSON to NDJSON, so no
+> special format is needed. **Confirmed by deleting both and removing the import marker
+> `/tmp/shared-objects-created`: the next 2-min cron re-imported them cleanly.**
+>
+> Two real gotchas, though:
+> - **The import is gated to run once per container start** (else once/24h) via that marker
+>   (`shared-object-creation.sh:348` — a `>= 86400s` interval check). So editing a bundle
+>   does NOT hot-reload; you must restart dashboards-helper or delete the marker.
+> - **The bundle is baked at image BUILD time.** A bundle added/changed in the tree needs
+>   `docker compose build dashboards-helper` before a fresh stack will have it. The current
+>   rlyeh image was built 2026-07-19 and DOES contain both.
+>
+> If they're ever missing (image predates the bundle, or you want an immediate refresh after
+> editing one) — force it without a full restart, and re-point Trace Analytics:
 >
 > ```bash
-> # on rlyeh, from the repo root — import both bundles into the running OSD
+> # on rlyeh, from the repo root
 > C=31smart_malcolm-dashboards-helper-1
+> docker exec $C rm -f /tmp/shared-objects-created     # drop the once-per-day gate
+> # …then wait for the next */2 cron, OR import directly:
 > for b in operator introspection; do
 >   docker cp dashboards/dashboards/malcolm-ai-telemetry-$b.json $C:/tmp/ai-$b.json
 >   docker exec $C sh -c "jq -c '.objects[]' /tmp/ai-$b.json > /tmp/ai-$b.ndjson && \
@@ -440,7 +455,7 @@ All three resolve live on rlyeh @ `899d2554`. Two forms per link: through the
 >       -XPOST 'http://dashboards:5601/dashboards/api/saved_objects/_import?overwrite=true' \
 >       -H 'osd-xsrf:true' --form file=@/tmp/ai-$b.ndjson"
 > done
-> # re-point Trace Analytics at the AI span index
+> # re-point Trace Analytics at the AI span index (also baked/auto-set on a fresh image)
 > docker exec $C sh -c "curl -s --config /var/local/curlrc/.opensearch.primary.curlrc \
 >   -XPOST 'http://dashboards:5601/dashboards/api/opensearch-dashboards/settings' \
 >   -H 'osd-xsrf:true' -H 'Content-Type: application/json' \
@@ -648,7 +663,7 @@ docker exec 31smart_malcolm-api-1 python -m project.ai.mcp.run_servers --list
 
 | Problem | What to do |
 |---------|------------|
-| Widget returns `unknown` for the act 2.2 / act 6 query | Swap to a more reliable query: `open arkime sessions for source ip 10.0.0.1` (**10/10**), `open the DNS dashboard`, `show me the SSH dashboard`, `suricata alerts`, or `who owns 10.50.1.10` (all 3/3 on 2026-07-20). 🆕 **`lateral movement detections` REMOVED from this list — the "3/3 deterministic" claim for it was false.** It routed to three different dashboards in three runs. |
+| Widget returns `unknown` for the act 2.2 / act 6 query | Swap to a more reliable query: `open arkime sessions for source ip 10.0.0.1` (**10/10**), `open the DNS dashboard`, `show me the SSH dashboard`, or `suricata alerts` (all 3/3 on 2026-07-20). 🆕 **`lateral movement detections` REMOVED** — the "3/3 deterministic" claim was false (three different dashboards in three runs). ⚠️ **`who owns 10.50.1.10` also REMOVED** — netbox:search routes fine but 404s (`NETBOX_MODE=disabled` on this stack). |
 | 🆕 Query routes to the wrong dashboard | Re-run it — routing is non-deterministic sampling, not a broken build. If it misroutes twice, fall back to `open the DNS dashboard`. Do not ad-lib a rephrasing on camera. |
 | 🆕 `/ask` returns a refusal on the Act 2.5 export | Working as designed — unconstrained PCAP exports fail closed (`b38e4f35`). **Measured 1/12 runs**, so expect it roughly one take in twelve. Narrate it as the guard working; see `demo-script.md` Act 2.5. Re-running is fine — 11/12 export cleanly. |
 | Widget doesn't open when you click the FAB | Click slightly outside the centre — the FAB has a drag-detection threshold. Try once, give it a beat. Verify localStorage isn't stuck open. |
