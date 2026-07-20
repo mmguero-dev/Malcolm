@@ -24,12 +24,34 @@ def _filters_of(params):
     return value if value is not None else {}
 
 
+def times_of(params):
+    """Read the (from, to) time range out of an LLM-authored params dict.
+
+    The time range arrives under inconsistent keys: the tool schemas use
+    ``time_from``/``time_to``, but the widget's context-scrape (and therefore
+    the model, which sees that context) emits ``time_range_from``/
+    ``time_range_to`` — observed live 2026-07-20 as ``{"time_range_from":
+    "now-6y"}``. Reading only ``time_from`` silently DROPPED the range, so
+    "filter to the last 6 years" applied nothing. Accept both, plus the bare
+    ``from``/``to`` and ``from_time``/``to_time`` variants seen occasionally.
+    Returns ``("", "")`` when absent so callers can pass through unchanged.
+    """
+    if not isinstance(params, dict):
+        return "", ""
+    frm = (params.get("time_from") or params.get("time_range_from")
+           or params.get("from_time") or params.get("from") or "")
+    to = (params.get("time_to") or params.get("time_range_to")
+          or params.get("to_time") or params.get("to") or "")
+    return frm, to
+
+
 def arkime_open(params):
     """Translate arkime:open params to arkime:list_sessions params."""
+    frm, to = times_of(params)
     return {
         "expression": ecs_filters_to_arkime_expression(_filters_of(params)),
-        "start_time": params.get("time_from", ""),
-        "end_time": params.get("time_to", ""),
+        "start_time": frm,
+        "end_time": to,
         "limit": 50,
     }
 
@@ -78,10 +100,11 @@ def arkime_export(params):
     expression = params.get("expression") or ecs_filters_to_arkime_expression(
         _filters_of(params)
     )
+    frm, to = times_of(params)
     return {
         "expression": expression,
-        "start_time": params.get("time_from", ""),
-        "end_time": params.get("time_to", ""),
+        "start_time": frm,
+        "end_time": to,
     }
 
 

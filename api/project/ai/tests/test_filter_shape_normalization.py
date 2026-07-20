@@ -210,3 +210,56 @@ def test_export_pcap_allows_a_constrained_export(monkeypatch):
     assert "ip.src" in result["url"]
     assert result["expression"] == "ip.src == 10.0.0.1"
     assert "refused" not in result
+
+
+# ===========================================================================
+# Time-range key normalization (observed live 2026-07-20: "filter to the last
+# 6 years" → the model emits time_range_from, but code read time_from → the
+# range was silently dropped).
+# ===========================================================================
+
+from project.ai.config.tools.translators import times_of, arkime_open
+
+
+@pytest.mark.parametrize("params,expected", [
+    ({"time_from": "now-6y", "time_to": "now"}, ("now-6y", "now")),
+    ({"time_range_from": "now-6y", "time_range_to": "now"}, ("now-6y", "now")),
+    ({"from_time": "now-2w"}, ("now-2w", "")),
+    ({"from": "now-1d", "to": "now"}, ("now-1d", "now")),
+    ({}, ("", "")),
+    ("junk", ("", "")),
+])
+def test_times_of_accepts_all_key_variants(params, expected):
+    assert times_of(params) == expected
+
+
+def test_arkime_open_carries_time_range_from():
+    """The live-observed shape must survive into start_time/end_time."""
+    out = arkime_open({"filters": DICT, "time_range_from": "now-6y", "time_range_to": "now"})
+    assert out["start_time"] == "now-6y"
+    assert out["end_time"] == "now"
+
+
+def test_build_action_filter_carries_time_range(monkeypatch):
+    """routes._build_action opensearch_dashboards:filter must apply the time
+    range emitted as time_range_from (the bug the operator hit live)."""
+    from project.ai import routes
+    from project.ai.config.dashboards import DashboardCatalog
+
+    monkeypatch.setattr(DashboardCatalog, "exists", lambda self, u: True)
+    captured = {}
+
+    def _fake_url(self, uuid, filters=None, from_time=None, to_time=None):
+        captured["from_time"] = from_time
+        captured["to_time"] = to_time
+        return f"/dashboards/app/dashboards#/view/{uuid}?t={from_time}"
+
+    monkeypatch.setattr(DashboardCatalog, "dashboard_url_with_filters", _fake_url)
+
+    action = routes._build_action(
+        "opensearch_dashboards:filter",
+        {"_dashboard_id": "dash-1", "time_range_from": "now-6y", "time_range_to": "now"},
+    )
+    assert action["type"] == "url", action
+    assert captured["from_time"] == "now-6y"
+    assert captured["to_time"] == "now"

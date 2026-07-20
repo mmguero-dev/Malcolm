@@ -29,7 +29,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from .agent.state import AgentState, WorkflowContext
 from .agent.telemetry_drain import DrainContext, drain_audit_trail, hash_query
 from .connections import AI_EXECUTE_ENABLED
-from .config.tools.translators import _filters_of
+from .config.tools.translators import _filters_of, times_of
 from .field_mappings import (
     ecs_filters_to_arkime_expression,
     build_arkime_url,
@@ -1441,10 +1441,11 @@ def _build_action(tool, params):
         results = dc.search(topic)
         if results:
             uuid = results[0]["id"]
+            frm, to = times_of(params)
             url = dc.dashboard_url_with_filters(
                 uuid, filters=_filters_of(params) or None,
-                from_time=params.get("time_from", "now-1d"),
-                to_time=params.get("time_to", "now"),
+                from_time=frm or "now-1d",
+                to_time=to or "now",
             )
             return {"type": "url", "url": url, "description": f"Dashboard: {topic}"}
 
@@ -1454,15 +1455,20 @@ def _build_action(tool, params):
         return {"type": "url", "url": url, "description": f"NetBox: {query}"}
 
     elif tool == "opensearch_dashboards:filter":
-        # Rebuild the current dashboard URL with new filters/time applied
+        # Rebuild the current dashboard URL with new filters/time applied.
+        # The model emits the time range as time_range_from/time_range_to
+        # (matching the widget's context-scrape), NOT time_from/time_to —
+        # reading only the latter silently dropped "filter to the last N years"
+        # (observed live 2026-07-20). times_of() accepts both.
         dc = DashboardCatalog()
         dashboard_id = params.get("_dashboard_id")  # injected by ask_route from context
         if dashboard_id and dc.exists(dashboard_id):
             new_filters = _filters_of(params)
+            frm, to = times_of(params)
             url = dc.dashboard_url_with_filters(
                 dashboard_id, filters=new_filters or None,
-                from_time=params.get("time_from"),
-                to_time=params.get("time_to"),
+                from_time=frm or None,
+                to_time=to or None,
             )
             return {"type": "url", "url": url, "description": "Apply filter"}
         return {"type": "filter", "params": params, "description": "Apply filter"}
