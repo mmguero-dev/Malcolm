@@ -4,6 +4,7 @@
   var STATUS_URL = '/mapi/ai/v1/status';
   var INTENT_URL = '/mapi/ai/v1/ask';
   var COMMANDS_URL = '/mapi/ai/v1/commands';
+  var CONFIRM_URL = '/mapi/ai/v1/confirm';
   var WHEEL_URL = '/assets/img/malcolm_wheel.svg';
   var HOST_ID = 'malcolm-ai-widget-host';
   var STORAGE_KEY = 'maw-chat-history';
@@ -230,6 +231,17 @@
         }
         renderBotMsg(entry.tool, entry.message, histActions);
       }
+      else if (entry.type === 'confirm') {
+        // Replay only — the thread is almost certainly resolved by now, and
+        // live buttons would just earn a 409.
+        renderConfirmMsg(entry.pending, entry.thread_id, false);
+      }
+      else if (entry.type === 'confirm_done') {
+        var del = document.createElement('div');
+        del.className = 'maw-msg maw-msg-confirm';
+        renderOutcome(del, entry.text, entry.kind);
+        chatLog.appendChild(del);
+      }
       else if (entry.type === 'error') renderErrorMsg(entry.text);
       else if (entry.type === 'cancel') {
         var cel = document.createElement('div');
@@ -346,6 +358,151 @@
       el.className = 'maw-msg maw-msg-error';
       el.textContent = text;
       chatLog.appendChild(el);
+    }
+
+    // --- HITL destructive-tool confirmation -------------------------------
+    //
+    // The graph carries a static interrupt_before=["tool_executor"], so a
+    // tool flagged `destructive: true` in the tool manifest pauses BEFORE it
+    // runs and /ask answers with paused_at="destructive_confirmation_required"
+    // plus a `pending` envelope. Nothing executes until POST /confirm.
+    //
+    // NB key off `paused_at`, NOT `status` — a paused response still carries
+    // status:"resolved".
+
+    function renderOutcome(parent, text, kind) {
+      var out = document.createElement('div');
+      out.className = 'maw-confirm-outcome maw-confirm-' + (kind || 'info');
+      out.textContent = text;
+      parent.appendChild(out);
+      scrollToBottom();
+    }
+
+    // Pull the human-meaningful result out of a /confirm response. The tool
+    // may REFUSE (e.g. an unconstrained PCAP export would dump the whole
+    // capture) — that comes back as a normal 200 with refused:true on the
+    // ToolMessage, so rendering it as a plain success would be a silent lie.
+    function describeConfirmResult(data) {
+      try {
+        var msgs = (data.result && data.result.messages) || [];
+        for (var i = msgs.length - 1; i >= 0; i--) {
+          if (msgs[i].type !== 'tool') continue;
+          var payload = JSON.parse(msgs[i].content);
+          if (payload && payload.refused) {
+            return {kind: 'refused', text: payload.error || 'Refused.'};
+          }
+          if (payload && payload.error) {
+            return {kind: 'refused', text: String(payload.error)};
+          }
+          break;
+        }
+      } catch (e) { /* non-JSON tool output is fine — fall through */ }
+      return {kind: 'ok', text: 'Approved — tool executed.'};
+    }
+
+    function submitConfirm(threadId, approve, btnRow, container) {
+      // Disable immediately: a second submit races the first and the API
+      // answers 409 already_resolved.
+      var btns = btnRow.querySelectorAll('button');
+      for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+      btnRow.classList.add('maw-confirm-pending');
+
+      fetch(CONFIRM_URL, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({thread_id: threadId, approve: !!approve})
+      })
+      .then(function(r) {
+        return r.json().catch(function() { return {}; }).then(function(d) {
+          return {status: r.status, ok: r.ok, data: d};
+        });
+      })
+      .then(function(res) {
+        btnRow.classList.remove('maw-confirm-pending');
+        btnRow.remove();
+        if (res.status === 409) {
+          // Documented race: a second operator already resolved this thread.
+          renderOutcome(container, 'Already resolved — another decision was submitted first.', 'stale');
+          appendHistory({type: 'confirm_done', text: 'Already resolved.', kind: 'stale'});
+          return;
+        }
+        if (!res.ok) {
+          var m = 'Confirmation failed' + (res.data.error ? ': ' + res.data.error : ' (HTTP ' + res.status + ')');
+          renderOutcome(container, m, 'refused');
+          appendHistory({type: 'confirm_done', text: m, kind: 'refused'});
+          return;
+        }
+        if (!approve) {
+          renderOutcome(container, 'Denied — the tool did not run.', 'denied');
+          appendHistory({type: 'confirm_done', text: 'Denied — the tool did not run.', kind: 'denied'});
+          return;
+        }
+        var outcome = describeConfirmResult(res.data);
+        renderOutcome(container, outcome.text, outcome.kind);
+        appendHistory({type: 'confirm_done', text: outcome.text, kind: outcome.kind});
+      })
+      .catch(function(err) {
+        btnRow.classList.remove('maw-confirm-pending');
+        var m = err.message || 'Could not reach the AI service.';
+        renderOutcome(container, 'Confirmation failed: ' + m, 'refused');
+      });
+    }
+
+    // `live` = false when replaying from history: the thread is almost
+    // certainly already resolved, so re-offering the buttons would just
+    // produce a 409. Show the request, not a dead control.
+    function renderConfirmMsg(pending, threadId, live) {
+      var el = document.createElement('div');
+      el.className = 'maw-msg maw-msg-confirm';
+
+      var head = document.createElement('div');
+      head.className = 'maw-confirm-head';
+      head.textContent = '⚠ Approval required';
+      el.appendChild(head);
+
+      var toolLine = document.createElement('div');
+      toolLine.className = 'maw-confirm-tool';
+      toolLine.textContent = (pending && pending.tool) || 'unknown tool';
+      el.appendChild(toolLine);
+
+      var params = (pending && pending.params) || {};
+      if (Object.keys(params).length) {
+        var pre = document.createElement('pre');
+        pre.className = 'maw-confirm-params';
+        pre.textContent = JSON.stringify(params, null, 2);
+        el.appendChild(pre);
+      }
+
+      if (live && threadId) {
+        var row = document.createElement('div');
+        row.className = 'maw-confirm-btns';
+        var approveBtn = document.createElement('button');
+        approveBtn.className = 'maw-btn maw-btn-approve';
+        approveBtn.textContent = 'Approve';
+        var denyBtn = document.createElement('button');
+        denyBtn.className = 'maw-btn maw-btn-deny';
+        denyBtn.textContent = 'Deny';
+        approveBtn.addEventListener('click', function() { submitConfirm(threadId, true, row, el); });
+        denyBtn.addEventListener('click', function() { submitConfirm(threadId, false, row, el); });
+        row.appendChild(approveBtn);
+        row.appendChild(denyBtn);
+        el.appendChild(row);
+      } else {
+        var note = document.createElement('div');
+        note.className = 'maw-confirm-outcome maw-confirm-stale';
+        note.textContent = 'Awaited approval (expired — ask again to retry).';
+        el.appendChild(note);
+      }
+
+      chatLog.appendChild(el);
+      return el;
+    }
+
+    function addConfirmMessage(pending, threadId) {
+      renderConfirmMsg(pending, threadId, true);
+      appendHistory({type: 'confirm', pending: pending, thread_id: threadId});
+      scrollToBottom();
     }
 
     // --- Add functions (render + persist to sessionStorage) ---
@@ -664,6 +821,17 @@
         var actions = data.actions || [];
         var tool = data.intent || 'unknown';
 
+        // HITL pause: a destructive tool is waiting on an operator decision.
+        // Render the approval card and STOP — critically, do not auto-navigate.
+        // A destructive intent still returns an `actions` URL, so falling
+        // through would send the browser away ~600ms later and abandon the
+        // pending decision mid-flight.
+        if (data.paused_at === 'destructive_confirmation_required') {
+          if (data.message) addBotMessage(tool, data.message, []);
+          addConfirmMessage(data.pending, data.thread_id);
+          return;
+        }
+
         addBotMessage(tool, data.message, actions);
 
         // Auto-navigate to first action (opt-out: server can set auto_navigate=false)
@@ -853,6 +1021,39 @@
     '  font-size: 12px; text-decoration: none; cursor: pointer;',
     '}',
     '.maw-msg-link:hover { text-decoration: underline; color: #93c5fd; }',
+
+    /* HITL destructive-tool confirmation */
+    '.maw-msg-confirm {',
+    '  background: #2a1f10; border: 1px solid #b45309; border-radius: 6px;',
+    '  padding: 10px 12px; margin: 8px 0; font-size: 12px; color: #fde68a;',
+    '}',
+    '.maw-confirm-head { font-weight: 600; color: #fbbf24; margin-bottom: 4px; }',
+    '.maw-confirm-tool {',
+    '  font-family: monospace; font-size: 12px; color: #fef3c7; margin-bottom: 6px;',
+    '}',
+    '.maw-confirm-params {',
+    '  background: #1c1405; border-radius: 4px; padding: 6px 8px; margin: 0 0 8px 0;',
+    '  font-size: 11px; color: #d6d3d1; max-height: 140px; overflow: auto;',
+    '  white-space: pre-wrap; word-break: break-word;',
+    '}',
+    '.maw-confirm-btns { display: flex; gap: 8px; }',
+    '.maw-confirm-btns.maw-confirm-pending { opacity: 0.5; }',
+    '.maw-btn {',
+    '  flex: 1; padding: 6px 10px; border-radius: 4px; border: none;',
+    '  font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit;',
+    '}',
+    '.maw-btn:disabled { cursor: default; }',
+    '.maw-btn-approve { background: #15803d; color: #f0fdf4; }',
+    '.maw-btn-approve:hover:not(:disabled) { background: #166534; }',
+    '.maw-btn-deny { background: #3f3f46; color: #e4e4e7; }',
+    '.maw-btn-deny:hover:not(:disabled) { background: #52525b; }',
+    '.maw-confirm-outcome {',
+    '  margin-top: 6px; font-size: 12px; padding: 4px 0; line-height: 1.4;',
+    '}',
+    '.maw-confirm-ok { color: #86efac; }',
+    '.maw-confirm-denied { color: #d4d4d8; }',
+    '.maw-confirm-refused { color: #fca5a5; }',
+    '.maw-confirm-stale { color: #a1a1aa; font-style: italic; }',
 
     /* Command popup */
     '.maw-cmd-popup {',
