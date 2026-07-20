@@ -1,5 +1,27 @@
 # Malcolm AI Demo — Video-as-Code
 
+> ## ⚠️ STALE FOR THE 2026-07-19 STACK — automated pipeline NOT re-verified
+>
+> This README documents the **automated** render pipeline (`demo.yaml` → Playwright +
+> VHS + ffmpeg). It was **not** dry-run during the 2026-07-19 script refresh — only
+> `demo-script.md` was, and `demo-manual.md` received that refresh's critical
+> corrections. **For a recording tomorrow, drive it manually from `demo-script.md`.**
+>
+> Known-broken inputs this pipeline still depends on, all verified 2026-07-19:
+>
+> | Dependency | State |
+> |---|---|
+> | `auth/langfuse.json`, `just auth-langfuse`, `LANGFUSE_URL`, act `act6-langfuse` | **Dead.** Langfuse dropped 2026-07-14; telemetry now terminates in Malcolm's own OpenSearch. The whole Langfuse SSO branch (TODO-2) is obsolete. |
+> | `demo/.env` `MALCOLM_USER`/`MALCOLM_PASSWORD` | **Rejected — 401.** Stack rebuilt 2026-07-19 regenerated auth. |
+> | Any clip POSTing `{"workflow":"alert_triage"}` | **Dead contract** → `{"error":"Empty query"}`. Now `{"query":"…","workflow_id":"…"}`. |
+> | Any clip typing `open arkime` | **Misroutes ~5 times in 6.** Use `open arkime sessions`. |
+> | Any clip asserting a tool result | **Cannot pass.** `tool_executor` is sync, all 19 `@tool`s are async (`prop-langgraph-0513/M4`, unfixed). |
+> | Any MCP clip (`run_servers`) | **Crashes** — `ModuleNotFoundError: No module named 'ai'`; ports 8085/8088 not listening. |
+>
+> `demo.yaml` and `scripts/*.spec.ts` were **out of scope** for the 2026-07-19 refresh
+> and have not been audited against the above. Assume every act needs re-verification
+> before `just all` produces a usable `demo.mp4`.
+
 A self-contained pipeline that renders a 15–20 min product demo of the
 Malcolm AI / LangGraph POC from versioned source files. Edit a YAML, tweak
 a `.env`, run one command, get a fresh `demo.mp4`.

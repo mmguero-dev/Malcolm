@@ -1,5 +1,28 @@
 # Malcolm AI / LangGraph POC — Manual Demo Script
 
+> ## ⚠️ READ `demo-script.md` FIRST — 2026-07-19
+>
+> `demo-script.md` was dry-run against the live stack on 2026-07-19 and is the
+> **authoritative, verified** source for commands, counts, and narration. This manual
+> has received the same **critical** corrections (marked 🔁 below) but has **not** been
+> line-by-line dry-run. Where the two disagree, `demo-script.md` wins.
+>
+> **Four things that will break a recording if you don't read them:**
+> 1. **`demo/.env` credentials are REJECTED by the current stack — verified 401.** The
+>    stack was rebuilt from scratch on 2026-07-19, which regenerated auth. **Every
+>    `curl -u "$MALCOLM_USER:$MALCOLM_PASSWORD"` in this file returns 401 until you
+>    refresh `demo/.env`.** Re-run `auth_setup` and update the file, or use the
+>    `docker exec` form in `demo-script.md` Appendix A, which needs no auth.
+> 2. **`{"workflow":"alert_triage"}` is a dead contract** → `{"error":"Empty query"}`.
+>    It is now `{"query":"…","workflow_id":"alert_triage"}`.
+> 3. **The agent cannot execute tools.** `tool_executor` is sync, all 19 `@tool`s are
+>    async (`prop-langgraph-0513/M4`, unfixed). It routes and navigates; it does not
+>    fetch data. Any act promising real tool results is re-scoped in `demo-script.md`.
+> 4. **Langfuse was dropped 2026-07-14.** Act 6 must be recorded against OpenSearch.
+>
+> Also: MCP is broken three ways (Act 4 — treat as cut), the default model is now
+> `phi4-q4_K_M`, and `open arkime` misroutes ~5 times in 6.
+
 Self-contained run-book for screen-recording the demo yourself. Mirrors
 the acts in `demo.yaml` so the structure stays in sync with the
 automated pipeline.
@@ -25,13 +48,23 @@ pgrep -af 'socat.*11434' >/dev/null \
   || socat TCP-LISTEN:11434,bind=172.17.0.1,reuseaddr,fork TCP:127.0.0.1:11434 &
 
 # API endpoint reachable through the bridge IP + basic auth?
+# 🔁 VERIFIED FAILING 2026-07-19: returns 401 — demo/.env creds are stale against the
+#    rebuilt stack. Refresh them (auth_setup) BEFORE recording, or use the docker exec
+#    form below, which needs no auth.
 set -a; source demo/.env; set +a
 curl -sk -u "$MALCOLM_USER:$MALCOLM_PASSWORD" -o /dev/null -w "%{http_code}\n" \
-  "$MALCOLM_URL/mapi/ai/v1/status"     # expect 200
+  "$MALCOLM_URL/mapi/ai/v1/status"     # expect 200; currently returns 401
 
-# Pre-warm Ollama so the first widget query doesn't stall on cold start
+# 🔁 Auth-free fallback (VERIFIED WORKING 2026-07-19) — hits Flask directly:
+ssh rlyeh 'docker exec 31smart_malcolm-api-1 curl -s -m 30 http://localhost:5000/mapi/ai/v1/status'
+# => {"ai_enabled":true,"default_model":"phi4-q4_K_M","enabled":true,
+#     "execute_enabled":false,"safety_mode":"single"}
+
+# 🔁 Pre-warm Ollama — warm phi4, NOT llama. phi4-q4_K_M is the default model since
+#    2026-07-14; the old line warmed the wrong weights and left phi4 cold on camera.
+#    (OLLAMA_MODEL env still reads llama3.1:8b — the model CARD supersedes it. Ignore it.)
 curl -s http://127.0.0.1:11434/api/generate \
-  -d '{"model":"llama3.1:8b","prompt":"hi","stream":false}' >/dev/null
+  -d '{"model":"phi4:14b-q4_K_M","prompt":"hi","stream":false}' >/dev/null
 ```
 
 ### 2. Window layout (recommended)
@@ -39,7 +72,7 @@ curl -s http://127.0.0.1:11434/api/generate \
 | Pane | Contents | Purpose |
 |------|---------|---------|
 | **Browser tab T1** | `https://172.18.0.25/` (Malcolm landing) | Acts 0, 2, 6 |
-| **Browser tab T2** | `https://langfuse.dev.asgard.lan/project/cmq8hnwyc00138507putktfrh/traces` (logged in) | Act 6 |
+| **Browser tab T2** | 🔁 `https://172.18.0.25/dashboards/` → dashboard **"Malcolm AI — Telemetry (Operator)"** (Langfuse dropped 2026-07-14) | Act 6 |
 | **Browser tab T3** | `https://172.18.0.25/dashboards/` (warm) | Act 2.3 fallback |
 | **Terminal P1** | `cd ~/_workspace/50.projects/31.SMART_malcolm`, env sourced | All curl commands |
 | **Terminal P2** | `cd ~/_workspace/50.projects/31.SMART_malcolm` | File walkthroughs (acts 1, 5, 7) |
@@ -54,7 +87,7 @@ set -a; source demo/.env; set +a
 
 ### 3. Browser hygiene
 
-- Log in to Langfuse manually in T2 (SMART AD SSO) **before** you hit record. Browse to the traces view so the page is fully loaded.
+- 🔁 *(Langfuse SSO login step removed — Langfuse was dropped 2026-07-14.)* Instead, open T2 on the **"Malcolm AI — Telemetry (Operator)"** dashboard and let it fully load before you hit record.
 - Clear the Malcolm widget's localStorage in T1 if you've been testing:
   ```js
   // In the browser devtools console at https://172.18.0.25/
@@ -220,13 +253,23 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
    ```
    Hold for ~6 s so viewer can read the steps.
 
-2. Run the workflow end-to-end through the API:
+2. 🔁 Run the workflow through the API — **new request contract**:
    ```bash
-   curl -sk -u "$MALCOLM_USER:$MALCOLM_PASSWORD" -X POST $MALCOLM_URL/mapi/ai/v1/workflow \
-     -H 'Content-Type: application/json' \
-     -d '{"workflow":"alert_triage"}' | jq '.steps[] | {goal, tool, result_summary}'
+   # OLD (dead): -d '{"workflow":"alert_triage"}'  =>  {"error":"Empty query"}
+   ssh rlyeh 'docker exec 31smart_malcolm-api-1 curl -s -m 240 \
+     -X POST http://localhost:5000/mapi/ai/v1/workflow \
+     -H "Content-Type: application/json" \
+     -d "{\"query\":\"triage the most recent suricata alerts\",\"workflow_id\":\"alert_triage\"}"'
    ```
-   Hold on the response — each step's goal, tool selection, and summary should be visible.
+   🔁 **Do not hold expecting per-step goals/tools/summaries — there are none.** The
+   `.steps[]` jq filter has nothing to select. Verified actual response:
+   ```json
+   {"paused_at":"destructive_confirmation_required","pending":{},"thread_id":"workflow-133b93c32828"}
+   ```
+   The workflow enters the graph, plans, and **pauses at the same HITL gate** with a
+   `workflow-` prefixed thread id. That shared pause semantic is what to point at. No
+   step executes a tool (M4 defect). See `demo-script.md` Act 3 for the re-scoped
+   narration.
 
 **Say:**
 
@@ -298,21 +341,38 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 2. Open the widget. Type:
    `show me the SSH dashboard`
 3. Press Enter. Widget auto-navigates to the SSH dashboard. Hold ~3 s.
-4. While the dashboard is loading, switch to T2 (Langfuse).
+4. While the dashboard is loading, switch to T2 (OpenSearch Dashboards).
 
-### 6.2 Show the trace in Langfuse
+### 6.2 🔁 Show the trace in OpenSearch — **rewritten, was Langfuse**
 
-**Window:** T2 (already on the traces view).
+**Window:** T2 → **Trace Analytics**, or Discover on `malcolm_ai_traces-*`.
 
 **Actions:**
 
-1. Click the **Refresh** button or reload the traces table — the new trace should be at the top.
-2. Click the top row.
-3. Show the span tree: `workflow_step_planner` → `safety_gate` → `tool_selector` → `tool_executor`, with timings, model id, prompt + completion, tool-call args + result.
+1. Refresh — the new spans should appear (287 spans in `malcolm_ai_traces-000001` as of 2026-07-19).
+2. Open the matching trace.
+3. Show the node hierarchy and timings.
+   > ⚠️ **CUT: "prompt + completion, tool-call args + result."** There are no tool
+   > results to show — M4. `model_id` may also read null, because `router` and
+   > `safety_gate` still emit `.stub` audit rows (`graph.py:107,112`). Show the node
+   > tree and timings only.
 
 **Say:**
 
-> Wired by `agent/tracing/`. Self-signed asgard cert pinned via `OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE`. Patch 19 added an `extra_hosts` entry so the api container resolves `langfuse.dev.asgard.lan` to the asgard ingress. Langfuse is the secondary, opt-in path — the primary exporter is an OpenSearch `_bulk` writer into `malcolm_ai_traces-000001`, same cluster as Malcolm's own data, no extra infra.
+> 🔁 Wired by `agent/tracing.py` — a **module**, not the `agent/tracing/` package this file used to cite. The exporter is `OpenSearchBulkSpanExporter` (`tracing.py:348`), a `_bulk` writer straight into `malcolm_ai_traces-000001`, the same cluster as Malcolm's own data. No extra infrastructure, nothing leaves the box. The bootstrap module idempotently registers the index template at api start when `AI_CHECKPOINT_BOOTSTRAP_ON_START=true`.
+
+*(Langfuse is gone: the asgard wiring — `langfuse.dev.asgard.lan`, `OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE`, the `extra_hosts` entry — was removed from code and compose on 2026-07-14. Only a dormant env-gated exporter function survives at `tracing.py:454`.)*
+
+### 6.2b ✨ NEW — telemetry fact table + operator dashboard (recommended, ~60 s)
+
+See `demo-script.md` Act 6.2 for full narration. Verified live 2026-07-19:
+`malcolm_ai_telemetry-000001` (52 rows), both saved dashboards present
+("Malcolm AI — Telemetry (Operator)" and "(Agent Introspection)"), ISM policy
+`malcolm_ai_telemetry_ism` registered. Grounding index `malcolm-ai-grounding` holds
+6,546 docs — **narrate that as a live cluster count, not a curated corpus size.**
+
+> ⚠️ **Do NOT demo the Agent Introspection tier panels — they are empty.** `tier_hit`
+> is structurally unpopulatable until M4 lands. Stay on the Operator dashboard.
 
 ---
 
@@ -336,7 +396,9 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 
 **Say:**
 
-> Twenty-plus model cards, sixty-one dashboard definitions, five commands, five workflows, per-adapter prompt hints — all auto-discovered by glob. Drop a YAML file, no code change. The tool manifest is the single source of truth for the seven UI-level tools the LLM picks from; adding a new tool is one YAML entry plus one translator function in `translators.py`.
+> 🔁 **Forty-three** model cards, sixty-one dashboard definitions, five commands, five workflows, per-adapter prompt hints — all auto-discovered by glob. Drop a YAML file, no code change. The tool manifest is the single source of truth for the seven UI-level tools the LLM picks from; adding a new tool is one YAML entry plus one translator function in `translators.py`.
+
+*(Counts re-verified 2026-07-19: model cards **43** — "twenty-plus" was true but badly undersold; dashboards **61** ✅ exact; commands 5 ✅; workflows 5 ✅; UI-level tools 7 ✅ plus an `unknown` sentinel. The execution registry separately ships **20** service-level tools.)*
 
 ---
 
@@ -380,11 +442,15 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 > - Cross-process HITL pause/resume on destructive tools, backed by a real checkpointer.
 > - Defensive routing with a configurable fallback chain — air-gapped first, cloud-opt-in via one YAML field.
 > - Audit becomes a structural property of the graph, not a per-call discipline.
-> - First-class MCP — same tool definitions consumed by the widget, the agent itself, and external clients like Claude Desktop.
-> - OpenTelemetry tracing into OpenSearch by default, Langfuse as a secondary path.
+> - 🔁 MCP tool definitions in place — nine tools exposed to external clients. *(Do NOT claim a working external attach; the launcher is broken. See `demo-script.md` Act 4.)*
+> - 🔁 OpenTelemetry tracing into Malcolm's own OpenSearch — no external observability infrastructure, nothing leaves the box.
+> - ✨ A telemetry fact table with an operator dashboard and a 90-day ISM retention policy aligned to Arkime's.
+> - ✨ Retrieval grounding against Malcolm's own dashboard catalogue — hybrid BM25-plus-vector, degrading gracefully to BM25 air-gapped.
 > - Plug-and-play YAML for models, dashboards, commands, workflows, prompts, and the tool manifest.
 >
-> Branch `langchain-poc`, ADR-007, M3 acceptance gate landed 2026-06-10, 310 tests green.
+> 🔁 Branch `langchain-poc` @ `22dc3e28`, ADR-007, acceptance gate **13/14**, routing floor 0.87 PASS, **1,548 tests green**.
+
+🔁 *Old close said "310 tests green" and "M3 acceptance gate landed 2026-06-10". Measured 2026-07-19: `1548 passed, 18 skipped, 1 xfailed in 71.10s`. Also add the known-gaps list from `demo-script.md` Act 9 — leading with the M4 tool-execution gap. Owning it lands better than hoping nobody asks.*
 
 ---
 
@@ -392,16 +458,23 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 
 For quick copy-paste during recording. Assumes `set -a; source demo/.env; set +a` has been run.
 
+> ⚠️ **These `-u "$MALCOLM_USER:$MALCOLM_PASSWORD"` forms return 401 today** — verified
+> 2026-07-19 against the rebuilt stack. Either refresh `demo/.env` first, or use the
+> auth-free `docker exec` forms in **`demo-script.md` Appendix A**, every one of which
+> was run successfully this session.
+
 ```bash
 # /ask (intent classification + auto-navigate)
+# 🔁 Use "open arkime sessions" — NOT "open arkime" (misroutes ~5 times in 6).
 curl -sk -u "$MALCOLM_USER:$MALCOLM_PASSWORD" -X POST $MALCOLM_URL/mapi/ai/v1/ask \
   -H 'Content-Type: application/json' \
-  -d '{"query":"<text>"}' | jq
+  -d '{"query":"open arkime sessions","current_context":{"surface":""}}' | jq
 
 # /workflow (multi-step investigation)
+# 🔁 NEW CONTRACT — the old {"workflow":"..."} returns {"error":"Empty query"}
 curl -sk -u "$MALCOLM_USER:$MALCOLM_PASSWORD" -X POST $MALCOLM_URL/mapi/ai/v1/workflow \
   -H 'Content-Type: application/json' \
-  -d '{"workflow":"alert_triage"}' | jq
+  -d '{"query":"triage the most recent suricata alerts","workflow_id":"alert_triage"}' | jq
 
 # /confirm (HITL resume)
 curl -sk -u "$MALCOLM_USER:$MALCOLM_PASSWORD" -X POST $MALCOLM_URL/mapi/ai/v1/confirm \
