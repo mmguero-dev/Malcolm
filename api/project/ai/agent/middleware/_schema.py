@@ -51,6 +51,19 @@ from langchain_core.tools import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
+#: JSON Schema ``type`` -> Python annotation, for MCP-sourced tools whose
+#: ``args_schema`` is a raw JSON Schema dict rather than a Pydantic model.
+#: Unlisted/absent types fall back to ``Any`` so an unfamiliar schema degrades
+#: to "accept anything" instead of raising at wrapper-composition time.
+_JSON_SCHEMA_TYPES: dict[str, Any] = {
+    "string": str,
+    "integer": int,
+    "number": float,
+    "boolean": bool,
+    "array": list,
+    "object": dict,
+}
+
 from project.ai.agent.state import AgentState
 
 
@@ -101,7 +114,34 @@ def compose_injected_schema(
         return inner_schema
 
     base_fields: dict[str, tuple[Any, Any]] = {}
-    if inner_schema is not None:
+    if isinstance(inner_schema, dict):
+        # MCP-sourced tools (``langchain-mcp-adapters``) carry a raw JSON
+        # Schema **dict** — ``{"properties": {...}, "required": [...], ...}`` —
+        # not a Pydantic model, so ``.model_fields`` does not exist. Before
+        # the MCP servers were actually started (2026-07-20) this branch was
+        # unreachable: the client could never connect, so no dict-schema tool
+        # ever reached composition and the AttributeError stayed hidden behind
+        # a graceful-degradation path. Translate the JSON Schema into Pydantic
+        # field declarations so MCP tools compose exactly like native ones.
+        properties = inner_schema.get("properties") or {}
+        required = set(inner_schema.get("required") or ())
+        for field_name, spec in properties.items():
+            spec = spec if isinstance(spec, dict) else {}
+            annotation = _JSON_SCHEMA_TYPES.get(spec.get("type"), Any)
+            description = spec.get("description")
+            if field_name in required:
+                base_fields[field_name] = (
+                    annotation,
+                    Field(description=description),
+                )
+            else:
+                # Not required -> optional with a None default, mirroring how
+                # the injected markers below are declared.
+                base_fields[field_name] = (
+                    annotation | None if annotation is not Any else Any,
+                    Field(default=None, description=description),
+                )
+    elif inner_schema is not None:
         # Re-declare every field of the inner schema on the composed model.
         # ``model_fields`` is the public Pydantic v2 introspection API.
         for field_name, field_info in inner_schema.model_fields.items():
@@ -122,7 +162,14 @@ def compose_injected_schema(
         Field(default=""),
     )
 
-    inner_name = inner_schema.__name__ if inner_schema is not None else "Empty"
+    if isinstance(inner_schema, dict):
+        # JSON Schema dict (MCP tools): no ``__name__``. Use its ``title`` when
+        # the server supplied one, else a stable placeholder.
+        inner_name = str(inner_schema.get("title") or "JsonSchema")
+    elif inner_schema is not None:
+        inner_name = inner_schema.__name__
+    else:
+        inner_name = "Empty"
     composed_name = f"{inner_name}{name_suffix}"
 
     composed = create_model(  # type: ignore[call-overload]
