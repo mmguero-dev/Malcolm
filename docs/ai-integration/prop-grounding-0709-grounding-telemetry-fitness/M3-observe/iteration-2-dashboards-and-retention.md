@@ -301,6 +301,81 @@ the merged integration tip in a full-production-pinned venv; skip 18).
   mutation-checked (unmapped field / IP divergence / rogue shared id — all caught). No shipped code
   modified; no defect found in 01–04.
 
+## ✅ PHASE 3 — LIVE VERIFICATION ON RLYEH, DONE (2026-07-17). Full teardown + rebuild. **1 REAL DEFECT CAUGHT.**
+
+**Method:** `langchain-poc` fast-forwarded to `355e6cf9` and pushed to all 3 hosts; then a **full stack
+teardown and rebuild** on rlyeh — `docker compose down`, **OpenSearch index data wiped**
+(`opensearch/nodes/` removed; the keystore deliberately preserved), the `dashboards-helper-data-init`
+volume dropped, and a **targeted `build dashboards-helper`** (never `up --build` — the dev overlay would
+rebuild every service). Ollama models and Keycloak/postgres state kept by operator decision. Benchmark
+indices snapshotted first to `~/m3-phase3-snapshots/` (3020 docs). **`malcolm_ai_telemetry-*` did not
+exist pre-rebuild — this was a genuine from-scratch test.**
+
+**⭐ THE DEFECT — `fix(ai)` `b3df022b`: `connections.OPENSEARCH_AUTH` NEVER READ THE CURLRC, so every
+write authenticated as `admin/admin` and got 401.** The drain fired correctly (M3-I1-06's wiring is
+live-proven) but **every `_bulk` returned 401 and 0 docs landed** — visible only as
+`telemetry drain: bulk failed` in the log, because the drain is best-effort by contract and never raises.
+Measured in-container: `("admin","admin")` → **401**; curlrc creds (`malcolm_internal`) → **200**.
+`connections.py` read only `OPENSEARCH_USER`/`OPENSEARCH_PASSWORD` (unset in the api container) and fell
+back to a hardcoded `admin/admin`; the real creds live in `OPENSEARCH_CREDS_CONFIG_FILE`.
+**⚠️ Blast radius is WIDER THAN M3 and pre-existing:** the legacy `audit.py` writer imports the same
+symbol, so `malcolm_ai_audit-*` writes had been failing **silently all along** (`AuditLogger.log` catches
+and warns) — that index did not exist on the dev stack. Fixed by resolving env → curlrc
+(`malcolm_utils.ParseCurlFile`, the parser `benchmark_to_opensearch.credentials()` already uses) →
+historical `admin/admin`. **This also corrects a memory belief**: `OPENSEARCH_AUTH` was thought to
+"resolve under gunicorn only" — it fails under gunicorn too. **Why hermetic tests could not catch it:
+every telemetry test injects a fake OpenSearch client, so the real credential path never executed —
+[[feedback_hermetic_test_blind_spots]] species 1, for the 4th time in this initiative.**
+
+**Results against the runbook:**
+- **LIVE-1 PASS** — and via the **real default path** (bootstrap runs at container start, not invoked by
+  hand): template `malcolm_ai_telemetry` registered `dynamic:strict` `mapping_version:1` patterns
+  `['malcolm_ai_telemetry-*']`; write alias → `-000001` with `is_write_index:true`; **the
+  `index.plugins.index_state_management.rollover_alias` setting present on the concrete index**; ISM
+  policy `malcolm_ai_telemetry_ism` with states `['hot','delete']` and matching `ism_template`.
+- **LIVE-2 PASS (after the fix)** — real `/ask` → drain → **docs ACCEPTED by the `dynamic:strict` index**
+  (4 docs, no rejections in the log post-fix). **PII guarantee holds live:** `query_hash` is a 64-char
+  hex digest, and the raw query string appears in **no** `_source` field. `traceId`/`thread_id` join keys
+  populated; `params_redacted` present.
+- **LIVE-3 PASS (load-bearing)** — both bundles **queried back**, not trusted from an exit-0 import:
+  `malcolm-ai-telemetry-operator-dashboard` ("Malcolm AI — Telemetry (Operator)"),
+  `malcolm-ai-telemetry-introspection-dashboard`, and `malcolm-ai-telemetry-index-pattern`
+  (title `malcolm_ai_telemetry-*`, **underscore**) all HTTP 200. The `.updated_at` gate did **not** skip
+  them; the byte-identical index-pattern shipped by both bundles resolved to one object with no conflict.
+  ⚠️ **Runbook corrections for next time:** the Dashboards API base path is
+  **`http://dashboards:5601/dashboards/api/...`** (the runbook's `DB=` omitted `/dashboards` **and**
+  named the wrong host) and it **requires the curlrc auth** — querying without either yields a
+  misleading 404/401 that reads as "bundle missing."
+- **LIVE-4 PASS** — ISM **attached and actively managing**: `policy_id: malcolm_ai_telemetry_ism`,
+  `state: hot`, `action: rollover`, **`failed: false`**. That last flag is the live proof M3-I2-02's
+  `rollover_alias` template injection was right — without it the rollover action errors with
+  "Missing rollover_alias index setting." (The full aged rollover→delete on a short window remains
+  unrun; the state machine is confirmed healthy.)
+- **LIVE-5 PARTIAL, honestly reported** — panel aggregations run against the live index: **POPULATE** =
+  tool volume (`tool_name`), activity timeline (`event_type`), repeat queries (`query_hash`); **EMPTY** =
+  HITL override (`user_decision`) and error stalls (both **legitimately** — no destructive decision and
+  zero errors occurred), and **`model_id` / `duration_ms` / `tier_hit`**. ⚠️ **Root cause of the last
+  group, and it is NOT an M3 defect:** every `/ask` on this stack resolved through the **deterministic
+  fast-path router** (`opensearch_dashboards:open`, `model_used: ""`), which never invokes the LLM or the
+  grounding `@tool`s — three different query shapes were tried, including an open-ended one. So those
+  columns are correctly `null` (the standing rule: an unmeasured value is null, never a sentinel).
+  **Consequence to know: "latency by model" and the tier panels stay sparse until agent-path traffic
+  exists.** The D1 `tier_hit` data path therefore remains **live-unproven** — built and hermetically
+  tested, but not yet exercised end-to-end.
+- **⭐ CLOSED LOOP PROVEN LIVE** — the `telemetry:query_history` tool (M3-I2-04) against real drained
+  rows: `"show me dns queries"` → `seen_count: 8`, real `last_seen`, `status: ok`; an unseen query →
+  `seen_count: 0`, `last_seen: null`, clean (not an error). The tool reused `hash_query`, so its search
+  key matched what the drain wrote — **consume-not-fork validated on real data.**
+- **Grounding rebuilt from zero** — `create_grounding_index` + `ensure_grounding_pipeline` +
+  `ingest_grounding_corpus` → **85 tier:1 + 795 tier:2**, matching M1-I2 exactly; hybrid search live
+  ("dns queries" → DNS dashboard, score 1.0). `build_knowledge_base` then added **5666 `tier:field`**
+  docs and **the M1-I2 footgun stayed dead on a fresh cluster** (tier:1/tier:2 preserved). Final:
+  `malcolm-ai-grounding` **6546**, `malcolm_ai_telemetry-000001` live, checkpoints + traces rebuilt.
+
+**Deferred (not blocking):** the aged ISM rollover→delete walk on a smoke prefix (LIVE-4 steps 2–3);
+a browser render of both dashboards (aggregations verified programmatically instead); exercising the
+agent path so `tier_hit`/`model_id`/`route_confidence` populate.
+
 ## ✅ ITERATION 2 + MILESTONE M3 CLOSE — build+hermetic complete (2026-07-17, integration tip `2b9a4a9e`)
 
 **All 5 M3-I2 issues merged** (R1 `01∥02∥03` → R2 `04` → R3 `05`); worktree discipline held (operator
