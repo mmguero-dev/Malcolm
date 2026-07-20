@@ -483,10 +483,10 @@
         var row = document.createElement('div');
         row.className = 'maw-confirm-btns';
         var approveBtn = document.createElement('button');
-        approveBtn.className = 'maw-btn maw-btn-approve';
+        approveBtn.className = 'maw-cbtn maw-cbtn-approve';
         approveBtn.textContent = 'Approve';
         var denyBtn = document.createElement('button');
-        denyBtn.className = 'maw-btn maw-btn-deny';
+        denyBtn.className = 'maw-cbtn maw-cbtn-deny';
         denyBtn.textContent = 'Deny';
         approveBtn.addEventListener('click', function() { submitConfirm(threadId, true, row, el); });
         denyBtn.addEventListener('click', function() { submitConfirm(threadId, false, row, el); });
@@ -1043,15 +1043,15 @@
     '}',
     '.maw-confirm-btns { display: flex; gap: 8px; }',
     '.maw-confirm-btns.maw-confirm-pending { opacity: 0.5; }',
-    '.maw-btn {',
+    '.maw-cbtn {',
     '  flex: 1; padding: 6px 10px; border-radius: 4px; border: none;',
     '  font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit;',
     '}',
-    '.maw-btn:disabled { cursor: default; }',
-    '.maw-btn-approve { background: #15803d; color: #f0fdf4; }',
-    '.maw-btn-approve:hover:not(:disabled) { background: #166534; }',
-    '.maw-btn-deny { background: #3f3f46; color: #e4e4e7; }',
-    '.maw-btn-deny:hover:not(:disabled) { background: #52525b; }',
+    '.maw-cbtn:disabled { cursor: default; }',
+    '.maw-cbtn-approve { background: #15803d; color: #f0fdf4; }',
+    '.maw-cbtn-approve:hover:not(:disabled) { background: #166534; }',
+    '.maw-cbtn-deny { background: #3f3f46; color: #e4e4e7; }',
+    '.maw-cbtn-deny:hover:not(:disabled) { background: #52525b; }',
     '.maw-confirm-outcome {',
     '  margin-top: 6px; font-size: 12px; padding: 4px 0; line-height: 1.4;',
     '}',
