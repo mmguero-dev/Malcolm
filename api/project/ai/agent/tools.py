@@ -102,6 +102,7 @@ from ..connections import (
     OPENSEARCH_URL,
     OPENSEARCH_VERIFY_SSL,
 )
+from ..field_mappings import build_arkime_pcap_url
 from ..rag import get_grounding_detail, search_grounding_dashboards
 from .telemetry_query import query_telemetry_history
 
@@ -509,14 +510,26 @@ async def arkime_export_pcap(expression: str = "*") -> dict[str, Any]:
             "refused": True,
         }
 
-    return await _do_request(
-        "GET",
-        f"{ARKIME_URL}/api/sessions/pcap",
-        verify=ARKIME_VERIFY_SSL,
-        auth=ARKIME_AUTH,
-        headers=ARKIME_HEADERS,
-        params={"expression": expression, "date": "-1"},
-    )
+    # Return the download URL; do NOT stream the capture through the agent.
+    #
+    # This previously GET'd /api/sessions/pcap and handed the response to
+    # ``_do_request``, which calls ``.json()`` on it. That endpoint returns
+    # raw PCAP BYTES, so every successful export died with
+    # "'utf-8' codec can't decode byte 0xd4 in position 0" — a decode error
+    # standing in for what was actually a success. It stayed invisible until
+    # the Arkime identity header landed, because before that the call 401'd
+    # and never reached the body.
+    #
+    # Returning the URL is also what this tool's docstring has always
+    # promised, and it is the right shape regardless: a matching export can
+    # be gigabytes, and pulling that into the agent would put it through the
+    # audit trail and the LLM context. The operator clicks the link and
+    # Arkime streams it to them directly.
+    return {
+        "url": build_arkime_pcap_url(expression),
+        "expression": expression,
+        "note": "Open the URL to download the matching PCAP from Arkime.",
+    }
 
 
 @tool("arkime:hunt_create", args_schema=_ArkimeHuntCreateArgs)

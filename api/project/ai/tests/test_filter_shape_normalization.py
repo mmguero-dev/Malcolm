@@ -183,20 +183,30 @@ def test_export_pcap_refuses_unconstrained_export(expression):
 
 
 def test_export_pcap_allows_a_constrained_export(monkeypatch):
-    """The refusal must not block legitimate narrow exports."""
+    """The refusal must not block legitimate narrow exports.
+
+    Asserts the tool returns a DOWNLOAD URL and makes no HTTP call. It used
+    to GET /api/sessions/pcap and hand the response to `_do_request`, which
+    calls .json() on it — but that endpoint returns raw PCAP BYTES, so a
+    successful export always died with a utf-8 decode error. That stayed
+    hidden while Arkime was 401ing and only appeared once auth worked.
+    """
     import asyncio
 
     from project.ai.agent import tools as tools_module
 
-    seen = {}
+    called = []
 
-    async def _fake_request(method, url, **kw):
-        seen.update(kw.get("params") or {})
-        return {"ok": True}
+    async def _fail_if_called(method, url, **kw):
+        called.append(url)
+        return {}
 
-    monkeypatch.setattr(tools_module, "_do_request", _fake_request)
+    monkeypatch.setattr(tools_module, "_do_request", _fail_if_called)
     result = asyncio.run(
         tools_module.arkime_export_pcap.coroutine(expression="ip.src == 10.0.0.1")
     )
-    assert result == {"ok": True}
-    assert seen["expression"] == "ip.src == 10.0.0.1"
+    assert not called, f"export must not stream the capture through the agent: {called}"
+    assert "url" in result
+    assert "ip.src" in result["url"]
+    assert result["expression"] == "ip.src == 10.0.0.1"
+    assert "refused" not in result
