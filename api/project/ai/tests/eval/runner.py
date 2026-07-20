@@ -323,8 +323,10 @@ def build_graph_select_fn(
                 "models": {"router": router_chat_model, "default": chat_model},
             },
         }
+        # M4-I1-04: the graph now contains an async node, so it must be
+        # driven with ainvoke directly rather than pushed to a worker thread.
         await asyncio.wait_for(
-            asyncio.to_thread(graph.invoke, initial, config), timeout=timeout,
+            graph.ainvoke(initial, config), timeout=timeout,
         )
         snapshot = graph.get_state(config)
         values = snapshot.values if snapshot else {}

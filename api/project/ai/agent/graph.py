@@ -56,13 +56,14 @@ from project.ai.agent.state import (
     InvestigationDelta,
     WorkflowContext,
 )
-from project.ai.agent.tools_registry import build_all_tools
+from project.ai.agent.tools_registry import abuild_all_tools
 from project.ai.agent.workflow_executor import (
     enforce_allowlist,
     execute_step,
     export_investigation,
 )
 from project.ai.agent.selections import ToolSelection
+from project.ai.config.tools.catalog import ToolManifest
 
 
 logger = logging.getLogger(__name__)
@@ -266,7 +267,58 @@ def _executor_skip_audit(
     )
 
 
-def _tool_executor(
+# Module-level cache: the manifest file changes only between deploys, so a
+# single load is correct for the process lifetime. Mirrors the lazy-init
+# pattern in destructive.py / routes.py / malcolm_server.py.
+_TOOL_MANIFEST: ToolManifest | None = None
+
+
+def _resolve_service_tool(
+    ui_tool: str,
+    params: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    """Map a UI-level tool intent onto its executable registry tool.
+
+    M4-I1-06. The LLM's tool vocabulary is **UI-level**: it comes from the
+    ``tool:``/``tools:`` keys in ``config/commands/*.yml`` via
+    ``CommandCatalog.verb_constraints()`` (``agent/safety.py:514-517``), so
+    the model can only ever emit ``arkime:export``, ``arkime:open``,
+    ``netbox:search``, ``opensearch_dashboards:{open,filter}``,
+    ``strelka:open`` or ``unknown``. The audited registry from
+    :func:`build_all_tools` is keyed by the ``@tool`` names in
+    ``agent/tools.py`` — ``arkime:export_pcap``, ``arkime:list_sessions``,
+    ``netbox:lookup_device``, ``opensearch:search``, … The bridge between
+    the two vocabularies is the ``service_tool:`` field in
+    ``config/tools/manifest.yml``, applied by :meth:`ToolManifest.resolve`.
+
+    ``resolve`` had **zero callers repo-wide**, so the lookup at the
+    callsite below compared a UI name against registry keys and missed for
+    *every* name the LLM can produce — each dispatch degraded to an
+    ``outcome=skipped`` audit row reading ``tool 'X' not in audited
+    registry``. That is the second half of the M4 defect: the async fix
+    makes tools *runnable*, this makes them *reachable*.
+
+    Unmapped names pass through unchanged (``resolve``'s contract), so
+    service-level names stay directly dispatchable.
+    """
+    global _TOOL_MANIFEST
+    if _TOOL_MANIFEST is None:
+        _TOOL_MANIFEST = ToolManifest()
+    try:
+        service_tool, translated = _TOOL_MANIFEST.resolve(ui_tool, params)
+    except Exception as exc:  # noqa: BLE001 — never fail dispatch on a manifest error
+        logger.warning(
+            "tool_executor: manifest resolve(%r) raised %s: %s; "
+            "dispatching the untranslated name",
+            ui_tool,
+            type(exc).__name__,
+            exc,
+        )
+        return ui_tool, params
+    return service_tool, translated if isinstance(translated, dict) else params
+
+
+async def _tool_executor(
     state: AgentState,
     config: RunnableConfig | None = None,
 ) -> Command | dict[str, Any]:
@@ -276,8 +328,10 @@ def _tool_executor(
     body that walks ``state.messages`` (via :func:`_read_tool_selection_stash`)
     newest-first for the most recent stash pushed by the safety branches
     (M2-I2-01), re-applies :func:`enforce_allowlist` (M2-I2-08) so the
-    workflow-step allowlist is honoured at dispatch time, looks up the
-    bound tool by name in :func:`build_all_tools` (M2-I1-05), and invokes
+    workflow-step allowlist is honoured at dispatch time, maps the UI-level
+    tool name onto its executable registry name via
+    :func:`_resolve_service_tool` (M4-I1-06), looks up the bound tool by
+    that name in :func:`abuild_all_tools` (M2-I1-05), and awaits
     it via the ``{"name", "args", "id", "type": "tool_call"}`` envelope so
     LangChain routes ``InjectedState`` / ``InjectedToolCallId`` markers
     correctly into the wrapper schema composed by
@@ -293,11 +347,12 @@ def _tool_executor(
       ToolMessage content. Mirrors the "fail loud, not silent" semantics
       of :func:`enforce_allowlist`. ``state.pending_confirmation`` is NOT
       cleared on this path (success-only).
-    * **Registry miss** (tool name not in the audited registry): graceful
-      no-op with a registry-miss reason. Mirrors the unknown-handling
-      shape so the route-level confirm flow doesn't get a synthetic
-      ``ToolNode`` exception.
-    * **Successful dispatch**: ``tool.invoke({...envelope...}, config=config)``
+    * **Registry miss** (resolved tool name not in the audited registry):
+      graceful no-op with a registry-miss reason. Mirrors the
+      unknown-handling shape so the route-level confirm flow doesn't get a
+      synthetic ``ToolNode`` exception.
+    * **Successful dispatch**: ``await tool.ainvoke({...envelope...},
+      config=config)``
       is called; the wrapper's ``audit_wrap`` factory appends its own
       AuditEntry to ``state.audit_trail`` (no double-write from this
       node) and forwards a Command(update=...) carrying the inner tool's
@@ -320,8 +375,21 @@ def _tool_executor(
     without an upstream adapter. The hand-rolled body mirrors the
     invocation idiom that ``audit_wrap`` already supports: pass the
     ``{"name","args","id","type":"tool_call"}`` envelope into
-    ``tool.invoke(..., config=config)`` so the composed
+    ``tool.ainvoke(..., config=config)`` so the composed
     ``InjectedState``/``InjectedToolCallId`` schema fires correctly.
+
+    Why this node is ``async`` (M4-I1-03)
+    -------------------------------------
+    All 19 ``@tool``s in ``agent/tools.py`` are ``async def``, so their
+    ``.func`` is ``None`` and the previous sync ``bound.invoke(...)``
+    raised ``NotImplementedError: StructuredTool does not support sync
+    invocation`` for every tool in the registry — this node could not
+    execute anything at all. LangGraph supports async node callables (sync
+    and async nodes coexist in one graph), but a graph containing one must
+    be driven with ``ainvoke``; see the five ``routes.py`` callsites
+    converted in M4-I1-04. ``interrupt_before=["tool_executor"]`` is
+    unaffected: the interrupt is evaluated before the node callable is
+    entered, so the HITL pause point is identical on both paths.
 
     Why ``enforce_allowlist`` is re-applied here
     --------------------------------------------
@@ -388,15 +456,22 @@ def _tool_executor(
     # invoking via tool.invoke({...envelope...}, config=config) triggers
     # the composed InjectedState / InjectedToolCallId injection path and
     # the audit_wrap appends its own AuditEntry on success/error.
+    # M4-I1-03: use the ASYNC registry builder. The sync ``build_all_tools``
+    # reaches ``build_mcp_tools()``, which refuses to run inside a live event
+    # loop — and this node is now async, so it always is one. Calling the
+    # sync variant here degraded the registry to direct tools only and
+    # silently dropped all 14 MCP tools (34 -> 20) with nothing but a
+    # warning. ``abuild_all_tools`` is the documented entrypoint for async
+    # graph code and routes MCP through ``aget_mcp_tools``.
     try:
-        tools = build_all_tools(state)
+        tools = await abuild_all_tools(state)
     except Exception as exc:  # noqa: BLE001 — degrade gracefully on registry build failure
         logger.warning(
-            "tool_executor: build_all_tools() raised %s: %s; treating as skip",
+            "tool_executor: abuild_all_tools() raised %s: %s; treating as skip",
             type(exc).__name__,
             exc,
         )
-        reason = f"build_all_tools failed: {type(exc).__name__}: {exc}"
+        reason = f"abuild_all_tools failed: {type(exc).__name__}: {exc}"
         entry = _executor_skip_audit(
             state, reason, tool=enforced.tool, params=dict(enforced.params or {})
         )
@@ -411,12 +486,30 @@ def _tool_executor(
             ],
         }
 
+    # Cross the UI-vocabulary -> registry-vocabulary boundary before the
+    # lookup (M4-I1-06). The allowlist and destructive checks above run on
+    # the UI name deliberately: manifest.yml keys `destructive: true` by UI
+    # name, so translating earlier would silently defeat the HITL gate.
+    service_tool, service_params = _resolve_service_tool(
+        enforced.tool, dict(enforced.params or {})
+    )
+    if service_tool != enforced.tool:
+        logger.debug(
+            "tool_executor: resolved UI tool %r -> service tool %r",
+            enforced.tool,
+            service_tool,
+        )
+
     by_name = {tool.name: tool for tool in tools}
-    bound = by_name.get(enforced.tool)
+    bound = by_name.get(service_tool)
     if bound is None:
+        resolved_note = (
+            "" if service_tool == enforced.tool
+            else f" (resolved from UI tool {enforced.tool!r})"
+        )
         reason = (
-            f"tool {enforced.tool!r} not in audited registry "
-            f"(build_all_tools yielded {len(tools)} tools)"
+            f"tool {service_tool!r} not in audited registry{resolved_note} "
+            f"(abuild_all_tools yielded {len(tools)} tools)"
         )
         entry = _executor_skip_audit(
             state, reason, tool=enforced.tool, params=dict(enforced.params or {})
@@ -437,15 +530,15 @@ def _tool_executor(
     # into InjectedToolCallId and the resulting ToolMessage carries it.
     tool_call_id = f"m3-tool-exec-{uuid.uuid4().hex[:12]}"
     envelope = {
-        "name": enforced.tool,
-        "args": dict(enforced.params or {}),
+        "name": service_tool,
+        "args": service_params,
         "id": tool_call_id,
         "type": "tool_call",
     }
 
     logger.debug(
         "tool_executor: dispatching tool=%r tool_call_id=%r thread=%r",
-        enforced.tool,
+        service_tool,
         tool_call_id,
         thread_id,
     )
@@ -455,7 +548,7 @@ def _tool_executor(
     # — the single source of truth for the success-path AuditEntry. We
     # do NOT emit our own AuditEntry here on the success path (would
     # double-write).
-    result = bound.invoke(envelope, config=config)
+    result = await bound.ainvoke(envelope, config=config)
 
     # Merge pending_confirmation=None into the wrapper's Command update
     # when (a) the dispatch succeeded (no exception above) AND (b) the
@@ -477,12 +570,12 @@ def _tool_executor(
     logger.warning(
         "tool_executor: bound tool %r returned non-Command (%s); "
         "wrapping as fallback",
-        enforced.tool,
+        service_tool,
         type(result).__name__,
     )
     fallback_entry = AuditEntry(
-        tool_name=enforced.tool,
-        params=dict(enforced.params or {}),
+        tool_name=service_tool,
+        params=service_params,
         result_summary=json.dumps(
             {
                 "outcome": "success",
@@ -503,7 +596,7 @@ def _tool_executor(
             ToolMessage(
                 content=str(result),
                 tool_call_id=tool_call_id,
-                name=enforced.tool,
+                name=service_tool,
             )
         ],
     }

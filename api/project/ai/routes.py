@@ -348,7 +348,10 @@ def ask_route():
         if override_model is not None:
             config["configurable"]["models"] = {"default": override_model}
     try:
-        graph.invoke(initial_state, config=config)
+        # M4-I1-04: ``tool_executor`` is an async node, so the graph must be
+        # driven with ``ainvoke``; bridged through ``_run_async`` because
+        # Flask handlers are sync.
+        _run_async(graph.ainvoke(initial_state, config=config))
     except Exception as e:
         logger.exception("/ask graph invocation failed")
         return jsonify({
@@ -684,7 +687,8 @@ def workflow_route():
 
     graph = _get_confirm_graph()
     try:
-        graph.invoke(initial_state, config=config)
+        # M4-I1-04: async ``tool_executor`` node — drive with ainvoke.
+        _run_async(graph.ainvoke(initial_state, config=config))
     except Exception as e:
         logger.exception("/workflow graph invocation failed")
         return jsonify({
@@ -984,7 +988,8 @@ def execute_route():
     config = {"configurable": {"thread_id": thread_id}}
 
     try:
-        graph.invoke(initial, config=config)
+        # M4-I1-04: async ``tool_executor`` node — drive with ainvoke.
+        _run_async(graph.ainvoke(initial, config=config))
     except Exception as e:
         logger.exception("/execute graph invocation failed for tool=%s", tool)
         return jsonify({"error": str(e)}), 500
@@ -1023,11 +1028,18 @@ def execute_route():
     # exists today, but keep the loop bounded so a future graph
     # extension can't hang the request).
     try:
-        max_resumes = 4
-        while snapshot is not None and snapshot.next and max_resumes > 0:
-            graph.invoke(None, config=config)
-            snapshot = graph.get_state(config)
-            max_resumes -= 1
+        # M4-I1-04: the loop drives the async ``tool_executor`` node, so the
+        # WHOLE loop runs inside one coroutine. A ``_run_async`` call per
+        # iteration would spin up and tear down an event loop each pass;
+        # ``graph.get_state`` is sync and is fine to call from inside it.
+        async def _resume_past_interrupt(snap, max_resumes=4):
+            while snap is not None and snap.next and max_resumes > 0:
+                await graph.ainvoke(None, config=config)
+                snap = graph.get_state(config)
+                max_resumes -= 1
+            return snap
+
+        snapshot = _run_async(_resume_past_interrupt(snapshot))
     except Exception as e:
         logger.exception("/execute resume-past-interrupt failed for tool=%s", tool)
         return jsonify({"error": str(e)}), 500
@@ -1337,15 +1349,23 @@ def confirm_route():
     # The static interrupt_before=["tool_executor"] (M1-I2-04) means
     # the resume picks up at tool_executor on next step.
     try:
-        result = graph.invoke(
-            Command(
-                resume=approve,
-                update={
-                    "audit_trail": [audit_entry],
-                    "pending_confirmation": None,
-                },
-            ),
-            config=config,
+        # M4-I1-04: async ``tool_executor`` node — drive with ainvoke. This
+        # is the HITL approve/deny surface: the resume carries both a
+        # Command(resume=...) and a state update, and it is where an
+        # approved destructive tool actually executes. Before M4 it could
+        # not — the dispatch raised NotImplementedError on every async tool
+        # and the UI-name lookup missed the registry besides.
+        result = _run_async(
+            graph.ainvoke(
+                Command(
+                    resume=approve,
+                    update={
+                        "audit_trail": [audit_entry],
+                        "pending_confirmation": None,
+                    },
+                ),
+                config=config,
+            )
         )
     except Exception as e:
         logger.exception("/confirm graph resume failed for thread_id=%s", thread_id)

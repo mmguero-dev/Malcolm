@@ -214,7 +214,8 @@ async def ask(query: str, surface: str = "", command_hint: str = "",
 
     graph = _get_mcp_graph()
     try:
-        graph.invoke(initial_state, config=config)
+        # M4-I1-04: ``tool_executor`` is an async node — drive with ainvoke.
+        await graph.ainvoke(initial_state, config=config)
     except Exception as exc:  # noqa: BLE001 -- surface to MCP client
         duration_ms = int((_time.monotonic() - t0) * 1000)
         await _audit.log_ask(
@@ -601,7 +602,8 @@ async def workflow(query: str, workflow_id: str = "") -> dict:
 
     graph = _get_mcp_graph()
     try:
-        graph.invoke(initial_state, config=config)
+        # M4-I1-04: ``tool_executor`` is an async node — drive with ainvoke.
+        await graph.ainvoke(initial_state, config=config)
     except Exception as exc:  # noqa: BLE001 -- surface to MCP client
         await _audit.log(
             "workflow_failed", workflow=wf.id, query=query,

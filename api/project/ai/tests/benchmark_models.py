@@ -515,13 +515,14 @@ async def benchmark_model(
         tracing_cb.last_trace_id = None
         t0 = time.time()
         try:
-            # ``graph.invoke`` runs to either END or the
+            # ``graph.ainvoke`` runs to either END or the
             # ``interrupt_before=["tool_executor"]`` pause. The
             # ``ToolSelection`` stash is set by safety_single /
             # safety_two_step before the pause, so we can recover it
             # from the snapshot regardless of which terminus we hit.
+            # M4-I1-04: async node — ainvoke directly, not via a thread.
             await asyncio.wait_for(
-                asyncio.to_thread(graph.invoke, initial, config),
+                graph.ainvoke(initial, config),
                 timeout=60,
             )
             ms = int((time.time() - t0) * 1000)

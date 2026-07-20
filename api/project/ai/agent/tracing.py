@@ -805,8 +805,8 @@ def make_tracing_callback(
 
         graph = compile_graph(saver)
         handler = make_tracing_callback()
-        graph.invoke(state, config={"configurable": {"thread_id": t},
-                                    "callbacks": [handler]})
+        await graph.ainvoke(state, config={"configurable": {"thread_id": t},
+                                           "callbacks": [handler]})
 
     If ``MALCOLM_AI_TRACING_DISABLED=true``, the handler is still returned
     but its span emissions go to the no-op tracer (zero exporter traffic).

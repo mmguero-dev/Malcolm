@@ -88,6 +88,7 @@ Assertions per workflow (per the M3-I2-03 spec)
 """
 from __future__ import annotations
 
+import asyncio
 import datetime as real_datetime
 import os
 import sys
@@ -220,21 +221,27 @@ def _build_sync_stub_tools(payload_map: dict[str, Any]) -> list[BaseTool]:
 
 
 def _install_stub_registry(monkeypatch, payload_map: dict[str, Any]) -> None:
-    """Replace ``graph.build_all_tools`` with a sync stub registry.
+    """Replace ``graph.abuild_all_tools`` with a stub registry.
 
     The real ``audit_wrap(paginate(...))`` pipeline composes on top —
     we only swap the innermost @tool body. The registry assembly order
     mirrors ``tools_registry._assemble``: ``audit_wrap(paginate(t))`` for
     each direct tool, plus ``audit_wrap(next_page_tool)`` at the end.
+
+    M4-I1-03: the patched name is the ASYNC builder, and the replacement
+    is a coroutine, because ``_tool_executor`` is now an async node and
+    awaits its registry. A sync double here would not merely fail — it
+    would misrepresent the production call shape, which is the class of
+    blind spot M4 exists to close.
     """
     stubs = _build_sync_stub_tools(payload_map)
     assembled: list[BaseTool] = [audit_wrap(paginate(t)) for t in stubs]
     assembled.append(audit_wrap(next_page_tool))
 
-    def _build_all_tools(_state: Any = None) -> list[BaseTool]:
+    async def _abuild_all_tools(_state: Any = None) -> list[BaseTool]:
         return list(assembled)
 
-    monkeypatch.setattr(graph_module, "build_all_tools", _build_all_tools)
+    monkeypatch.setattr(graph_module, "abuild_all_tools", _abuild_all_tools)
 
 
 # ===========================================================================
@@ -373,12 +380,12 @@ def _drive_graph(graph, initial_state: AgentState, cfg: dict):
     every tool dispatch pauses the graph. ``invoke(None, config=cfg)``
     resumes past each pause until ``get_state(cfg).next == ()``.
     """
-    graph.invoke(initial_state, config=cfg)
+    asyncio.run(graph.ainvoke(initial_state, config=cfg))
     while True:
         snap = graph.get_state(cfg)
         if not snap.next:
             break
-        graph.invoke(None, config=cfg)
+        asyncio.run(graph.ainvoke(None, config=cfg))
     return graph.get_state(cfg)
 
 
@@ -967,10 +974,10 @@ def test_workflow_e2e_allowlist_rejects_out_of_allowlist_tool(
     assembled: list[BaseTool] = [audit_wrap(paginate(t)) for t in stubs]
     assembled.append(audit_wrap(next_page_tool))
 
-    def _build_all_tools(_state: Any = None) -> list[BaseTool]:
+    async def _abuild_all_tools(_state: Any = None) -> list[BaseTool]:
         return list(assembled)
 
-    monkeypatch.setattr(graph_module, "build_all_tools", _build_all_tools)
+    monkeypatch.setattr(graph_module, "abuild_all_tools", _abuild_all_tools)
 
     steps = _steps_for("alert_triage")[:1]  # one step only
 

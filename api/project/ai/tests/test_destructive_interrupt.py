@@ -33,6 +33,8 @@ M1-I2-07" sentence.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import sys
 
@@ -125,7 +127,7 @@ def _pause_with_destructive(
             artifacts={"sessions": [f"s{i}" for i in range(sessions)]}
         ),
     )
-    graph.invoke(initial, config=cfg)
+    asyncio.run(graph.ainvoke(initial, config=cfg))
     return graph
 
 
@@ -248,17 +250,34 @@ def test_confirm_approve_resumes_destructive_tool_runs():
     assert body["approve"] is True
     assert body["thread_id"] == thread_id
 
-    # Inspect the post-resume state directly. The downstream stub nodes
+    # Inspect the post-resume state directly. The downstream nodes
     # (tool_executor / result_postprocessor / workflow_advance) all
     # appended their audit entries — proves the graph fully progressed
     # past the interrupt boundary.
+    #
+    # M4: this assertion used to read ``"tool_executor" in trail_names``.
+    # That name is emitted ONLY by ``_executor_skip_audit`` — the graceful
+    # no-op paths — so the test was passing precisely BECAUSE dispatch was
+    # broken: the UI name ``arkime:export`` missed the audited registry and
+    # produced a skip row. Now that M4-I1-06 resolves it to the service
+    # tool and M4-I1-03 can actually await an async tool, ``audit_wrap``
+    # names the row after the tool that ran. Assert on that instead — it
+    # proves execution rather than the absence of it.
     final = graph.get_state({"configurable": {"thread_id": thread_id}})
     trail = final.values["audit_trail"]
     trail_names = [e.tool_name for e in trail]
-    assert "tool_executor" in trail_names, (
-        "tool_executor did not fire after approve=true resume; "
-        "graph did not progress past the interrupt boundary."
+    assert "tool_executor" not in trail_names, (
+        "tool_executor emitted a skip/no-op audit row after approve=true; "
+        f"the approved tool never dispatched. trail={trail_names}"
     )
+    dispatched = [e for e in trail if e.tool_name == "arkime:export_pcap"]
+    assert len(dispatched) == 1, (
+        "the approved destructive tool did not dispatch after resume; "
+        f"expected a single 'arkime:export_pcap' audit row, trail={trail_names}"
+    )
+    summary = json.loads(dispatched[0].result_summary)
+    assert summary["node_name"] == "tool_executor"
+    assert summary["outcome"] == "success"
 
     # confirm_endpoint audit entry recorded "approved" per M2-I2-03 contract.
     confirm_entries = [e for e in trail if e.tool_name == "confirm_endpoint"]

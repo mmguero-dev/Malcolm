@@ -29,6 +29,7 @@ No ``pytest.mark.opensearch`` marker — these tests touch no infra.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 
@@ -134,7 +135,7 @@ def test_single_step_run_pauses_at_tool_executor():
     cfg = _config("test-single-pause")
 
     initial = AgentState()
-    graph.invoke(initial, config=cfg)
+    asyncio.run(graph.ainvoke(initial, config=cfg))
 
     snapshot = graph.get_state(cfg)
     # The graph is paused before tool_executor.
@@ -155,13 +156,13 @@ def test_single_step_resume_completes_through_workflow_advance():
     graph = compile_graph(MemorySaver())
     cfg = _config("test-single-resume")
 
-    graph.invoke(AgentState(), config=cfg)
+    asyncio.run(graph.ainvoke(AgentState(), config=cfg))
     # Confirm we paused.
     paused = graph.get_state(cfg)
     assert paused.next == ("tool_executor",)
 
     # Resume by re-invoking with None.
-    graph.invoke(None, config=cfg)
+    asyncio.run(graph.ainvoke(None, config=cfg))
 
     final = graph.get_state(cfg)
     assert final.next == ()  # terminated at END
@@ -185,7 +186,7 @@ def test_workflow_mode_run_routes_through_workflow_step_planner():
     cfg = _config("test-wf-route")
 
     initial = AgentState(workflow_ctx=_wf_ctx(1))
-    graph.invoke(initial, config=cfg)
+    asyncio.run(graph.ainvoke(initial, config=cfg))
 
     snapshot = graph.get_state(cfg)
     assert snapshot.next == ("tool_executor",)
@@ -201,8 +202,8 @@ def test_workflow_mode_resume_completes_full_chain():
     cfg = _config("test-wf-full")
 
     initial = AgentState(workflow_ctx=_wf_ctx(1))
-    graph.invoke(initial, config=cfg)
-    graph.invoke(None, config=cfg)
+    asyncio.run(graph.ainvoke(initial, config=cfg))
+    asyncio.run(graph.ainvoke(None, config=cfg))
 
     final = graph.get_state(cfg)
     assert final.next == ()  # terminated; no loop because step_idx == len(steps)
@@ -218,11 +219,11 @@ def test_resume_via_Command_works():
     graph = compile_graph(MemorySaver())
     cfg = _config("test-cmd-resume")
 
-    graph.invoke(AgentState(), config=cfg)
+    asyncio.run(graph.ainvoke(AgentState(), config=cfg))
     assert graph.get_state(cfg).next == ("tool_executor",)
 
     # Resume via Command(resume=...).
-    graph.invoke(Command(resume={"approved": True}), config=cfg)
+    asyncio.run(graph.ainvoke(Command(resume={"approved": True}), config=cfg))
 
     final = graph.get_state(cfg)
     assert final.next == ()
@@ -242,11 +243,11 @@ def test_audit_trail_reducer_appends_not_overwrites():
     graph = compile_graph(MemorySaver())
     cfg = _config("test-reducer")
 
-    graph.invoke(AgentState(), config=cfg)
+    asyncio.run(graph.ainvoke(AgentState(), config=cfg))
     pre = list(graph.get_state(cfg).values["audit_trail"])
     pre_names = _tool_names(pre)
 
-    graph.invoke(None, config=cfg)
+    asyncio.run(graph.ainvoke(None, config=cfg))
     post = list(graph.get_state(cfg).values["audit_trail"])
     post_names = _tool_names(post)
 
@@ -268,12 +269,12 @@ def test_workflow_loop_terminates_after_all_steps():
     initial = AgentState(workflow_ctx=_wf_ctx(2))
 
     # Step 1: pause at tool_executor.
-    graph.invoke(initial, config=cfg)
+    asyncio.run(graph.ainvoke(initial, config=cfg))
     assert graph.get_state(cfg).next == ("tool_executor",)
 
     # Resume: workflow_advance bumps step_idx 0 -> 1; loop back to
     # workflow_step_planner; pause again at tool_executor for step 2.
-    graph.invoke(None, config=cfg)
+    asyncio.run(graph.ainvoke(None, config=cfg))
     mid = graph.get_state(cfg)
     assert mid.next == ("tool_executor",), (
         f"expected second pause at tool_executor, got next={mid.next!r}"
@@ -284,7 +285,7 @@ def test_workflow_loop_terminates_after_all_steps():
     assert mid.values["workflow_ctx"].step_idx == 1
 
     # Resume the second iteration through to END.
-    graph.invoke(None, config=cfg)
+    asyncio.run(graph.ainvoke(None, config=cfg))
     final = graph.get_state(cfg)
     assert final.next == ()  # terminated
     final_names = _tool_names(final.values["audit_trail"])
@@ -319,13 +320,13 @@ def test_tool_executor_audit_invariant_skip_path():
     cfg = _config("test-tool-executor-invariant")
 
     # Run to the interrupt before tool_executor.
-    graph.invoke(AgentState(), config=cfg)
+    asyncio.run(graph.ainvoke(AgentState(), config=cfg))
     pre = list(graph.get_state(cfg).values["audit_trail"])
     pre_len = len(pre)
 
     # Resume — tool_executor + result_postprocessor.stub + workflow_advance
     # all run on the resume side. Total trail growth across the resume is +3.
-    graph.invoke(None, config=cfg)
+    asyncio.run(graph.ainvoke(None, config=cfg))
     post = list(graph.get_state(cfg).values["audit_trail"])
 
     # Find the tool_executor entry (must be exactly 1 — no double-write).

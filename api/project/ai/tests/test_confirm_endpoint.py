@@ -17,6 +17,7 @@ spec's "Tests" section.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 
@@ -106,7 +107,7 @@ def _pause_graph_with_destructive(
             artifacts={"sessions": [f"s{i}" for i in range(sessions)]}
         ),
     )
-    graph.invoke(initial, config=cfg)
+    asyncio.run(graph.ainvoke(initial, config=cfg))
 
     # Sanity: graph paused at tool_executor with a destructive pending.
     snapshot = graph.get_state(cfg)
@@ -191,10 +192,21 @@ def test_confirm_approve_resumes_graph_and_audits_decision():
     assert entry.params["target_tool"] == "arkime:export"
     assert entry.thread_id == thread_id
 
-    # Graph progressed past the interrupt — tool_executor + downstream
-    # stubs ran (each appends its own audit entry).
+    # Graph progressed past the interrupt — the approved tool actually
+    # dispatched and downstream nodes ran (each appends an audit entry).
+    #
+    # M4: was ``"tool_executor" in audit_tools``, which only ever held on
+    # the ``_executor_skip_audit`` no-op paths — i.e. the assertion passed
+    # because dispatch was broken. See the companion note in
+    # test_destructive_interrupt.py.
     audit_tools = [e.tool_name for e in trail]
-    assert "tool_executor" in audit_tools
+    assert "tool_executor" not in audit_tools, (
+        f"tool_executor emitted a skip row; tool never ran. trail={audit_tools}"
+    )
+    assert "arkime:export_pcap" in audit_tools, (
+        "approved 'arkime:export' did not resolve+dispatch to "
+        f"'arkime:export_pcap'. trail={audit_tools}"
+    )
 
 
 def test_confirm_deny_aborts_with_audit_entry():

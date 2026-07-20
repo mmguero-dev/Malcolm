@@ -53,19 +53,28 @@ log_tool_call inclusion
 -----------------------
 
 ``audit.py``'s ``log_tool_call`` is async (writes to OpenSearch via
-``httpx.AsyncClient``); the LangGraph tool-call surface is sync
-(``StructuredTool.func`` is sync — ``langgraph.prebuilt.ToolNode``
-calls ``.invoke()`` on each tool). Bridging sync→async via
-``asyncio.run`` from inside an event loop fails (``ToolNode`` runs
-inside the LangGraph event loop), and ``asyncio.create_task`` would
-need a running loop reference we don't have at sync-call time. The
-wrapper therefore DEFERS the OpenSearch write: the AuditEntry
+``httpx.AsyncClient``). This wrapper originally offered only a sync
+call surface, and DEFERRED the OpenSearch write: the AuditEntry
 appended to ``state.audit_trail`` is the in-memory audit primitive
-(authoritative for the in-process M3-P7.1 14-query gate); a future
-issue can either (a) make this wrapper async via
-``StructuredTool(coroutine=_awrapped)`` or (b) hook a graph-end
-callback that drains ``state.audit_trail`` into ``audit.log_tool_call``
-in a single batched async pass. Both options are non-breaking.
+(authoritative for the in-process M3-P7.1 14-query gate). Two
+follow-ups were named here — (a) make this wrapper async via
+``StructuredTool(coroutine=_awrapped)``, or (b) hook a graph-end
+callback that drains ``state.audit_trail`` into an async batched
+write. **Both have now shipped**; they are complementary, not
+alternatives. See the two sections below.
+
+**Option (a) landed** (``prop-langgraph-0513/M4-I1-02``):
+:func:`audit_wrap` now registers BOTH callables on the returned
+``StructuredTool`` — ``func=_wrapped`` (sync) and
+``coroutine=_awrapped`` (async). This is what makes tools *runnable*
+at all: all 19 ``@tool``s in ``agent/tools.py`` are ``async def``, so
+their ``.func`` is ``None`` and the sync path's
+``tool.invoke(...)`` raised ``NotImplementedError: StructuredTool
+does not support sync invocation`` for every one of them. The two
+twins share ``_needs_injection`` / ``_audit_error`` /
+``_success_command`` so they cannot emit differently-shaped audit
+rows. The deferral described above still holds on both paths — this
+module does not itself write to OpenSearch; option (b) does.
 
 **Option (b) landed** (``prop-grounding-0709/P5.2``, issue M3-I1-03):
 :mod:`project.ai.agent.telemetry_drain`. It does not call
@@ -74,8 +83,8 @@ delegating wrapper with ZERO callers repo-wide (dead code), and its
 target is the legacy ``malcolm_ai_audit-*`` daily index, not the
 ``malcolm_ai_telemetry-*`` fact table P5.1 defines. The drain reuses
 ``audit.py``'s async-httpx write STYLE (the body of ``log()``) against
-the fact-table alias instead. This module stays sync and unchanged in
-its deferral; the drain is a separate graph-end pass.
+the fact-table alias instead. This module does not perform that write
+on either of its call paths; the drain is a separate graph-end pass.
 
 result_summary carries two fields for the drain
 -----------------------------------------------
@@ -557,78 +566,80 @@ def audit_wrap(tool: BaseTool) -> StructuredTool:
     inner_name = tool.name
     inner_description = tool.description or ""
 
-    def _wrapped(
-        state: Annotated[AgentState, InjectedState],
-        tool_call_id: Annotated[str, InjectedToolCallId],
-        config: RunnableConfig,
-        **kwargs: Any,
+    # --- shared bodies (M4-I1-01/02) ---------------------------------
+    #
+    # ``_wrapped`` (sync) and ``_awrapped`` (async) below differ ONLY in
+    # how they reach the inner tool. Everything that shapes an
+    # ``AuditEntry`` — redaction, the error contract, the success
+    # Command — lives in the three helpers here so the two paths cannot
+    # produce differently-shaped audit rows. That matters concretely:
+    # ``_build_result_summary`` output is projected downstream by
+    # ``prop-grounding-0709``'s telemetry drain, and a shape drift
+    # between the paths would corrupt the fact table silently.
+
+    def _needs_injection() -> bool:
+        """True when the inner tool is itself an injection wrapper.
+
+        When the inner tool is e.g. ``paginate(tool)`` in the canonical
+        ``audit_wrap(paginate(tool))`` composition, invoking it via
+        ``.invoke(kwargs, ...)`` strips the injected args and the
+        wrapper raises (LangChain's ``InjectedToolCallId`` enforcement
+        path). For that case we call the inner callable directly with
+        the injection kwargs supplied — the same call shape ToolNode
+        would build when invoking the wrapper at the graph level. We
+        detect the case by inspecting whether the inner tool's
+        args_schema declares the two injected fields.
+        """
+        inner_schema = getattr(tool, "args_schema", None)
+        inner_fields = (
+            set(inner_schema.model_fields.keys())
+            if inner_schema is not None
+            else set()
+        )
+        return "state" in inner_fields and "tool_call_id" in inner_fields
+
+    def _audit_error(
+        exc: Exception,
+        thread_id: str,
+        node_name: str,
+        redacted_params: dict[str, Any],
+        started: float,
+    ) -> None:
+        """Best-effort error-path audit. Caller MUST re-raise."""
+        error_entry = AuditEntry(
+            tool_name=inner_name,
+            params=redacted_params,
+            result_summary=_build_result_summary(
+                result=None,
+                outcome="error",
+                node_name=node_name,
+                error=f"{type(exc).__name__}: {exc}",
+                duration_ms=_elapsed_ms(started),
+            ),
+            thread_id=thread_id,
+            user_decision_for_destructive_tools=None,
+        )
+        # Log so the record is recoverable even though the raise
+        # discards the Command-shaped state update. Downstream
+        # consumers can pick up the JSON-serialised entry from the
+        # log line.
+        logger.error(
+            "audit_wrap error-path entry tool=%s thread=%s node=%s err=%s",
+            inner_name,
+            thread_id,
+            node_name,
+            f"{type(exc).__name__}: {exc}",
+            extra={"audit_entry": error_entry.model_dump(mode="json")},
+        )
+
+    def _success_command(
+        raw: Any,
+        tool_call_id: str,
+        thread_id: str,
+        node_name: str,
+        redacted_params: dict[str, Any],
+        started: float,
     ) -> Command:
-        # Pull runtime metadata from the LangGraph-injected config.
-        thread_id = _thread_id_from_config(config)
-        node_name = _node_name_from_config(config)
-        redacted_params = _redact_params(kwargs)
-
-        # Invoke the inner tool. Exceptions are audited (via the
-        # module logger, since a raise discards any Command-shaped
-        # state update) then re-raised — never swallowed.
-        #
-        # When the inner tool is itself an InjectedState / InjectedToolCallId
-        # wrapper (e.g., ``paginate(tool)`` in the canonical
-        # ``audit_wrap(paginate(tool))`` composition), invoking it via
-        # ``.invoke(kwargs, ...)`` strips the injected args and the
-        # wrapper raises (LangChain's ``InjectedToolCallId`` enforcement
-        # path). For that case we call the inner ``.func`` directly with
-        # the injection kwargs supplied — this is the same call shape
-        # ToolNode would build when invoking the wrapper at the graph
-        # level. We detect the case by inspecting whether the inner
-        # tool's args_schema declares the two injected fields.
-        started = time.perf_counter()
-        try:
-            inner_schema = getattr(tool, "args_schema", None)
-            inner_fields = (
-                set(inner_schema.model_fields.keys())
-                if inner_schema is not None
-                else set()
-            )
-            needs_injection = (
-                "state" in inner_fields and "tool_call_id" in inner_fields
-            )
-            if needs_injection and callable(getattr(tool, "func", None)):
-                raw = tool.func(  # type: ignore[misc]
-                    state=state,
-                    tool_call_id=tool_call_id,
-                    **kwargs,
-                )
-            else:
-                raw = tool.invoke(kwargs, config=config)
-        except Exception as exc:  # noqa: BLE001 — audit everything
-            error_entry = AuditEntry(
-                tool_name=inner_name,
-                params=redacted_params,
-                result_summary=_build_result_summary(
-                    result=None,
-                    outcome="error",
-                    node_name=node_name,
-                    error=f"{type(exc).__name__}: {exc}",
-                    duration_ms=_elapsed_ms(started),
-                ),
-                thread_id=thread_id,
-                user_decision_for_destructive_tools=None,
-            )
-            # Best-effort error-path audit: log so the record is
-            # recoverable even though the raise discards the Command-
-            # shaped state update. Downstream consumers can pick up
-            # the JSON-serialised entry from the log line.
-            logger.error(
-                "audit_wrap error-path entry tool=%s thread=%s node=%s err=%s",
-                inner_name,
-                thread_id,
-                node_name,
-                f"{type(exc).__name__}: {exc}",
-                extra={"audit_entry": error_entry.model_dump(mode="json")},
-            )
-            raise
-
         # Success path — capture the raw result for the summary, then
         # construct the AuditEntry + ToolMessage.
         entry = AuditEntry(
@@ -694,6 +705,91 @@ def audit_wrap(tool: BaseTool) -> StructuredTool:
             }
         )
 
+    def _wrapped(
+        state: Annotated[AgentState, InjectedState],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        config: RunnableConfig,
+        **kwargs: Any,
+    ) -> Command:
+        # Pull runtime metadata from the LangGraph-injected config.
+        thread_id = _thread_id_from_config(config)
+        node_name = _node_name_from_config(config)
+        redacted_params = _redact_params(kwargs)
+
+        # Invoke the inner tool. Exceptions are audited (via the
+        # module logger, since a raise discards any Command-shaped
+        # state update) then re-raised — never swallowed.
+        started = time.perf_counter()
+        try:
+            if _needs_injection() and callable(getattr(tool, "func", None)):
+                raw = tool.func(  # type: ignore[misc]
+                    state=state,
+                    tool_call_id=tool_call_id,
+                    **kwargs,
+                )
+            else:
+                raw = tool.invoke(kwargs, config=config)
+        except Exception as exc:  # noqa: BLE001 — audit everything
+            _audit_error(exc, thread_id, node_name, redacted_params, started)
+            raise
+
+        return _success_command(
+            raw, tool_call_id, thread_id, node_name, redacted_params, started
+        )
+
+    async def _awrapped(
+        state: Annotated[AgentState, InjectedState],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        config: RunnableConfig,
+        **kwargs: Any,
+    ) -> Command:
+        """Async twin of :func:`_wrapped` — option (a) from the module
+        docstring (M4-I1-02).
+
+        Every ``@tool`` in ``agent/tools.py`` is ``async def``, so the
+        sync path above reaches ``tool.invoke(...)`` on an async-only
+        inner and raises ``NotImplementedError``. This path awaits the
+        inner's coroutine instead. The audit contract is identical:
+        the ``AuditEntry``, the ``Command(update=...)`` shape, and the
+        "log then re-raise, never swallow" error rule are all produced
+        by the same shared helpers the sync path uses.
+        """
+        thread_id = _thread_id_from_config(config)
+        node_name = _node_name_from_config(config)
+        redacted_params = _redact_params(kwargs)
+
+        started = time.perf_counter()
+        try:
+            if _needs_injection():
+                # Inner is an injection wrapper (canonically
+                # ``paginate(tool)``, which since M4-I1-01 carries both
+                # a ``func`` and a ``coroutine``). Prefer its coroutine;
+                # fall back to its sync callable for a sync-only inner
+                # wrapper so this path degrades rather than breaking.
+                if callable(getattr(tool, "coroutine", None)):
+                    raw = await tool.coroutine(  # type: ignore[misc]
+                        state=state,
+                        tool_call_id=tool_call_id,
+                        **kwargs,
+                    )
+                elif callable(getattr(tool, "func", None)):
+                    raw = tool.func(  # type: ignore[misc]
+                        state=state,
+                        tool_call_id=tool_call_id,
+                        **kwargs,
+                    )
+                else:
+                    raw = await tool.ainvoke(kwargs, config=config)
+            else:
+                raw = await tool.ainvoke(kwargs, config=config)
+        except Exception as exc:  # noqa: BLE001 — audit everything
+            _audit_error(exc, thread_id, node_name, redacted_params, started)
+            raise
+
+        return _success_command(
+            raw, tool_call_id, thread_id, node_name, redacted_params, started
+        )
+
     # Compose a new args_schema that carries the InjectedState /
     # InjectedToolCallId markers alongside the inner tool's fields. Passing
     # ``args_schema=tool.args_schema`` verbatim drops those markers from
@@ -703,6 +799,7 @@ def audit_wrap(tool: BaseTool) -> StructuredTool:
 
     wrapped = StructuredTool.from_function(
         func=_wrapped,
+        coroutine=_awrapped,
         name=inner_name,
         description=inner_description,
         args_schema=composed_schema,

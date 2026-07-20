@@ -128,6 +128,12 @@ class _FakeGraph:
         self.invocations.append((state, config))
         return self._values
 
+    async def ainvoke(self, state, config=None):
+        # M4: the route handlers drive the graph with ``ainvoke`` now that
+        # ``_tool_executor`` is an async node. Same recording semantics as
+        # ``invoke`` so assertions over ``invocations`` are unchanged.
+        return self.invoke(state, config)
+
     def get_state(self, config):
         return _Snapshot(self._values, self._next)
 

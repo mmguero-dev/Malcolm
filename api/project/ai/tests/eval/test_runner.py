@@ -498,6 +498,12 @@ class FakeGraph:
         self.invocations.append((initial, config))
         return {}
 
+    async def ainvoke(self, initial, config):
+        # M4: ``build_graph_select_fn`` drives the graph with ``ainvoke``
+        # now that ``_tool_executor`` is an async node. Same recording
+        # semantics so assertions over ``invocations`` are unchanged.
+        return self.invoke(initial, config)
+
     def get_state(self, config):
         from langchain_core.messages import AIMessage
 

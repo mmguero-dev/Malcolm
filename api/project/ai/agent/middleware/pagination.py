@@ -259,16 +259,19 @@ def paginate(inner: BaseTool) -> StructuredTool:
     inner_name = inner.name
     inner_description = inner.description or ""
 
-    def _wrapped(
-        state: Annotated[AgentState, InjectedState],
-        tool_call_id: Annotated[str, InjectedToolCallId],
-        **kwargs: Any,
+    def _post(
+        raw: Any,
+        state: AgentState,
+        tool_call_id: str,
     ) -> Any:
-        # Invoke the wrapped tool with the LLM-supplied kwargs only. The
-        # injected state + tool_call_id are stripped by LangGraph before
-        # forwarding; we accept them on the signature so InjectedState /
-        # InjectedToolCallId can populate them at call time.
-        raw = inner.invoke(kwargs)
+        """Paginate ``raw`` if it is row-shaped. Shared by both twins.
+
+        M4-I1-01: the sync and async wrappers below differ ONLY in how
+        they reach the inner tool. Every decision about *whether* and
+        *how* to paginate lives here so the two paths cannot drift —
+        a divergence would be invisible until a live run, which is the
+        exact failure mode M4 exists to fix.
+        """
         decoded = _decode_result(raw)
         paginate_it, rows_key, rows = _should_paginate(decoded)
         if not paginate_it:
@@ -291,6 +294,33 @@ def paginate(inner: BaseTool) -> StructuredTool:
             }
         )
 
+    def _wrapped(
+        state: Annotated[AgentState, InjectedState],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        **kwargs: Any,
+    ) -> Any:
+        # Invoke the wrapped tool with the LLM-supplied kwargs only. The
+        # injected state + tool_call_id are stripped by LangGraph before
+        # forwarding; we accept them on the signature so InjectedState /
+        # InjectedToolCallId can populate them at call time.
+        raw = inner.invoke(kwargs)
+        return _post(raw, state, tool_call_id)
+
+    async def _apaginated(
+        state: Annotated[AgentState, InjectedState],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        **kwargs: Any,
+    ) -> Any:
+        """Async twin of :func:`_wrapped` (M4-I1-01).
+
+        Every ``@tool`` in ``agent/tools.py`` is ``async def``, so its
+        ``.func`` is ``None`` and ``.invoke()`` raises
+        ``NotImplementedError``. This path awaits ``inner.ainvoke``
+        instead; ``_post`` then applies identical pagination semantics.
+        """
+        raw = await inner.ainvoke(kwargs)
+        return _post(raw, state, tool_call_id)
+
     # We deliberately copy across the inner tool's args_schema and
     # description so the LLM-facing surface is identical. ``InjectedState``
     # is filtered out of the prompt schema by LangGraph at bind time.
@@ -301,8 +331,12 @@ def paginate(inner: BaseTool) -> StructuredTool:
     # ``args_schema`` fields, not the raw function signature.
     composed_schema = compose_injected_schema(inner.args_schema)
 
+    # Both paths are registered: ``func`` stays correct for sync inner
+    # tools and for the existing sync tests; ``coroutine`` is what the
+    # async-only ``@tool``s in ``agent/tools.py`` actually need (M4-I1-01).
     return StructuredTool.from_function(
         func=_wrapped,
+        coroutine=_apaginated,
         name=inner_name,
         description=inner_description,
         args_schema=composed_schema,

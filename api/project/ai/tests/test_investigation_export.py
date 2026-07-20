@@ -10,6 +10,7 @@ No LLM calls, no MCP servers, no on-disk side effects outside
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -252,14 +253,14 @@ def _run_workflow_to_termination(checkpointer, state: AgentState, thread_id: str
     app = compile_graph(checkpointer)
     config = {"configurable": {"thread_id": thread_id}}
     # First invocation: runs until interrupt_before tool_executor.
-    app.invoke(state, config=config)
+    asyncio.run(app.ainvoke(state, config=config))
     # Resume until END (or next interrupt). For workflows with multiple
     # steps the loop will re-interrupt at the next tool_executor pause.
     while True:
         snapshot = app.get_state(config)
         if not snapshot.next:
             break
-        app.invoke(None, config=config)
+        asyncio.run(app.ainvoke(None, config=config))
     return app, app.get_state(config)
 
 
@@ -331,12 +332,12 @@ def test_workflow_advance_no_export_when_still_running(
     config = {"configurable": {"thread_id": "t-export-2"}}
 
     # First pass: run until first interrupt_before tool_executor pause.
-    app.invoke(state, config=config)
+    asyncio.run(app.ainvoke(state, config=config))
     # Resume past first interrupt; advance bumps to step_idx=1 — NOT
     # terminal yet, so we shouldn't see a file. The graph then loops
     # back to workflow_step_planner and pauses again before
     # tool_executor.
-    app.invoke(None, config=config)
+    asyncio.run(app.ainvoke(None, config=config))
 
     # At this checkpoint the run has not terminated and the projection
     # must not have fired.
@@ -350,7 +351,7 @@ def test_workflow_advance_no_export_when_still_running(
         snap = app.get_state(config)
         if not snap.next:
             break
-        app.invoke(None, config=config)
+        asyncio.run(app.ainvoke(None, config=config))
 
     md_files = list(tmp_path.glob("*.md"))
     assert len(md_files) == 1
