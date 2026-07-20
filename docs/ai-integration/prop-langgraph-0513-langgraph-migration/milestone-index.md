@@ -24,7 +24,38 @@ Master status dashboard for the LangGraph migration initiative. Sourced from the
 | M2 | tools-safety-workflow | Direct + MCP tools wired through `AuditedTool` and pagination middleware; `SafetyGate`, destructive-tool HITL, and R-override fallback routing operational; workflow runtime executor passes all 5 shipped workflows end-to-end. (P3-P5, ~5.5d) | M1 | executed (M2-I1 acceptance gate GREEN at 180/180; M2-I2 acceptance gate GREEN at 267/267; M2 milestone functionally complete; fast-forwarded into `langchain-poc`; Phase 3 deferred-verification complete with 3 follow-up production-readiness fixes — live HITL flow 5/5 smoke GREEN at 278/278 tests) | [M2-tools-safety-workflow/](M2-tools-safety-workflow/) |
 | M3 | cutover-and-acceptance | Flask `/mapi/ai/v1/*` and MCP `ask`/`workflow` driven by the new graph; hand-rolled loop deleted; 14-query benchmark ≥ baseline; doc supersession patches applied. (P6-P8, ~3.5d) | M2 | **executed** (M3-I1 + M3-I2 complete on integration `prop-langgraph-0513/M3-I2` at HEAD `e70b31ee`; M3-I1 7/7 issues GREEN; M3-I2 8/8 issues GREEN across 3 rounds; acceptance gates cleared: benchmark primary 10-11/14 ≥ 10/14 baseline + Haiku 14/14 ≥ 95% floor; 294 host-side / 7 live-OS / 7 integration-skip; AI_BRANCH_OVERVIEW + ADR-007 finalized at `b1cd5a54` flipping ADR status `Accepted → Implemented`; Phase 5 fast-forward into `langchain-poc` pending; Phase 3 deferred-verification parked per M2 precedent to `/tmp/m3-i2-ui-prep-handoff-2026-06-10.md`) | [M3-cutover-and-acceptance/](M3-cutover-and-acceptance/) |
 
-**Total**: 12.5d aggregate effort across 3 milestones (matches proposal Implementation Summary).
+| M4 | async-tool-execution | **Defect remediation (post-M3).** `tool_executor` can actually dispatch the shipped tool set: an async path through all three wrapper layers (`paginate` → `audit_wrap` → `_tool_executor`), the graph driven by `ainvoke` at the five `routes.py` callsites, and an acceptance gate that dispatches a real async tool **through the compiled graph**. (~2.5d) | M3 | `ready` (scoped 2026-07-17; 1 iteration, 5 issues, unexecuted) | [M4-async-tool-execution/](M4-async-tool-execution/) |
+
+**Total**: 12.5d across M1–M3 (matches proposal Implementation Summary) + ~2.5d M4 defect remediation.
+
+## M4 — why a post-M3 milestone exists
+
+**All 19 `@tool`s in `agent/tools.py` are `async def`; the entire dispatch chain is sync.** Every tool
+invocation through the graph raises `NotImplementedError: StructuredTool does not support sync
+invocation`, so **`tool_executor` has never been able to execute anything**. Found 2026-07-17 during
+the sibling `prop-grounding-0709` M3 Phase-3 live run (`9efaf069`; addendum in that tree's
+`M3-observe/phase-3-runbook.md`), reproduced through `/execute` with `AI_EXECUTE_ENABLED=true`.
+`malcolm_api:list_fields` — a long-shipped tool — fails identically, so this is **ours, not the
+sibling's**.
+
+Chain (each link verified in-pass): `_tool_executor` sync (`graph.py:269`) → `bound.invoke(...)`
+(`:458`) → audit `_wrapped` sync, `from_function(func=..., no coroutine=)` (`audit.py:704`) →
+`tool.invoke(kwargs, config=config)` on an async-only inner tool → raise. The pagination wrapper has
+the same shape (`pagination.py:271,304`). No `ainvoke` path exists in `graph.py`.
+
+Latent behind three masks: `AI_EXECUTE_ENABLED` defaults false; `/ask` never reaches `tool_executor`
+(static `interrupt_before`, and `/ask` abandons the thread there); and every test invokes tools via
+`.func`/`.coroutine` to sidestep `InjectedState` marker-stripping — so the composed production path
+was never executed by ~300 green tests.
+
+**The fix was already named in-tree:** `audit.py:60-68` offers "(a) make this wrapper async via
+`StructuredTool(coroutine=_awrapped)` or (b) hook a graph-end callback". **(b) shipped** as
+`prop-grounding-0709/P5.2` (the telemetry drain); **(a) is M4** — and (a) was always the half that
+makes tools *runnable*, while (b) only made their audit rows *shippable*.
+
+**Downstream unblocked by M4:** `prop-grounding-0709`'s A1 grounding retrieval tools become reachable
+at agent runtime, and `tier_hit` becomes populatable — closing that initiative's **OQ-007 runtime
+mirror** of the corpus-fitness loop, currently recorded there as structurally impossible.
 
 ## Concurrency
 

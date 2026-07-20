@@ -231,3 +231,18 @@ Requires care around the sync `_run_async` helper, the HITL `Command(resume=...)
 the `interrupt_before` semantics. **The acceptance test must dispatch a real async tool
 THROUGH the graph** — not via `.func`/`.coroutine` — or it will re-create the exact blind
 spot that hid this.
+
+### ✅ Scoped as a langgraph-0513 milestone (2026-07-17)
+
+The fix is now planned, not just filed: **`prop-langgraph-0513/M4 — async-tool-execution`**,
+1 iteration / 5 issues / ~2.5d →
+`docs/ai-integration/prop-langgraph-0513-langgraph-migration/M4-async-tool-execution/iteration-1-async-tool-dispatch.md`
+(status `ready`, unexecuted). It decomposes along the broken call chain — one issue per layer:
+`paginate` coroutine twin → `audit_wrap` `coroutine=_awrapped` (literally option (a) named at
+`audit.py:60-68`) → async `_tool_executor` → `ainvoke` at the five `routes.py` callsites → an
+acceptance gate that dispatches a real async tool **through the compiled graph**.
+
+**What this tree gets when M4 lands:** A1's grounding retrieval tools become reachable at agent
+runtime, and **`tier_hit` becomes populatable** — closing the **OQ-007 runtime mirror** this Phase-3
+recorded as structurally impossible, and filling the introspection dashboard's tier panels.
+`M4-I1-05` carries a reciprocal note to notify this initiative on green.
