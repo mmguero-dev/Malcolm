@@ -198,7 +198,15 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 
 > Five slash commands defined as YAML in config/commands/. They're verb hints to the LLM, not deterministic code paths — the LLM still owns routing.
 
-### 2.4 HITL `/confirm` flow (~75 s) — **headline**
+### 2.4 Context-aware routing — **NOT COVERED HERE**
+
+> Deliberately omitted from this condensed manual for time; it is **Act 2.4 in
+> `demo-script.md`**. The number is held open so **every act number below means
+> the same thing in both documents** — this file previously numbered HITL as 2.4,
+> which silently disagreed with the script's 2.5 and is exactly the kind of
+> mismatch that derails a live recording.
+
+### 2.5 HITL `/confirm` flow (~75 s) — **headline**
 
 **Window:** Terminal P1.
 
@@ -512,11 +520,11 @@ take 1   — architecture
 take 2.1 — widget tour
 take 2.2 — /ask auto-nav
 take 2.3 — slash commands
-take 2.4 — /confirm HITL (most important — get clean)
+take 2.5 — /confirm HITL (most important — get clean)
 take 3   — workflows
 take 4   — MCP
 take 5   — defensive routing
-take 6   — Langfuse
+take 6   — observability (OpenSearch traces + telemetry; NOT Langfuse — dropped 2026-07-14)
 take 7   — YAML plug-and-play
 take 8   — tests + benchmark
 take 9   — close
