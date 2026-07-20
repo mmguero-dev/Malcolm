@@ -172,3 +172,62 @@ Record the outcome (pass / defects found) in the M3-I2 iteration doc's
 execution-outcomes section, matching the R1/R2 precedent. If any live check
 fails where the hermetic gate passed, that gap is itself the finding — capture
 it in [[feedback_hermetic_test_blind_spots]] as a new species.
+
+---
+
+## ⚠️ PHASE-3 ADDENDUM (2026-07-17) — LIVE-2 follow-up found a BLOCKING SUBSTRATE DEFECT
+
+Chasing why `tier_hit` stayed null (LIVE-5) surfaced a defect **outside M3's scope that
+blocks M3's signal and A1's runtime deliverable**. Recorded here because the runbook is
+where the next live-verifier will look.
+
+**Finding: `tool_executor` cannot execute ANY tool. All 19 `@tool`s are async-only; the
+executor is sync.**
+
+- Every `@tool` in `agent/tools.py` is `async def` — **19 of 19**, zero sync tools
+  (the three bare `def`s are helpers: `_netbox_headers`, `_netbox_auth`, `build_direct_tools`).
+- `_tool_executor` is a **sync** `def` (`agent/graph.py:269`) and dispatches with
+  `bound.invoke(envelope, config=config)` (`graph.py:458`). The whole graph is driven
+  synchronously — `graph.invoke(...)` at `routes.py:351,687,987,1028,1340`. **No `ainvoke`
+  path exists anywhere in `graph.py`.**
+- LangChain's `StructuredTool` over an async-only function **refuses sync invocation**.
+
+**Measured live, in-container:**
+
+```
+grounding:search_dashboards  .func      -> None      (async tools store .coroutine)
+                             .coroutine -> present
+                             .ainvoke() -> {'count': 2, 'tier_hit': '1', 'retrieval_mode': 'hybrid'}   ✅
+                             .invoke()  -> NotImplementedError: StructuredTool does not
+                                           support sync invocation.                       ❌
+```
+
+Reproduced end-to-end via `/execute` (temporarily enabling `AI_EXECUTE_ENABLED`, reverted
+after): `grounding:search_dashboards` → `{"error":"StructuredTool does not support sync
+invocation."}`, and **`malcolm_api:list_fields` — a long-shipped, non-M3 tool — fails
+identically**, so this is **not** grounding-specific and **not** introduced by M1-I2 or M3.
+
+**Why it stayed latent (three masks, all removed by this test):**
+1. `AI_EXECUTE_ENABLED` defaults to **false**, so `/execute` is off in normal operation.
+2. `/ask` **never reaches** `tool_executor` — static `interrupt_before=["tool_executor"]`
+   (`graph.py:15`, the OQ-3 resolution) pauses first, and `/ask` deliberately abandons the
+   thread there (`routes.py:386-389`).
+3. Hermetic tests call tools via `.func(...)`/direct coroutines rather than through the
+   graph's sync dispatch — [[feedback_hermetic_test_blind_spots]] species 1 again: the
+   composed production path was never executed.
+
+**Consequences:**
+- **`tier_hit` can never populate** — structurally, not merely "unexercised". The tool
+  emits `"1"` correctly (proven above); it cannot reach the drain through the graph.
+  The **OQ-007 runtime mirror** of the corpus-fitness loop is therefore **not closed**.
+- **A1's two grounding retrieval `@tool`s are unreachable at agent runtime.** They are
+  registered, counted (18→19), and hermetically green — but the agent cannot invoke them.
+- The introspection dashboard's tier panels stay empty for the same reason.
+
+**Fix shape (NOT done — belongs to `prop-langgraph-0513`, needs its own iteration):** make
+`_tool_executor` `async def` + `await bound.ainvoke(...)`, and drive the graph with
+`graph.ainvoke(...)` at the five `routes.py` callsites (LangGraph supports async nodes).
+Requires care around the sync `_run_async` helper, the HITL `Command(resume=...)` path, and
+the `interrupt_before` semantics. **The acceptance test must dispatch a real async tool
+THROUGH the graph** — not via `.func`/`.coroutine` — or it will re-create the exact blind
+spot that hid this.
