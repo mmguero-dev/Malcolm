@@ -476,7 +476,34 @@ async def arkime_export_pcap(expression: str = "*") -> dict[str, Any]:
 
     Params: expression (Arkime syntax).
     Returns: download URL. This is a high-cost operation.
+
+    **Fails closed on an unconstrained expression.** With ``date=-1`` below,
+    an ``expression`` of ``"*"`` or ``""`` means *the entire capture, all
+    time*. This tool is ``destructive: true`` in the manifest, so reaching it
+    at all means an operator already approved it at the HITL gate — but they
+    approved the request they SAW ("export pcap for community id X"), not a
+    full-capture dump. Silently widening an approved narrow export into a
+    total one violates that consent.
+
+    This is a real path, not a hypothetical: measured live 2026-07-20, 35% of
+    runs of a filtered export request reached this tool with ``"*"`` because
+    the model emitted a filter shape the translator did not recognise. Shape
+    coverage is best-effort and will always lag the model; refusing here does
+    not. Only an incidental Arkime 401 stopped a full-capture export during
+    that rehearsal.
     """
+
+    if not expression or expression.strip() in ("*", ""):
+        return {
+            "error": (
+                "Refusing unconstrained PCAP export: no filter could be "
+                "derived from the request, and an unfiltered export would "
+                "download the entire capture across all time. Re-issue with "
+                "an explicit Arkime expression, e.g. 'ip.src == 10.0.0.1'."
+            ),
+            "expression": expression,
+            "refused": True,
+        }
 
     return await _do_request(
         "GET",

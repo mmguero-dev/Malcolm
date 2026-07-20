@@ -81,6 +81,28 @@ def _quote_arkime_value(value_str):
     return value_str
 
 
+def _parse_filter_string(text):
+    """Parse a ``"field:value"`` string into ``{field: value}``.
+
+    Returns ``{}`` for anything that is not plausibly a field:value pair, so
+    LLM prose ("packets from 10.0.0.1") degrades to "no filters" rather than
+    inventing a field named ``"packets from 10.0.0.1"``.
+
+    Splits on the FIRST colon only: values legitimately contain colons
+    (``community.id:1:abc==``).
+    """
+    if not isinstance(text, str) or ":" not in text:
+        return {}
+    field, _, value = text.partition(":")
+    field = field.strip()
+    value = value.strip()
+    # A field name has no whitespace. This is what separates a real
+    # ``source.ip:10.0.0.1`` from a sentence that happens to contain a colon.
+    if not field or not value or any(c.isspace() for c in field):
+        return {}
+    return {field: value}
+
+
 def normalize_filters(filters):
     """Coerce LLM-authored ``filters`` into the ``{field: value}`` dict shape.
 
@@ -104,18 +126,30 @@ def normalize_filters(filters):
     measurement that signed off ``39196dbb`` counted successful responses, not
     surviving filters, so it could not see this.
 
-    Recognised shapes:
+    Recognised shapes — all observed live, none hypothetical:
 
     * ``{"source.ip": "10.0.0.1"}``                       -> unchanged
     * ``[{"field": "source.ip", "value": "10.0.0.1"}]``   -> ``{"source.ip": "10.0.0.1"}``
     * ``[{"source.ip": "10.0.0.1"}]``                     -> merged dicts
-    * anything else (str, None, ...)                      -> ``{}``
+    * ``["source.ip:10.0.0.1"]``                          -> parsed ``field:value`` strings
+    * ``"source.ip:10.0.0.1"``                            -> single parsed string
+    * anything else (None, prose, ...)                    -> ``{}``
 
     Repeated fields collapse into a list value, which both converters already
     render as an OR group.
+
+    ⚠️ **This coverage is best-effort and WILL lag the model.** A rehearsal on
+    2026-07-20 measured 35% of runs of one query emitting a shape this
+    function did not then recognise. Callers must therefore not treat "empty
+    result" as "no constraint intended" for any destructive operation — see
+    :func:`project.ai.agent.tools.arkime_export_pcap`, which fails closed
+    rather than exporting everything.
     """
     if isinstance(filters, dict):
         return filters
+    if isinstance(filters, str):
+        parsed = _parse_filter_string(filters)
+        return parsed if parsed else {}
     if not isinstance(filters, list):
         return {}
 
@@ -135,6 +169,11 @@ def normalize_filters(filters):
             out[field] = value
 
     for item in filters:
+        if isinstance(item, str):
+            # ``["source.ip:10.0.0.1"]`` — a list of field:value strings.
+            for k, v in _parse_filter_string(item).items():
+                _put(k, v)
+            continue
         if not isinstance(item, dict):
             continue
         if "field" in item and "value" in item:

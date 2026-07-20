@@ -34,8 +34,15 @@ def test_all_known_shapes_normalize_to_the_same_dict(shape):
     assert normalize_filters(shape) == DICT
 
 
-@pytest.mark.parametrize("junk", ["source.ip:10.0.0.1", None, 42, [1, 2, 3]])
+@pytest.mark.parametrize("junk", [None, 42, [1, 2, 3], {}, []])
 def test_unrecognised_shapes_degrade_to_empty(junk):
+    """Genuinely unusable input degrades to no-filters.
+
+    NB ``"source.ip:10.0.0.1"`` was in this list until the 2026-07-20
+    rehearsal showed the model emits that bare-string form routinely — it is
+    now PARSED (see test_observed_string_shapes_now_normalize). Asserting it
+    degraded to ``{}`` was pinning the filter-dropping bug, not guarding it.
+    """
     assert normalize_filters(junk) == {}
 
 
@@ -116,3 +123,80 @@ def test_build_action_open_and_export_agree():
     opened = _build_action("arkime:open", {"filters": LIVE_LIST})
     exported = _build_action("arkime:export", {"filters": LIVE_LIST})
     assert opened["url"] == exported["url"]
+
+
+# ===========================================================================
+# Shapes found by the 2026-07-20 live rehearsal (20 runs of one export query
+# widened to match-all 7 times — 35%). Each of these is an OBSERVED payload.
+# ===========================================================================
+
+@pytest.mark.parametrize("shape", [
+    ["source.ip:10.0.0.1"],                 # list of field:value STRINGS
+    "source.ip:10.0.0.1",                   # a bare field:value string
+])
+def test_observed_string_shapes_now_normalize(shape):
+    assert normalize_filters(shape) == DICT
+
+
+def test_value_containing_colons_survives():
+    """community.id values are themselves colon-delimited."""
+    assert normalize_filters("community.id:1:abc==") == {"community.id": "1:abc=="}
+
+
+@pytest.mark.parametrize("prose", [
+    "packets from 10.0.0.1",                # no colon at all
+    "show me: everything",                  # colon, but the field has spaces
+])
+def test_prose_does_not_become_a_fabricated_field(prose):
+    """Degrade to no-filters rather than inventing a field name."""
+    assert normalize_filters(prose) == {}
+
+
+def test_singular_filter_key_is_honoured():
+    """The model emits `filter` often enough to matter."""
+    from project.ai.config.tools.translators import arkime_open
+
+    assert arkime_open({"filter": DICT})["expression"] == "ip.src == 10.0.0.1"
+
+
+# ===========================================================================
+# FAIL-CLOSED: an unconstrained destructive export must refuse.
+# ===========================================================================
+
+@pytest.mark.parametrize("expression", ["*", "", "   ", None])
+def test_export_pcap_refuses_unconstrained_export(expression):
+    """The safety property that does NOT depend on shape coverage.
+
+    arkime_export_pcap sends date=-1, so expression="*" means the ENTIRE
+    capture across all time. Shape handling is best-effort and will lag the
+    model; this refusal does not. Measured live: 35% of runs of a filtered
+    export request reached the tool with "*".
+    """
+    import asyncio
+
+    from project.ai.agent.tools import arkime_export_pcap
+
+    result = asyncio.run(arkime_export_pcap.coroutine(expression=expression))
+    assert result.get("refused") is True, result
+    assert "error" in result
+    assert "entire capture" in result["error"]
+
+
+def test_export_pcap_allows_a_constrained_export(monkeypatch):
+    """The refusal must not block legitimate narrow exports."""
+    import asyncio
+
+    from project.ai.agent import tools as tools_module
+
+    seen = {}
+
+    async def _fake_request(method, url, **kw):
+        seen.update(kw.get("params") or {})
+        return {"ok": True}
+
+    monkeypatch.setattr(tools_module, "_do_request", _fake_request)
+    result = asyncio.run(
+        tools_module.arkime_export_pcap.coroutine(expression="ip.src == 10.0.0.1")
+    )
+    assert result == {"ok": True}
+    assert seen["expression"] == "ip.src == 10.0.0.1"

@@ -8,10 +8,26 @@ a params dict suitable for the service-level tool (MCP server or direct-HTTP
 from ...field_mappings import ecs_filters_to_arkime_expression, ecs_filters_to_lucene_query
 
 
+def _filters_of(params):
+    """Read the filters out of an LLM-authored params dict.
+
+    The model uses the plural ``filters`` most of the time but emits the
+    singular ``filter`` often enough to matter (observed live 2026-07-20),
+    and ``params.get("filters")`` silently missed it — yielding "no filters",
+    which for a search widens to match-all.
+    """
+    if not isinstance(params, dict):
+        return {}
+    value = params.get("filters")
+    if value in (None, {}, [], ""):
+        value = params.get("filter")
+    return value if value is not None else {}
+
+
 def arkime_open(params):
     """Translate arkime:open params to arkime:list_sessions params."""
     return {
-        "expression": ecs_filters_to_arkime_expression(params.get("filters", {})),
+        "expression": ecs_filters_to_arkime_expression(_filters_of(params)),
         "start_time": params.get("time_from", ""),
         "end_time": params.get("time_to", ""),
         "limit": 50,
@@ -25,7 +41,7 @@ def dashboard_open(params):
     This translator is only used in execute mode where we query OpenSearch directly.
     """
     return {
-        "query": ecs_filters_to_lucene_query(params.get("filters", {})),
+        "query": ecs_filters_to_lucene_query(_filters_of(params)),
         "limit": 50,
     }
 
@@ -33,7 +49,7 @@ def dashboard_open(params):
 def dashboard_filter(params):
     """Translate opensearch_dashboards:filter params to opensearch:search params."""
     return {
-        "query": ecs_filters_to_lucene_query(params.get("filters", {})),
+        "query": ecs_filters_to_lucene_query(_filters_of(params)),
         "limit": 50,
     }
 
@@ -60,7 +76,7 @@ def arkime_export(params):
     The result was a constant empty expression, measured live on rlyeh.
     """
     expression = params.get("expression") or ecs_filters_to_arkime_expression(
-        params.get("filters", {})
+        _filters_of(params)
     )
     return {
         "expression": expression,
@@ -72,7 +88,7 @@ def arkime_export(params):
 def strelka_open(params):
     """Translate strelka:open params to opensearch:search for file results."""
     return {
-        "query": ecs_filters_to_lucene_query(params.get("filters", {})),
+        "query": ecs_filters_to_lucene_query(_filters_of(params)),
         "index": "arkime_sessions3-*",
         "limit": 50,
     }
