@@ -8,7 +8,18 @@ tags: [planning-review, milestone-review, milestone-3]
 # Milestone Review: M3 — observe
 
 **Reviewed:** 2026-07-10
-**Verdict:** needs-iteration-revision
+**Verdict:** ~~needs-iteration-revision~~ → **`ready` (gate cleared 2026-07-13)**
+
+> **⚠️ STATUS BANNER (added 2026-07-20) — THIS REVIEW'S BLOCKING VERDICT IS STALE.**
+> The verdict below is forced **solely** by the mandatory OQ gate on **OQ-006** and **OQ-007**
+> being `open`. **Both were resolved on 2026-07-13** (verified 2026-07-20 by reading the
+> frontmatter: `status: resolved`, `resolved-date: 2026-07-13`, `resolution-decided-by: rcooley`,
+> both filed under `open-questions/resolved/`). Recommendation 1 — the single action this review
+> named as clearing the gate — **was executed via path (a), resolution, not an override**; no
+> `risk-acceptance-log.md` was needed and none exists. **The milestone therefore stands at `ready`,
+> and M3 has since been EXECUTED, live-verified on rlyeh, and fast-forwarded onto `langchain-poc`**
+> (see `iteration-2-dashboards-and-retention.md` and `milestone-index.md`). Read everything below
+> as the point-in-time plan review it was; do not treat OQ-006/OQ-007 as open.
 
 ## Summary
 
@@ -63,6 +74,11 @@ I1 ≈16h (4×S + 1×M) + I2 ≈18h (3×S + 2×M) = **≈34h (≈4–4.5 days)**
 
 **MANDATORY GATE — this section forces the verdict.** Two OQs list M3 in `blocks-milestones`; both are `open`; `risk-acceptance-log.md` **does not exist** at `M3-observe/risk-acceptance-log.md` (nor anywhere in the tree), so neither has an override.
 
+> **✅ GATE CLEARED 2026-07-13 (recorded 2026-07-20).** The `open` status in the table below is
+> **stale as of 2026-07-13**. Both OQs now read `status: resolved` / `resolved-date: 2026-07-13`
+> and live in `open-questions/resolved/`. Resolution — **not** override — was the path taken, so
+> the absence of a `risk-acceptance-log.md` is correct and expected. **Milestone verdict → `ready`.**
+
 | OQ | Status | `blocks-milestones` | `blocks-issues` (M3 touched) | Override present? | Disposition |
 |---|---|---|---|---|---|
 | **OQ-006** — telemetry same-cluster vs isolated + retention/redaction tunability | `open` | `[M3]` | M3-I1-02, M3-I2-01, M3-I2-02, M3-I2-04 | **No** (no `risk-acceptance-log.md`) | **BLOCKS `ready`.** Verdict forced to ≥ `needs-iteration-revision`. |
@@ -102,8 +118,15 @@ Per the dimension-6 rule ("`open`/`investigating` AND no `risk-acceptance-log.md
 
 ## Recommendations
 
-1. **(GATE — clears the verdict) Resolve or override both blocking OQs.** For **OQ-006** and **OQ-007** (deciders = `rcooley`), either (a) record the decision and flip status to `resolved`, or (b) create `M3-observe/risk-acceptance-log.md` and record a valid risk-acceptance override by the authorized decider. Either path lifts M3 to `ready` (resolved) or `ready-with-override` (open-but-overridden). OQ-007 is shared with M2 — decide it once, consistently across both trees, since the `tier_expected` definition must be identical offline (M2 eval) and at runtime (M3 telemetry). OQ-006 is the coupling half of the roadmap OQ-003; the same-cluster + env-tunable leaning is already the default variant in the plan.
+1. **✅ DONE 2026-07-13 — (GATE — clears the verdict) Resolve or override both blocking OQs.**
+   **Executed via path (a): both OQ-006 and OQ-007 were RESOLVED** (not overridden) by `rcooley`
+   on 2026-07-13 and moved to `open-questions/resolved/`. The gate is cleared and the milestone
+   is `ready`. OQ-007 was decided once and consistently across both trees as this recommendation
+   required. *(Original text retained below for the record.)* For **OQ-006** and **OQ-007** (deciders = `rcooley`), either (a) record the decision and flip status to `resolved`, or (b) create `M3-observe/risk-acceptance-log.md` and record a valid risk-acceptance override by the authorized decider. Either path lifts M3 to `ready` (resolved) or `ready-with-override` (open-but-overridden). OQ-007 is shared with M2 — decide it once, consistently across both trees, since the `tier_expected` definition must be identical offline (M2 eval) and at runtime (M3 telemetry). OQ-006 is the coupling half of the roadmap OQ-003; the same-cluster + env-tunable leaning is already the default variant in the plan.
 2. **(Non-blocking — carry into execution) Adopt the outstanding iteration recommendations.** Harden the regression guard by asserting `query_hash` is a *mapped, aggregatable* field in `M3-I2-05` (or `M3-I1-05`'s contract check, which currently names `tier_*`/`route_confidence` but not `query_hash`); disambiguate the roadmap-vs-local OQ-003 name in M3-I1-01/M3-I1-04 Notes; trim or document the `Blocks`/`Blocked by` fan-out asymmetry on `M3-I1-01`; soften the Prerequisites "must add" OQ note to "confirm present"; reconcile the ≈18h I2 header with the ~18–22h range sum; and cite `…exec-summary.md:175` (not `docs/index-management.md`) as the roadmap OQ being closed. None block execution.
 3. **(Execution watch, no plan change)** Treat the async graph-end drain (`M3-I1-03`) as the milestone's highest-risk implementation surface (the write was deferred because `asyncio.run` inside the LangGraph loop fails). Land the `M3-I1-04` shared writer helper before the sibling's T6 ships, to force the underscore alignment while the sibling proposal prose still uses the hyphen form. Ensure OQ-007 settles before the `tier_*` columns become load-bearing (they ship unpopulated until M1/M2 land).
 
-**Verdict: `needs-iteration-revision`** — driven **solely** by the mandatory OQ gate (OQ-006 and OQ-007 `open`, no risk-acceptance override). Plan quality is otherwise `ready`-class: coverage is complete and honors the do-not-extend-`traces`/`checkpoints` constraint, the I1↔I2 `query_hash` integration seam is closed, sizing rationales are plausible, iteration boundaries are correct, effort is realistic, and documentation references are fully anchored at a single SHA. Clearing Recommendation 1 (resolve or override both OQs) is the single action that lifts this milestone to `ready` or `ready-with-override`.
+**Verdict (2026-07-10, superseded): ~~`needs-iteration-revision`~~ → FINAL: `ready` as of 2026-07-13.**
+The original verdict was driven **solely** by the mandatory OQ gate (OQ-006 and OQ-007 `open`, no risk-acceptance override); **both OQs were resolved 2026-07-13, clearing the gate and lifting the milestone to `ready`.** M3 has since been executed, live-verified, and merged. Original reasoning follows.
+
+~~**Verdict: `needs-iteration-revision`** — driven **solely** by the mandatory OQ gate (OQ-006 and OQ-007 `open`, no risk-acceptance override).~~ Plan quality is otherwise `ready`-class: coverage is complete and honors the do-not-extend-`traces`/`checkpoints` constraint, the I1↔I2 `query_hash` integration seam is closed, sizing rationales are plausible, iteration boundaries are correct, effort is realistic, and documentation references are fully anchored at a single SHA. Clearing Recommendation 1 (resolve or override both OQs) is the single action that lifts this milestone to `ready` or `ready-with-override`.

@@ -1219,7 +1219,7 @@ def _get_confirm_graph():
         # the optional Langfuse secondary when its env vars are set) and
         # returns a ready-to-use ``LangGraphSpanCallbackHandler``.
         # ``.with_config`` baked the callback into the compiled graph's
-        # default RunnableConfig so every ``graph.invoke(...)`` call
+        # default RunnableConfig so every ``graph.ainvoke(...)`` call
         # picks it up without the route having to thread it through.
         from .agent.tracing import make_tracing_callback
 
@@ -1256,9 +1256,12 @@ def confirm_route():
       ``state.pending_confirmation.params`` with the dict (shallow
       merge — modification keys override existing keys) BEFORE the
       resume so the amended params land in the post-resume state and
-      are visible to the (M3-future) ``tool_executor`` node.
-    * Calls ``graph.invoke(Command(resume=approve, update={...}),
-      config={"configurable": {"thread_id": ...}})`` to resume.
+      are visible to the ``tool_executor`` node (``agent/graph.py:321``).
+    * Calls ``graph.ainvoke(Command(resume=approve, update={...}),
+      config={"configurable": {"thread_id": ...}})`` to resume, bridged
+      through :func:`_run_async` (M4-I1-04 converted every graph-driving
+      callsite off the sync ``graph.invoke``, because all 19 ``@tool``s
+      in ``agent/tools.py`` are ``async def``).
     * Appends an :class:`AuditEntry` to ``state.audit_trail`` recording
       the operator decision **regardless** of approve/deny — denied
       destructive actions must remain traceable for incident response
@@ -1396,7 +1399,7 @@ def confirm_route():
 def _serialise_state(state) -> dict:
     """JSON-safe view of the resumed graph state.
 
-    ``graph.invoke`` may return either an ``AgentState`` instance (the
+    ``graph.ainvoke`` may return either an ``AgentState`` instance (the
     Pydantic model) or a dict (langgraph 0.3.x serialises the dict
     view for the channel-merge layer). Normalise to dict and let
     Flask's jsonify handle the rest. Nested Pydantic models

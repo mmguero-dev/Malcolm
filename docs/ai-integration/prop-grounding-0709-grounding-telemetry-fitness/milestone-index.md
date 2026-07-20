@@ -42,8 +42,42 @@ has no stretch phase; Initiative B is a separate future proposal).
 > deliberately **not** shipped (at n=39 the paired bootstrap cannot resolve gaps under ~4 records); the
 > non-dominated set ships instead. **Phase 3 caught 2 defects the hermetic suite structurally could
 > not** — a fabricated 24 GiB class budget (real: 49140 MiB; the M2-I1 OOM was vLLM contention, not
-> capacity) and a CLI that never wired `telemetry_fn`. **Remaining: M3 (observe).** Per-iteration detail
+> capacity) and a CLI that never wired `telemetry_fn`. ~~**Remaining: M3 (observe).**~~ Per-iteration detail
 > in the iteration files' Execution-outcome bullets.
+
+> **⭐ INITIATIVE COMPLETE — M3 IS DONE (updated 2026-07-20).** **M1, M2 and M3 have all been
+> executed, live-verified on rlyeh, and fast-forwarded onto `langchain-poc`.** Nothing in M1–M3
+> remains open.
+>
+> **M3 (observe) — COMPLETE.** Both iterations executed; milestone acceptance suite
+> `api/project/ai/tests/` = **1548 passed / 18 skipped / 1 xfailed** at the hermetic close
+> (`2b9a4a9e`), ~250 net-new M3 tests (145 in M3-I1, ~106 in M3-I2); the 1 xfail is M3-I2-01's
+> disclosed nested-redaction hole. **Phase 3 (live verification on rlyeh) RAN IN FULL** via a
+> complete stack teardown + rebuild with the OpenSearch index data wiped — a genuine from-scratch
+> test — and, as on every prior Phase 3 in this fork, **caught a real defect the hermetic suite
+> structurally could not**: `b3df022b`, `connections.OPENSEARCH_AUTH` never read the curlrc, so
+> every telemetry `_bulk` write authenticated as `admin/admin` and 401'd silently. Blast radius
+> was **wider than M3 and pre-existing** — the legacy `audit.py` writer had been failing silently
+> since it shipped. LIVE-1 through LIVE-4 PASS; grounding rebuilt from zero to 6546 docs matching
+> M1-I2 exactly; the corpus-fitness **closed loop proven live** via `telemetry:query_history`
+> against real drained rows.
+>
+> **⭐ `tier_hit` — the one item Phase 3 left live-unproven — is now LIVE-PROVEN (2026-07-20).**
+> Phase 3 reported LIVE-5 as PARTIAL because `tier_hit` never populated, and **mis-attributed that
+> to the fast-path router**. The true cause was a substrate defect in the sibling
+> `prop-langgraph-0513`: `_tool_executor` was sync while all 19 `@tool`s are async, so it could
+> execute **no tool at all** (compounded by `ToolManifest.resolve()` having zero callers and by a
+> 34→20 registry degradation). Fixed and live-verified 2026-07-20 in `ecbddbef` + `581ac14f`:
+> `{"outcome":"success","node_name":"tool_executor","tier_hit":"1","duration_ms":1037}`.
+> **This CLOSES the OQ-007 runtime mirror** and makes A1's grounding retrieval `@tool`s reachable
+> at agent runtime. Corrected record: `M3-observe/iteration-2-dashboards-and-retention.md` (LIVE-5)
+> and `M3-observe/phase-3-runbook.md` (addendum superseded).
+>
+> **Still deferred (non-blocking, explicitly accepted):** the aged ISM rollover→delete walk on a
+> smoke prefix; a browser render of both dashboards (aggregations were verified programmatically);
+> and `model_id`/`route_confidence` population, which awaits routine non-fast-path `/ask` traffic.
+> **Both blocking OQs (OQ-006, OQ-007) were resolved 2026-07-13**, clearing M3's mandatory-gate
+> review verdict from `needs-iteration-revision` to `ready`.
 
 ## Iteration breakdown (Phase 4 — 2026-07-09)
 
@@ -391,3 +425,11 @@ carries an open blocking OQ; no risk-acceptance override was needed.
   4 total premise-corrections). **Deferred to Phase 3 (rlyeh live cluster): real bootstrap
   registration + a live `dynamic:strict` accept of a drained doc + the `/ask` drain-latency cost.
   Next = M3-I2 (dashboards + retention) — D2/D3 already pinned — then Phase 3, then Phase 5 ff.**
+
+> **✅ ALL OF THE ABOVE "Next" IS NOW DONE (recorded 2026-07-20).** M3-I2 executed, Phase 3 ran in
+> full on rlyeh (catching `b3df022b`), and the Phase-5 fast-forward completed — `2b9a4a9e`,
+> `355e6cf9`, `b3df022b` and `bc7d68ce` are all ancestors of `langchain-poc` HEAD (verified
+> 2026-07-20 via `git merge-base --is-ancestor`), with all 3 hosts synced. The last live gap,
+> `tier_hit`, was closed 2026-07-20 by the sibling's async-dispatch fix (`ecbddbef` + `581ac14f`).
+> **Initiative A (grounding + telemetry + fitness) is COMPLETE across M1–M3.** See the
+> "INITIATIVE COMPLETE" block near the top of this file for the full M3 record.

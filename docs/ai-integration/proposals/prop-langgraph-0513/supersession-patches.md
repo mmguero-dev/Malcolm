@@ -334,11 +334,31 @@ The following patches were ratified after the M3 milestone executed (commit `61e
 
 ---
 
-## Patch 16: Sync `StructuredTool` over `async def @tool` defect — **misdiagnosed; superseded by Patch 18**
+## Patch 16: Sync `StructuredTool` over `async def @tool` defect — **hypothesis misdiagnosed (superseded by Patch 18); underlying defect REAL and fixed by Patch 20**
+
+> **2026-07-20 — RESOLVED. Read this before the 2026-06-10 note below.** The defect described in
+> this entry was **real all along**, and it is what milestone M4 fixed on 2026-07-20 (`ecbddbef`;
+> see **Patch 20**). What was misdiagnosed in June was the *symptom attribution* — this defect was
+> not the cause of the `intent=unknown` regression (Patch 18 was that fix) — **not the existence of
+> the defect**. The June note's hedge that it "may still be a latent defect" understated it: it was
+> not latent, it was **total**. `_tool_executor` could not execute *any* tool; every dispatch
+> through the compiled graph raised `NotImplementedError: StructuredTool does not support sync
+> invocation`. It stayed invisible for ~5 weeks because `AI_EXECUTE_ENABLED` defaults false, `/ask`
+> abandons its thread at the static `interrupt_before` without ever reaching the executor, and every
+> test invoked tools via `.func`/`.coroutine` to sidestep `InjectedState` marker-stripping — so no
+> caller and no test ever drove the composed production path.
+>
+> The June note's re-open condition — *"if/when a future change wired `/ask` (or another sync caller)
+> into a path that actually invokes a production async `@tool`"* — was **correct in mechanism but
+> too narrow in scope**: it framed the risk as conditional on a future change, when in fact every
+> existing caller was already on the broken path and merely never reached the dispatch line. **Land
+> path status is flipped to APPLIED below.**
 
 > **2026-06-10 evening update — misdiagnosis correction.** The live end-to-end reproduction of the `intent=unknown`-from-Flask-`/ask` symptom (after the api container was rebuilt against the dev devstack with `AI_DEFAULT_MODEL=ollama-llama-3_1-8b`) revealed the actual root cause: **the Flask `/ask` route's RunnableConfig never carried `configurable.models.{router,default}` nor `configurable.model_lookup`**, so `_safety_single_impl` at `safety.py:649` hit the `model is None` branch and emitted `_ts_unparseable("no model configured on RunnableConfig")` *before* any LLM call (let alone any `_tool_executor` / `@tool` invocation) could happen. Confirmed by `POST /mapi/ai/v1/ask {"mode":"data"}` returning `{"params": {"reason": "no model configured on RunnableConfig"}, "model_used": "", "tool": "unknown"}` — the `_ts_unparseable` shape, never reachable from the async-tool path. The async `StructuredTool` issue described below may still be a latent defect in `_tool_executor`, but it cannot be the cause of the `intent=unknown` symptom Patch 16 was written to address: `/ask` in `navigate` mode pauses at `interrupt_before=tool_executor` and never enters `_tool_executor`, and the routing failure observed here happened *upstream* of any tool invocation.
 >
 > See **Patch 18** below for the actual landed fix. The diagnosis and three candidate approaches recorded below are preserved verbatim as historical record — they remain accurate descriptions of a *different* potential defect that would only surface if a future change wired `/ask` (or another sync caller) into a path that actually invokes a production async `@tool`. Tracking that latent risk: re-open as a new patch entry if/when reproduced.
+>
+> **[2026-07-20 correction to the paragraph above]** Reproduced — through `/execute`, not `/ask`. The defect was **not** conditional on a future change; every caller was already on the broken path. Fixed by M4; see the RESOLVED banner at the top of this section and **Patch 20**.
 
 ## Patch 16 (original entry, retained as historical): Sync `StructuredTool` over `async def @tool` defect
 
@@ -383,9 +403,9 @@ Only `graph.ainvoke(...)` paths work end-to-end today. The async-driven test sui
 - Does swapping to `graph.ainvoke()` from the Flask handler immediately fix it (validating (a))?
 - If the team prefers to keep the Flask handler sync, (c) is the next-most-defensible path; fall back to (b) only if (c)'s decorator-surgery turns out to be invasive.
 
-**Land path status**: **NOT YET APPLIED**. This iteration documents the defect; implementation lands in a dedicated post-M3 iteration after the next session's end-to-end reproduction.
+**Land path status**: ~~**NOT YET APPLIED**~~ → **APPLIED 2026-07-20** at `ecbddbef` (+ acceptance gate `581ac14f`), via milestone **M4 — async-tool-execution**, iteration `M4-I1`. The "dedicated post-M3 iteration" this entry anticipated is exactly what M4 turned out to be. See **Patch 20** for the full remediation record, and `docs/ai-integration/prop-langgraph-0513-langgraph-migration/M4-async-tool-execution/` for the issue-level detail.
 
-**Land via**: dedicated post-M3 iteration (or a focused PR after the next session's investigation), separate from the proposal-text revision lane.
+**Land via**: ~~dedicated post-M3 iteration~~ → landed as milestone M4 on `langchain-poc`, separate from the proposal-text revision lane. **Note on the decision criteria above**: the entry proposed reproducing the failure through Flask `/ask`. That test would have come back **negative** — `/ask` pauses at `interrupt_before=["tool_executor"]` and never reaches dispatch — and could have retired a real defect as unreproducible. The actual reproduction came through `/execute` with `AI_EXECUTE_ENABLED=true` on 2026-07-17, during the sibling `prop-grounding-0709` M3 Phase-3 live run. **The diagnostic surface mattered more than the diagnosis.**
 
 ---
 
@@ -430,10 +450,10 @@ The benchmark harness (`benchmark_models.py:333-342`) avoids the bug by passing 
 - Per-request override path: `{"query":"open arkime","model":"ollama-llama-3_1-8b"}` resolves cleanly; bogus ID (`"model":"bogus-model-name"`) gracefully falls through to graph default with no error.
 - Test suite: 310 passed / 7 skipped / 0 failed (no regressions; baseline 288 was on pre-venv-setup collection; M3 baseline 303/0 preserved minimum). `test_routes.py` + `test_hitl_resume.py` + `test_tracing_wiring.py` all green — stub-model injection via test-side `.with_config(...)` continues to work because LangChain merges per-key.
 
-**Relationship to Patch 16**: this fix is what should have been Patch 16. The original Patch 16 entry documented an async/sync `StructuredTool` defect that may still be a latent issue in `_tool_executor` for future sync callers, but it is *not* the cause of the `intent=unknown` symptom — that symptom originates upstream of any tool invocation. See the misdiagnosis note prepended to Patch 16's section for the discrimination evidence.
+**Relationship to Patch 16**: this fix is what should have been Patch 16 *for the `intent=unknown` symptom*. The original Patch 16 entry documented an async/sync `StructuredTool` defect that is *not* the cause of that symptom — which originates upstream of any tool invocation. See the misdiagnosis note prepended to Patch 16's section for the discrimination evidence. **[2026-07-20 correction]** the hedge "may still be a latent issue … for future sync callers" is now known to have been too weak: the defect was total and already affecting every caller, and it is fixed by **Patch 20**. Both patches were needed; neither superseded the other. The June discrimination work was correct and remains valid — it separated two genuinely distinct defects that shared one symptom surface.
 
 **Open follow-ups** (not blockers for this commit):
-- The original Patch 16 defect remains potentially latent. Re-open as a fresh patch if/when a sync caller drives the graph into `_tool_executor` and reproduces `NotImplementedError`.
+- ~~The original Patch 16 defect remains potentially latent. Re-open as a fresh patch if/when a sync caller drives the graph into `_tool_executor` and reproduces `NotImplementedError`.~~ **CLOSED 2026-07-20** — reproduced 2026-07-17 through `/execute` (`AI_EXECUTE_ENABLED=true`) during the `prop-grounding-0709` M3 Phase-3 live run, and fixed by milestone M4 at `ecbddbef`. Not latent: `_tool_executor` could execute **no** tool at all. See **Patch 20**.
 - Per-request override is wired only at `/ask` today. `/workflow` and `/confirm` inherit the graph-level default but do not yet accept per-request `"model"` body fields. Add when first user need arises.
 - The fix lands a missing-test gap: a regression test that exercises the production `_get_confirm_graph()` path (not the `_set_confirm_graph_for_tests` short-circuit) with a stub model registry, asserting no `_ts_unparseable("no model configured on RunnableConfig")` for a routable query. Track as a separate stabilization task.
 
@@ -452,6 +472,42 @@ The benchmark harness (`benchmark_models.py:333-342`) avoids the bug by passing 
 **Verification before commit**: post-recreation `docker exec 31smart_malcolm-api-1 getent hosts langfuse.dev.asgard.lan` returns `172.16.37.70`. Tracing pipeline confirmed working: trace `6fdddba21fd1fa1507b2b6bf35e939c9` (thread_id `ask-29fabf332905`) landed in Langfuse at 2026-06-10T23:22:15Z within seconds of a `/ask` invocation; the recurring `NameResolutionError` spam in api logs is gone.
 
 **Land via**: this commit (post-M3 follow-up — test-stand-config lane). The `extra_hosts` entry is dev-stack-only and should not propagate to production deployments where Langfuse DNS comes from the cluster's own resolver.
+
+---
+
+## Patches surfaced during M4 execution (added 2026-07-20)
+
+## Patch 20: `_tool_executor` async dispatch + `ToolManifest.resolve()` wiring + fail-closed PCAP export — **the real Patch 16 fix**
+
+**Affected files**:
+- `api/project/ai/agent/middleware/pagination.py` (`_apaginated` at `:309`, `coroutine=` at `:339`)
+- `api/project/ai/agent/middleware/audit.py` (`_awrapped` at `:740`, `coroutine=` at `:802`; module docstring `:60-69` de-hypotheticalised)
+- `api/project/ai/agent/graph.py` (`async def _tool_executor` `:321`; `await abuild_all_tools` `:467`; `await bound.ainvoke` `:551`; `_TOOL_MANIFEST.resolve(...)` `:308`)
+- `api/project/ai/routes.py` (5 drivers → `ainvoke`), `api/project/ai/mcp/malcolm_server.py` (`:218`, `:606`), `api/project/ai/tests/eval/runner.py:329`, `api/project/ai/tests/benchmark_models.py:525`
+- `api/project/ai/config/tools/translators.py`, `field_mappings.py`, `routes._build_action` (filter-shape normalisation + fail-closed export guard)
+- `api/project/ai/tests/test_async_tool_dispatch_gate.py` (new — acceptance gate)
+
+**Discovered**: 2026-07-17 during the sibling `prop-grounding-0709` M3 Phase-3 live run (`9efaf069`), chasing a null `tier_hit` column. Reproduced through `/execute` with `AI_EXECUTE_ENABLED=true`. `malcolm_api:list_fields` — a long-shipped, non-grounding tool — failed identically, establishing the defect as substrate-level rather than grounding-specific.
+
+**Issue** — three coupled defects, all in the tool-execution path:
+
+1. **Async dispatch (the Patch 16 defect, now confirmed real).** All 19 `@tool`s in `agent/tools.py` are `async def`, so their `.func` is `None`, but the entire wrapper chain was sync — every dispatch raised `NotImplementedError: StructuredTool does not support sync invocation`. `_tool_executor` had **never executed a single tool**.
+2. **UI-intent → registry translation never wired.** `ToolManifest.resolve()` (`config/tools/catalog.py:69`) had **zero callers repo-wide**. The LLM emits UI-level names from `config/commands/*.yml` (`arkime:export`, `netbox:search`, …); the audited registry is keyed by `@tool` names (`arkime:export_pcap`, `netbox:lookup_device`, …). Every dispatch degraded to `outcome=skipped, tool not in audited registry`. **Async dispatch alone would not have made one tool run.**
+3. **Downstream fallout, visible only once dispatch worked.** LLM-authored `filters` routinely arrives as a list of objects; every consumer expected a dict, and commit `39196dbb` had degraded non-dicts to `{}` — which the ECS→Arkime converter renders as the match-all `"*"`. Combined with `arkime_export_pcap`'s `date=-1`, an approved *narrow* export could execute as **the entire capture across all time**: 7 of 20 rehearsal runs, 3/3 on the scripted demo query. Post-M4 those calls **actually executed**; only an incidental Arkime 401 prevented a full-capture dump, and the graph still recorded `outcome: success`.
+
+**Action (applied across 5 commits on `langchain-poc`, 2026-07-20)**:
+- `ecbddbef` — `coroutine=` twins at both middleware layers (sync/async twins share one `AuditEntry`-shaping body so the telemetry-drain projection cannot drift); `_tool_executor` → `async def` awaiting `bound.ainvoke`; **nine** graph drivers → `ainvoke` (the M4 plan had listed five — the four unlisted were the two MCP entrypoints and two runners hidden inside `asyncio.to_thread(graph.invoke, ...)`); `await abuild_all_tools` replacing the sync builder, which **refuses to run in a live event loop and had been silently degrading the registry 34 → 20 tools, dropping all 14 MCP tools**; `ToolManifest.resolve()` wired at `graph.py:308`, deliberately **after** `enforce_allowlist`/`detect_destructive` because `manifest.yml` keys `destructive: true` by UI name — translating earlier would defeat the HITL gate.
+- `581ac14f` — acceptance gate, 7 tests, all driving the real compiled graph via `graph.ainvoke`; **mutation-verified** (each half of the fix reverted, original defect reproduced).
+- `fce34e5d` + `b49ef308` — `normalize_filters()` coerces the known LLM filter shapes to one dict; `arkime_export` reads `filters`; `routes._build_action`'s duplicate of the same defect fixed.
+- `b38e4f35` — **`arkime_export_pcap` now FAILS CLOSED**, refusing an empty or `"*"` expression and returning `{"error": ..., "refused": true}` rather than calling Arkime. The guard lives **in the tool**, so every caller (agent, MCP, `/execute`) is covered rather than just the translator path. This is the durable half: shape coverage is best-effort and will always lag the model, whereas the refusal does not depend on it. Search/open tools are deliberately **not** guarded — "show me everything" is a legitimate search, not a legitimate export.
+
+**Verification** — two distinct evidence classes, deliberately not conflated:
+- **Hermetic**: suite 1594 passed / 18 skipped / 1 xfailed (from a 1548 baseline). *Author-reported from commit trailers; this fork has no CI and no pytest in the api container, so it is not independently reproducible from the repo.*
+- **Live (Phase 3, rlyeh)**: 34-tool registry confirmed; full HITL export chain dispatching with the correct expression (`safety_single(arkime:export)` → `tool_selector` → [interrupt] → `confirm_endpoint(approved)` → `arkime:export_pcap` `{"outcome":"success","node_name":"tool_executor","duration_ms":4}`); `tier_hit` populating. **The live run is what found defect 3** — no hermetic test could have, because the dangerous path only becomes reachable once dispatch works.
+
+**Downstream**: closes `prop-grounding-0709`'s **OQ-007 runtime mirror**, recorded in that tree's M3 Phase-3 sign-off as structurally impossible.
+
+**Land via**: milestone **M4 — async-tool-execution** (`docs/ai-integration/prop-langgraph-0513-langgraph-migration/M4-async-tool-execution/`), landed directly on `langchain-poc` — production-fix lane, separate from the proposal-text revision lane. Note that M4 executed **without** the pre-execution review pass `AGENTS.md:50-55` requires; a retrospective review was conducted rather than waived, and the plan defects it found (notably the five-vs-nine callsite census) are recorded in the iteration file's *Plan defects surfaced during execution* section.
 
 ---
 
@@ -474,12 +530,13 @@ The benchmark harness (`benchmark_models.py:333-342`) avoids the bug by passing 
 | 13 | Proposal P4.2 (lines 368–375) — `/confirm` clears `pending_confirmation` on resume; 409 path becomes reachable | Tighten resume-contract description | Next proposal-text revision (applied at `6566f96a`) |
 | 14 | Proposal P2.2 + P6.1 — register `malcolm_ai_traces` index template alongside checkpoints; attach `LangGraphSpanCallbackHandler` to runtime graph via `.with_config({"callbacks": [...]})` gated by `MALCOLM_AI_TRACING_DISABLED` | Add bootstrap + runtime-wiring directives | Next proposal-text revision (applied at `56d0b0fb`) |
 | 15 | `api/project/ai/agent/safety.py` — rewire `_safety_two_step_impl` to use `_render_safety_system_prompt(state)` (routing-shortcut catalogue, both steps); delete dead `_tool_catalog` function + stale NOTE comment + unused `BaseTool` / `build_all_tools` imports | Apply | Post-M3 follow-up commit (applied at `5aaa360b`) |
-| 16 | ~~`_tool_executor` + production direct-HTTP `@tool`s — sync `StructuredTool` over `async def` raises `NotImplementedError` under langchain-core>=1.0; Flask `/ask` sync `graph.invoke()` silently degrades to `intent=unknown`~~ | **MISDIAGNOSED — superseded by Patch 18**. The `intent=unknown` symptom traces to missing `configurable.models` in `/ask`'s RunnableConfig, not to the async-tool path. Original entry retained as historical record; the async-tool defect remains potentially latent. | — |
+| 16 | `_tool_executor` + production direct-HTTP `@tool`s — sync `StructuredTool` over `async def` raises `NotImplementedError` under langchain-core>=1.0 (~~Flask `/ask` sync `graph.invoke()` silently degrades to `intent=unknown`~~ — that symptom attribution was wrong) | **Symptom MISDIAGNOSED (→ Patch 18); DEFECT REAL and APPLIED.** The `intent=unknown` symptom traces to missing `configurable.models` in `/ask`'s RunnableConfig, not to the async-tool path — but the async-tool defect itself was real and total: `_tool_executor` could execute no tool at all. Fixed by milestone M4. | **Applied 2026-07-20** at `ecbddbef` + `581ac14f` (see Patch 20) |
 | 17 | Proposal text (lines 160, 189, 538) — `malcolm_ai_threads-*` → `malcolm_ai_checkpoints-*` with provenance note pointing at M1-I2-01 | Apply | Post-M3 follow-up commit (applied at `5aaa360b`) |
 | 18 | `routes.py:_get_confirm_graph()` + `ask_route()` + new `config/models/factory.py` — bake `configurable.models.default` + `configurable.model_lookup` into the compiled graph via `.with_config({...})` so safety_single's `_invoke_with_fallback_chain` actually receives a model; per-request `"model"` body field opts into override via LangChain config-merge. Resolves the real `intent=unknown` regression that Patch 16 misdiagnosed. | Apply | Post-M3 follow-up commit (this iteration) |
 | 19 | `docker-compose.override.yml` (dev-stack only) — add `extra_hosts: ["langfuse.dev.asgard.lan:172.16.37.70"]` to the api service so the container resolves the dev-cluster Langfuse ingress (host-side `/etc/hosts` entry doesn't propagate to containers). | Apply | Post-M3 follow-up commit (this iteration — test-stand lane) |
+| 20 | `agent/middleware/{pagination,audit}.py` + `agent/graph.py` + 9 graph drivers + `config/tools/{translators,field_mappings}.py` — **the real Patch 16 fix**: `coroutine=` twins at both middleware layers, `_tool_executor` → `async def` awaiting `bound.ainvoke`, `abuild_all_tools` (the sync builder was silently dropping all 14 MCP tools, 34→20), `ToolManifest.resolve()` wired at `graph.py:308` (it had **zero callers**, so every LLM-emitted tool name missed the registry), LLM `filters` shape normalisation, and a **fail-closed** guard on unconstrained PCAP export. | Apply | **Applied 2026-07-20** via milestone M4 — `ecbddbef`, `581ac14f`, `fce34e5d`, `b49ef308`, `b38e4f35` |
 
-Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execution-time discoveries (with Patch 11 superseding Patch 7); patches 12–14 are M2 Phase 3 deferred-verification discoveries — latent defects in M1-I2-01 / M2-I2-03 / M1-I2-05 deliverables that the MemorySaver-based unit suite couldn't catch, surfaced only by driving the live `OpenSearchSaver` through the `/confirm` HITL flow. Patches 15–17 are the first post-M3 follow-up: 15 + 17 are mechanical alignment landed in a single commit; 16 was documented as deferred-investigation but its hypothesis (sync `StructuredTool` over async `@tool`) turned out to be misdiagnosis — see the misdiagnosis note prepended to its section and **Patch 18** for the real root cause + fix. Patches 18 + 19 are the second post-M3 follow-up landed during the 2026-06-10-evening UI-prep iteration: 18 is the actual `/ask` routing-regression fix (the symptom Patch 16 was written to address); 19 is the dev-stack DNS wiring required for Langfuse traces to reach the dev cluster from inside the api container. No cross-session coordination required.
+Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execution-time discoveries (with Patch 11 superseding Patch 7); patches 12–14 are M2 Phase 3 deferred-verification discoveries — latent defects in M1-I2-01 / M2-I2-03 / M1-I2-05 deliverables that the MemorySaver-based unit suite couldn't catch, surfaced only by driving the live `OpenSearchSaver` through the `/confirm` HITL flow. Patches 15–17 are the first post-M3 follow-up: 15 + 17 are mechanical alignment landed in a single commit; 16 was documented as deferred-investigation but its hypothesis (sync `StructuredTool` over async `@tool`) turned out to be misdiagnosis — see the misdiagnosis note prepended to its section and **Patch 18** for the real root cause + fix. Patches 18 + 19 are the second post-M3 follow-up landed during the 2026-06-10-evening UI-prep iteration: 18 is the actual `/ask` routing-regression fix (the symptom Patch 16 was written to address); 19 is the dev-stack DNS wiring required for Langfuse traces to reach the dev cluster from inside the api container. No cross-session coordination required. **Patch 20** is the third post-M3 follow-up, landed 2026-07-20 as milestone M4: it is **the fix Patch 16 anticipated**. The June entry was right that the defect existed and wrong only about which symptom it caused — a distinction worth preserving, because "misdiagnosed" was carried in this ledger for five weeks in a way that read as "not a real defect", and during those five weeks `_tool_executor` could not execute a single tool. **The transferable lesson**: when a hypothesis is disproved *as an explanation of a symptom*, that is not evidence against the mechanism it describes; the two need separate dispositions. Patch 16's re-open condition was also scoped too narrowly (it awaited "a future change" wiring a sync caller into the dispatch path, when every existing caller was already on it and merely never reached the dispatch line), and its proposed reproduction through Flask `/ask` would have come back negative because `/ask` pauses at `interrupt_before` before reaching the executor.
 
 ## Exit criteria — SOP Phase 7
 
@@ -492,7 +549,8 @@ Patches 1–6 are stabilization-time edits; patches 7–11 are M1 + M2-I1 execut
 - [x] Patch 11 (M2-I1-03 execution-discovered, supersedes Patch 7) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`)
 - [x] Patches 12–14 (M2 Phase 3 deferred-verification discoveries) folded into proposal text — applied 2026-06-10 in M3-I2-07 (commit `559d1510`)
 - [x] Patch 15 (post-M3 — `_safety_two_step_impl` rewire + `_tool_catalog` deletion) applied — landed 2026-06-10 post-M3 follow-up commit (`5aaa360b`)
-- [~] ~~Patch 16~~ (post-M3 — sync `StructuredTool` over `async def` defect) **MISDIAGNOSED**; superseded by Patch 18 after the 2026-06-10-evening live reproduction revealed the actual root cause was the `/ask` route's RunnableConfig missing `configurable.models`. Original hypothesis preserved as historical record; the async-tool defect remains potentially latent (re-open as a fresh patch if/when reproduced through a sync caller of `_tool_executor`).
+- [x] Patch 16 (post-M3 — sync `StructuredTool` over `async def` defect) — **symptom attribution misdiagnosed** (superseded by Patch 18 after the 2026-06-10-evening live reproduction showed the `intent=unknown` root cause was the `/ask` route's RunnableConfig missing `configurable.models`), **but the defect itself was real and is now APPLIED** — landed 2026-07-20 at `ecbddbef` + acceptance gate `581ac14f` via milestone M4. Reproduced 2026-07-17 through `/execute`, not `/ask`; it was never latent — `_tool_executor` could execute no tool at all. See **Patch 20**.
+- [x] Patch 20 (post-M3 — M4 async tool dispatch + `ToolManifest.resolve()` wiring + fail-closed PCAP export) applied — landed 2026-07-20 across `ecbddbef`, `581ac14f`, `fce34e5d`, `b49ef308`, `b38e4f35`
 - [x] Patch 17 (post-M3 — proposal text `malcolm_ai_threads-*` → `malcolm_ai_checkpoints-*` catch-up) applied — landed 2026-06-10 post-M3 follow-up commit (`5aaa360b`)
 - [x] Patch 18 (post-M3 — `/ask` RunnableConfig wiring: `_get_confirm_graph` bakes `configurable.models.default` + `configurable.model_lookup`; `ask_route` opts into per-request `model` override; new `config/models/factory.py`) applied — landed 2026-06-10 post-M3 follow-up commit (this iteration)
 - [x] Patch 19 (post-M3 — dev-stack `docker-compose.override.yml` `extra_hosts` for `langfuse.dev.asgard.lan`) applied — landed 2026-06-10 post-M3 follow-up commit (this iteration)

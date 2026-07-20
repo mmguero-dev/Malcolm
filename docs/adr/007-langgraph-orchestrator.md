@@ -45,7 +45,7 @@ The question this ADR decides:
 > the user has explicitly chosen to override the March-2026 rejection
 > without re-benchmarking pre-migration?**
 
-A related operational driver: `api/project/ai/mcp/run_servers.py:73`
+A related operational driver: `api/project/ai/mcp/run_servers.py:82`
 already contains a forward-referencing citation to `docs/adr/007` — that
 line of code has been waiting for this ADR to exist. The decision in this
 document fills that dangling reference.
@@ -189,7 +189,7 @@ and the `:510` rejection is restored to current-state.
    external dependency" direction; Langfuse remains available as an
    optional `LANGFUSE_*` env wiring for BYOAPI deployments.
 5. **The dangling `docs/adr/007` citation in
-   `api/project/ai/mcp/run_servers.py:73` is resolved.**
+   `api/project/ai/mcp/run_servers.py:82` is resolved.**
 6. **Future MCP-side improvements compound.** The added streamable-HTTP
    transport on `malcolm_server.py` is reusable by future in-cluster
    consumers (not just LangGraph), and the `MultiServerMCPClient` wiring
@@ -466,10 +466,17 @@ prompt_catalog, ui_context, surface_tools, all_tools)` with
 `state.messages[0].additional_kwargs`. Catalogs are lazily cached at
 module scope. `_SAFETY_SUFFIX` is still appended.
 
-`_safety_two_step_impl` is left untouched — step-2's description
+~~`_safety_two_step_impl` is left untouched — step-2's description
 lookup against `build_all_tools()` is incompatible with the
 routing-shortcut names emitted by step-1. Rewire is a Patch-15/16
-candidate; `_tool_catalog` retained pending that work.
+candidate; `_tool_catalog` retained pending that work.~~
+
+**Superseded — Patch 15 landed.** `_safety_two_step_impl` was rewired:
+step-2 no longer does the brittle per-tool-description lookup, and
+instead consumes the full routing-shortcut catalogue plus an explicit
+"now fill params" lead-in (`agent/safety.py:948-955`). `_tool_catalog`
+was subsequently deleted — the symbol has **zero** occurrences under
+`api/` today.
 
 ### 7. Safety branch — `_SAFETY_SUFFIX` inlined; `SafetyGate` deleted
 
@@ -605,18 +612,44 @@ against Python concurrency. The bootstrap module
 Proposal-text alignment is a Patch-15+ candidate (not yet
 authored — the supersession-patch list closes here).
 
-### 17. Async/sync invocation defect (Patch-15/16 candidate)
+### 17. Async/sync invocation defect — ✅ RESOLVED (M4-I1, 2026-07-20)
 
-**Discovered M3-I2-03.** `StructuredTool` over an `async def @tool`
-raises `NotImplementedError` under sync `.invoke()` in
-`langchain-core>=1.0`. Production direct-HTTP tools in
-`agent/tools.py` are async; both `paginate` and `audit_wrap`
-middleware currently call sync `.invoke()`. **Net effect:** sync
-`graph.invoke()` cannot drive any production direct-HTTP tool today
-— only `ainvoke` paths work end-to-end. M3-I2-03 test workaround:
-monkeypatched `build_all_tools()` to return sync stubs. M3-I2-04 +
-M3-I2-05 used stub models. Flagged for its own iteration — likely
-either async-all-the-way or wrap tools in a sync-shim.
+**Discovered M3-I2-03. Fixed at `ecbddbef` + `581ac14f`.**
+
+*Original defect:* `StructuredTool` over an `async def @tool` raises
+`NotImplementedError` under sync `.invoke()` in `langchain-core>=1.0`.
+Production direct-HTTP tools in `agent/tools.py` are async; both
+`paginate` and `audit_wrap` middleware called sync `.invoke()`. Net
+effect: sync `graph.invoke()` could not drive **any** production tool
+— only `ainvoke` paths worked end-to-end. M3-I2-03 test workaround
+monkeypatched `build_all_tools()` to return sync stubs; M3-I2-04 +
+M3-I2-05 used stub models, which is why the defect survived a green
+suite for so long.
+
+*Resolution — async-all-the-way, at four layers:*
+
+- `audit_wrap` (`agent/middleware/audit.py:544`) now registers **both**
+  callables on the returned `StructuredTool`: `func=_wrapped` (sync) and
+  `coroutine=_awrapped` (async), sharing `_needs_injection` /
+  `_audit_error` / `_success_command` so the two twins cannot emit
+  differently-shaped audit rows.
+- `paginate` (`agent/middleware/pagination.py`) gained the matching
+  async path.
+- `_tool_executor` (`agent/graph.py:321`) is now `async def` and
+  dispatches via `await bound.ainvoke(envelope, config=config)`
+  (`:551`).
+- All five `routes.py` graph-driving callsites converted to
+  `graph.ainvoke(...)` (`:355`, `:692`, `:993`, `:1038`, `:1360`),
+  bridged through `_run_async` (`:94`).
+
+A third, independent defect was found and fixed in the same pass: the
+UI-intent → registry `service_tool` translation was never applied, so a
+routed UI-level shortcut never resolved to an executable tool. The
+translation now happens in `_tool_executor` (`agent/graph.py:498`).
+
+*Gate:* `tests/test_async_tool_dispatch_gate.py` (M4-I1-05) pins the
+contract with genuinely async `@tool`s rather than sync stubs — closing
+the blind spot that let the original defect hide.
 
 ### 18. Acceptance benchmark cleared (M3-I2-01 + M3-I2-02)
 
@@ -660,19 +693,26 @@ observable from a second-operator UI surface.
 | 12 | `OpenSearchSaver.put_writes` scripted_upsert + `put` retry | applied 2026-06-10 (M3-I2-07) |
 | 13 | `/confirm` clears `pending_confirmation` on resume | applied 2026-06-10 (M3-I2-07) |
 | 14 | Register `malcolm_ai_traces` template + wire `LangGraphSpanCallbackHandler` | applied 2026-06-10 (M3-I2-07) |
+| 15 | `_safety_two_step_impl` rewire to the routing-shortcut catalogue + delete dead `_tool_catalog` | applied post-M3 (see `agent/safety.py:948-955`) |
+| 20 | Async-all-the-way tool dispatch — `audit_wrap`/`paginate` async twins, `async def _tool_executor`, five `routes.py` callsites to `graph.ainvoke`, UI-intent→`service_tool` translation, plus an async-tool dispatch gate | applied 2026-07-20 (`ecbddbef`, `581ac14f`) |
 
-### Patch-15/16 candidates (flagged; not authored here)
+### Patch-15/16 candidates — status
 
-1. **`_safety_two_step_impl` rewire** — make the step-2 description
-   lookup consume routing-shortcut names rather than
-   `build_all_tools()` names.
-2. **Sync `StructuredTool`-over-async @tool defect** — production
-   direct-HTTP tools require either async-all-the-way invocation in
-   `paginate` + `audit_wrap`, or a sync-shim wrapper. Today only
-   `ainvoke` paths work end-to-end.
-3. **Proposal-text catch-up for `malcolm_ai_checkpoints-*`** — the
-   proposal still names the index family `malcolm_ai_threads-*`. A
-   future patch should align the proposal with the landed bootstrap.
+1. ✅ **`_safety_two_step_impl` rewire** — **LANDED.** Step-2 no longer
+   does the brittle per-tool-description lookup against
+   `build_all_tools()` names; it consumes the full routing-shortcut
+   catalogue plus an explicit "now fill params" lead-in. See the
+   `M3 post-supersession Patch 15` comment and the code beneath it at
+   `api/project/ai/agent/safety.py:948-955`. The dead `_tool_catalog`
+   helper this patch unblocked has since been deleted — the symbol has
+   **zero** occurrences under `api/` today.
+2. ✅ **Sync `StructuredTool`-over-async @tool defect** — **LANDED**
+   at `ecbddbef` + `581ac14f` (2026-07-20). Resolved async-all-the-way,
+   not via a sync shim. Full detail in §17 above.
+3. ⏳ **Proposal-text catch-up for `malcolm_ai_checkpoints-*`** — still
+   open. The proposal still names the index family
+   `malcolm_ai_threads-*`. A future patch should align the proposal
+   with the landed bootstrap.
 
 ## References
 
@@ -689,7 +729,7 @@ observable from a second-operator UI surface.
 - **Superseded rejection (verbatim quoted in Context)**:
   [`docs/ai-integration/malcolm-ai-integration.md:510`](../ai-integration/malcolm-ai-integration.md).
 - **Dangling citation this ADR resolves**:
-  [`api/project/ai/mcp/run_servers.py:73`](../../api/project/ai/mcp/run_servers.py)
+  [`api/project/ai/mcp/run_servers.py:82`](../../api/project/ai/mcp/run_servers.py)
   — the comment "Service MCPs (Arkime, OpenSearch, NetBox) are external —
   see docs/adr/007" referenced this ADR before it existed.
 - **Iteration spec**:

@@ -1,7 +1,26 @@
 # MCP tool-loading failure — investigation findings
 
+> # 🛑 SUPERSEDED — DO NOT ACT ON THIS DOCUMENT
+>
+> **Every headline conclusion below has been fixed.** This is retained only as
+> a record of how the defect was diagnosed. Do not use it to decide what to do.
+>
+> | This document says | Reality since 2026-07-20 |
+> |---|---|
+> | "Nothing ever starts the MCP servers" (§2, §3) | **Fixed in `dfc99b98`.** The api container launches `python -m project.ai.mcp.run_servers` in the background before gunicorn, logging to `/tmp/mcp_servers.log`. See `docker-compose.override.yml:16`. |
+> | The launcher is broken — `SERVERS` registry paths never resolve (§4) | **Fixed in `f8c5a26a`.** The registry is now package-relative via `__package__`, so it resolves under either import root. See `run_servers.py:79-82`. |
+> | `_tool_executor` is a sync `def` and cannot drive async tools (§5) | **Fixed in `ecbddbef` + `581ac14f`.** `_tool_executor` is `async def` (`agent/graph.py:321`) and dispatches with `await bound.ainvoke(...)` (`:551`); all five `routes.py` callsites now use `graph.ainvoke`. |
+> | §6 "Recommended fix (**not applied**)" | **BOTH parts have been applied** — see the commits above. |
+> | MCP tool count degrades to 0 | The registry now loads **14 MCP tools** (9 from `malcolm_server.py`, 5 from `malcolm_api_server.py`), for **34 total**. |
+>
+> A further schema defect found in the same pass — `compose_injected_schema`
+> assumed Pydantic, but MCP tools carry a JSON Schema dict — was fixed in
+> `7d7f7ba2`.
+>
+> For current operational guidance see [`DEV_STACK.md`](./DEV_STACK.md).
+
 **Date:** 2026-07-19 (investigation) · **Base:** `langchain-poc @ 22dc3e28` · **Branch:** `mcp-investigation`
-**Status:** INVESTIGATION ONLY — no fix applied, no container restarted, no `api/project/**` file modified.
+**Status:** ~~INVESTIGATION ONLY — no fix applied~~ → **SUPERSEDED; all findings fixed 2026-07-20.** Historical record only.
 
 ---
 

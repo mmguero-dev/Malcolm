@@ -354,14 +354,30 @@ every telemetry test injects a fake OpenSearch client, so the real credential pa
 - **LIVE-5 PARTIAL, honestly reported** — panel aggregations run against the live index: **POPULATE** =
   tool volume (`tool_name`), activity timeline (`event_type`), repeat queries (`query_hash`); **EMPTY** =
   HITL override (`user_decision`) and error stalls (both **legitimately** — no destructive decision and
-  zero errors occurred), and **`model_id` / `duration_ms` / `tier_hit`**. ⚠️ **Root cause of the last
-  group, and it is NOT an M3 defect:** every `/ask` on this stack resolved through the **deterministic
-  fast-path router** (`opensearch_dashboards:open`, `model_used: ""`), which never invokes the LLM or the
-  grounding `@tool`s — three different query shapes were tried, including an open-ended one. So those
-  columns are correctly `null` (the standing rule: an unmeasured value is null, never a sentinel).
-  **Consequence to know: "latency by model" and the tier panels stay sparse until agent-path traffic
-  exists.** The D1 `tier_hit` data path therefore remains **live-unproven** — built and hermetically
-  tested, but not yet exercised end-to-end.
+  zero errors occurred), and **`model_id` / `duration_ms` / `tier_hit`**.
+  🛑 **CORRECTED 2026-07-20 — THE ROOT CAUSE RECORDED HERE WAS WRONG.** This bullet originally
+  attributed the null `tier_hit` to the deterministic **fast-path router** (below). That attribution
+  is **incorrect for `tier_hit`**. The actual cause was **sync tool dispatch**: `_tool_executor` was
+  a sync `def` while all 19 `@tool`s are `async def`, so the executor could not execute **any** tool
+  — `tier_hit` was **structurally** unpopulatable, and would have stayed null even on a query that
+  *did* reach the agent path. Two further defects compounded it (`ToolManifest.resolve()` had zero
+  callers, so every LLM-emitted tool name missed the audited registry; and the sync `build_all_tools`
+  silently degraded the registry 34→20 inside the event loop). **Fixed and live-verified 2026-07-20**
+  by `prop-langgraph-0513/M4-I1` — `ecbddbef` + `581ac14f`. Measured through the real registry with
+  real grounding retrieval:
+  `{"outcome":"success","node_name":"tool_executor","tier_hit":"1","duration_ms":1037}` (3 results,
+  hybrid retrieval). **The D1 `tier_hit` data path is now LIVE-PROVEN end-to-end, and the OQ-007
+  runtime mirror is CLOSED.** See `phase-3-runbook.md`'s superseded addendum for the full diagnosis.
+  ~~⚠️ **Root cause of the last group, and it is NOT an M3 defect:**~~ **(retained, and still valid
+  for `model_id` / `duration_ms` only):** every `/ask` on this stack resolved through the
+  **deterministic fast-path router** (`opensearch_dashboards:open`, `model_used: ""`), which never
+  invokes the LLM — three different query shapes were tried, including an open-ended one. So those
+  two columns were correctly `null` (the standing rule: an unmeasured value is null, never a sentinel).
+  The original text also credited the fast path with never invoking the grounding `@tool`s; that was
+  true but **not the operative reason** `tier_hit` was null — no path could invoke them.
+  **Consequence to know: "latency by model" stays sparse until agent-path traffic exists**, and the
+  tier panels fill as that traffic accumulates. Neither the M3 telemetry code nor D1 was ever at
+  fault. **Not re-verified:** a browser render of the tier panels against populated data.
 - **⭐ CLOSED LOOP PROVEN LIVE** — the `telemetry:query_history` tool (M3-I2-04) against real drained
   rows: `"show me dns queries"` → `seen_count: 8`, real `last_seen`, `status: ok`; an unseen query →
   `seen_count: 0`, `last_seen: null`, clean (not an error). The tool reused `hash_query`, so its search
@@ -373,8 +389,10 @@ every telemetry test injects a fake OpenSearch client, so the real credential pa
   `malcolm-ai-grounding` **6546**, `malcolm_ai_telemetry-000001` live, checkpoints + traces rebuilt.
 
 **Deferred (not blocking):** the aged ISM rollover→delete walk on a smoke prefix (LIVE-4 steps 2–3);
-a browser render of both dashboards (aggregations verified programmatically instead); exercising the
-agent path so `tier_hit`/`model_id`/`route_confidence` populate.
+a browser render of both dashboards (aggregations verified programmatically instead); ~~exercising the
+agent path so `tier_hit`/`model_id`/`route_confidence` populate~~ — **`tier_hit` is DONE (live-verified
+2026-07-20, see the corrected LIVE-5 bullet above); `model_id`/`route_confidence` remain deferred**,
+pending routine agent-path (non-fast-path) `/ask` traffic.
 
 ## ✅ ITERATION 2 + MILESTONE M3 CLOSE — build+hermetic complete (2026-07-17, integration tip `2b9a4a9e`)
 
@@ -385,8 +403,20 @@ independently on the merged tip, full-production-pinned venv, skip 18). Net-new 
 02:26 + 03:12 + 04:34 + 05:15 = ~106** (plus the 145 from M3-I1). The 1 xfail is M3-I2-01's disclosed
 nested-redaction hole; the 18 skips are pre-existing live-cluster/LLM/MCP gates, none introduced by M3.
 
-**⚠️ NOT DONE — Phase 3 (live verification on rlyeh):** everything above is **hermetic**. The genuinely-live
-half is documented in `phase-3-runbook.md` and DEFERRED: real `bootstrap.main()` registering
+**~~⚠️ NOT DONE — Phase 3 (live verification on rlyeh)~~ — ✅ SUPERSEDED: PHASE 3 IS DONE.**
+> **Reading order note (added 2026-07-20).** This section was written at the **hermetic close**
+> (2026-07-17, tip `2b9a4a9e`) and is **chronologically earlier** than the "✅ PHASE 3 — LIVE
+> VERIFICATION ON RLYEH, DONE" section above it, which was appended later the same day at
+> `355e6cf9`. The two appeared to contradict each other. **The section above is authoritative:
+> Phase 3 ran, in full, via a complete teardown + rebuild, and caught the `b3df022b` credential
+> defect.** The prerequisite named below (a dashboards-helper image rebuild) **was performed** —
+> as a targeted `build dashboards-helper`. The paragraph is retained unedited below as the
+> point-in-time record of what was outstanding *before* Phase 3 ran; **every item in it has since
+> been executed** except the explicitly-deferred ones listed in the "Deferred (not blocking)"
+> bullet above. Do not read it as open work.
+
+The genuinely-live
+half is documented in `phase-3-runbook.md` and was, at the time of writing, DEFERRED: real `bootstrap.main()` registering
 template+alias+ISM on live OpenSearch; a real drain writing a doc a live `dynamic:strict` index **accepts**;
 **both bundles actually landing** (import via `shared-object-creation.sh` then GET the saved objects back —
 the `.updated_at` gate silently skips, so exit-0 is not evidence); the ISM rollover→delete transition;
@@ -394,8 +424,12 @@ dashboards rendering. **Prerequisite: a dashboards-helper image rebuild** (bundl
 `Dockerfiles/dashboards-helper.Dockerfile:56`). On this fork Phase 3 has caught a real defect **every** time
 — see [[feedback_hermetic_test_blind_spots]]; a green hermetic suite is not evidence the live path works.
 
-**Also NOT DONE:** the whole M3 branch is **unpushed and not fast-forwarded** onto `langchain-poc` (awaits
-operator Phase-5 ff + the 3-host sync per [[reference_git_sync_topology]]).
+**~~Also NOT DONE:~~ ✅ DONE (2026-07-20 verification):** ~~the whole M3 branch is **unpushed and not
+fast-forwarded** onto `langchain-poc`~~ — the M3 work **is** fast-forwarded onto `langchain-poc`.
+Verified 2026-07-20 by `git merge-base --is-ancestor`: `2b9a4a9e` (hermetic close), `355e6cf9`
+(Phase-3 tip), `b3df022b` (the credential fix) and `bc7d68ce` (initiative close) are **all ancestors
+of `langchain-poc` HEAD**. Operator Phase-5 ff + the 3-host sync per
+[[reference_git_sync_topology]] were completed.
 
 **Follow-ups still owed (non-blocking, from M3-I1):** `AI_BRANCH_OVERVIEW.md:339-352` index-family count
 (now genuinely stale — telemetry is a 4th family AND ships dashboards+ISM); post-`/confirm`-resume telemetry

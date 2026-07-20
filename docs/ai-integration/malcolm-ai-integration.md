@@ -1,5 +1,18 @@
 # Malcolm AI Integration: Refined Research — March 2026
 
+> ## ⚠️ This is a March-2026 research document, not an as-built description
+>
+> Substantial parts of it were overtaken by the LangGraph migration (ADR-007,
+> **Implemented** 2026-06-10). Corrections are marked inline where they matter
+> most, but treat unmarked architecture claims here as *proposed*, not shipped.
+>
+> - **What is actually built:** [`AI_BRANCH_OVERVIEW.md`](./AI_BRANCH_OVERVIEW.md)
+> - **How to run and test it:** [`DEV_STACK.md`](./DEV_STACK.md)
+>
+> Do **not** `docker compose up` this stack on a workstation. The 29-container
+> stack OOM'd and took a 62 GiB host down on 2026-07-07; it runs on rlyeh and
+> is reached over an ssh tunnel. `DEV_STACK.md` explains how.
+
 ## What this document adds over the prior two reports
 
 Both the CLA and OAI reports converge on the right structural insight: Malcolm's architecture is already wired for AI augmentation, the MCP-server-per-service pattern is the correct integration layer, and the LLM should plan and translate while Malcolm's deterministic engines execute. That framing is sound. This document does not revisit it.
@@ -451,26 +464,25 @@ For workflows, the analyst can type natural language that matches a workflow tri
 
 ### Path 2: MCP agent interface
 
-For AI agents (Claude Desktop, Cursor, custom agents) that connect to Malcolm as a tool provider. The Malcolm MCP server exposes 12 high-value tools:
+For AI agents (Claude Desktop, Cursor, custom agents) that connect to Malcolm as a tool provider. The `malcolm` MCP server (`api/project/ai/mcp/malcolm_server.py`) exposes **9** tools:
 
 | Tool | Purpose |
 |------|---------|
 | `ask` | Natural language → tool selection |
-| `workflow` | Multi-step investigation via agent loop |
+| `workflow` | Multi-step investigation via the graph |
 | `explain_field` | Field documentation with cross-refs |
 | `search_fields` | RAG search over field docs |
-| `generate_rule` | LLM-powered Suricata rule generation |
-| `generate_zeek_script` | LLM-powered Zeek script generation |
-| `create_investigation` | Start an investigation |
-| `add_investigation_step` | Record a step |
-| `add_investigation_entity` | Track an entity (IP, hash, etc.) |
-| `set_investigation_verdict` | Close an investigation |
+| `list_dashboards` | Enumerate available dashboards |
+| `get_dashboard_profile` | Dashboard metadata + pivot profile |
+| `pivot` | Cross-surface pivot (surface → surface) |
 | `list_investigations` | Find investigations |
-| `export_investigation` | Export as markdown/JSON |
+| `get_investigation` | Fetch one investigation |
 
-For agents that need raw data access, the service MCPs (Arkime, OpenSearch, Malcolm API, NetBox) are available as opt-in connections with 3-5 tools each.
+> **Corrected 2026-07-20.** This table previously listed 12 tools, **seven of which have never existed** in the server (`generate_rule`, `generate_zeek_script`, `create_investigation`, `add_investigation_step`, `add_investigation_entity`, `set_investigation_verdict`, `export_investigation`), while omitting four that do. The list above is enumerated from the `@mcp.tool()` decorators in `malcolm_server.py`.
 
-The MCP interface does NOT require the Flask API to be running. MCP servers start independently via `run_servers.py`.
+A second in-tree server, `malcolm-api` (`mcp/malcolm_api_server.py`), exposes **5** raw-data tools: `malcolm_list_fields`, `malcolm_aggregate`, `malcolm_ingest_health`, `malcolm_document`, `malcolm_version`. These two — 9 + 5 = **14 MCP tools** — are the only servers `run_servers.py` starts (`SERVERS` registry, `run_servers.py:79-82`). Service MCPs for Arkime, OpenSearch and NetBox are **external**, not shipped here; see the comment at `run_servers.py:82` and ADR-007. Those services are instead reached by the direct-HTTP `@tool`s in `agent/tools.py`.
+
+The MCP interface does NOT require the Flask API to be running, and the servers can be launched standalone via `run_servers.py`. Note, however, that since `dfc99b98` the **api container already starts them** on ports 8085/8088 — see [`DEV_STACK.md`](./DEV_STACK.md) before launching them by hand, or you will double-start.
 
 ### Path 3: REST API for external tooling
 
@@ -507,9 +519,10 @@ External agents can also BUILD workflows: connect via MCP, use the raw tools to 
 
 ### Key architectural decisions
 
-> **Status (2026-05-13)**: this rejection is being **reversed** by `prop-langgraph-0513` (`docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`) and ADR-007 (`docs/adr/007-langgraph-orchestrator.md`). The reasoning here is preserved for historical context and as the seed of the R-override risk; see the new proposal's Risks section for how that risk is mitigated.
+> **Status (settled 2026-06-10)**: the rejection below **was reversed**. `prop-langgraph-0513` (`docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`) proposed the reversal on 2026-05-13; ADR-007 (`docs/adr/007-langgraph-orchestrator.md`) ratified it and is now status **Implemented** — the migration landed across M1 + M2 + M3 and cleared its acceptance gate on 2026-06-10. This is no longer an open question. The reasoning below is preserved **only** as historical context and as the seed of the R-override risk; see the proposal's Risks section for the mitigation.
 
-- **LangChain/LangGraph rejected.** Tested live — phi4 doesn't support Ollama's native tool-calling API, and llama3.1:8b can't chain multi-step reliably. The hand-rolled agent loop uses `any-llm` + `response_format=Pydantic` for structured output, which works with all models.
+- ~~**LangChain/LangGraph rejected.** Tested live — phi4 doesn't support Ollama's native tool-calling API, and llama3.1:8b can't chain multi-step reliably. The hand-rolled agent loop uses `any-llm` + `response_format=Pydantic` for structured output, which works with all models.~~
+  > **⚠️ Every clause of the struck line above is now false.** LangGraph is the substrate: the agent is a `StateGraph` (`api/project/ai/agent/graph.py`) with an `OpenSearchSaver` checkpointer. The hand-rolled loop was **deleted** at M3-I1-06. LLM calls go through first-party LangChain providers — `langchain_ollama`, `langchain_anthropic`, `langchain_openai` — dispatched in `api/project/ai/config/models/factory.py:40,48,62`; `any-llm` survives only as the legacy `llm/client.py` airgap-fallback library, not as the agent's LLM path and not as a gateway container. The default model is now `phi4-q4_K_M` (Phi-4 14B), which does tool-call reliably. See ADR-007 and [`AI_BRANCH_OVERVIEW.md`](./AI_BRANCH_OVERVIEW.md) for the post-migration architecture.
 - **Service MCPs are API bridges, not AI.** No LLM involvement. They translate MCP tool calls to REST API calls against Arkime, OpenSearch, etc.
 - **Malcolm MCP is the AI orchestrator.** It's the only MCP server that calls the LLM. External agents connect here for AI-assisted operations.
 - **The agent loop hand-holds small models.** Workflow steps constrain available tools and provide explicit instructions. The LLM decides one step at a time, not the entire plan. If a 8B model works correctly, a larger model will work even better.

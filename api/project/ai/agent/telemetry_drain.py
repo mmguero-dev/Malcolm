@@ -7,10 +7,20 @@ Projects the in-memory ``state.audit_trail`` — a list of frozen
 in a single batched async pass at graph end.
 
 This is **option (b)** named in ``agent/middleware/audit.py``'s module
-docstring. That wrapper is sync (``ToolNode`` calls ``.invoke()``), so it
-cannot await an OpenSearch write and DEFERS it, appending the AuditEntry to
-state in memory only. This module is the sanctioned follow-up: one async
-pass, off the tool hot path, over the accumulated trail.
+docstring. That wrapper DEFERS the OpenSearch write on **both** of its call
+surfaces, appending the AuditEntry to state in memory only — so the write
+still needs a home, and this module is it: one async pass, off the tool hot
+path, over the accumulated trail.
+
+(Option (a) — the async twin ``StructuredTool(coroutine=_awrapped)`` — has
+since landed at ``prop-langgraph-0513/M4-I1-02``. The two are complementary,
+not alternatives: option (a) is what makes the async-only ``@tool``s runnable
+at all, but it still does not itself write to OpenSearch. See the "Option (a)
+landed" / "Option (b) landed" sections of ``middleware/audit.py``.)
+
+Note this graph dispatches tools through the hand-rolled ``_tool_executor``
+(``agent/graph.py:321``), **not** LangGraph's prebuilt ``ToolNode`` — see the
+"Why hand-rolled (not prebuilt ``ToolNode``)" note at ``graph.py:370``.
 
 Shape
 -----
@@ -72,32 +82,43 @@ a drain that never sends a field. ``test_telemetry_drain.py`` pins the
 producer side: :data:`DRAIN_COLUMNS` is a second, independent enumeration of
 the contract, checked bidirectionally against the template.
 
-⚠️ WIRING STATUS: THIS MODULE HAS NO CALLER YET
-------------------------------------------------
+WIRING STATUS: WIRED
+--------------------
 
-M3-I1-03's file ownership is this module + ``middleware/audit.py`` + tests. The
-callsite lives in ``project/ai/routes.py``, which **no issue in iteration
-M3-I1 owns** — so the drain ships as a complete, tested seam that nothing
-invokes. That is the same "dead code" shape this module refuses to model
-itself on, and it is called out here rather than papered over.
+This module **is** called. It is not a dangling seam.
 
-Wiring it is one call at each ``graph.invoke(...)`` site, after the final
-snapshot::
+The caller is :func:`project.ai.routes._drain_telemetry`
+(``routes.py:146``), which wraps this module's :func:`drain_audit_trail`
+with three things this module deliberately does not own: the
+``AI_AUDIT_ENABLED`` gate, the ``query_hash`` derivation, and a
+swallow-everything try/except so telemetry can never fail the request.
+It runs at each of the three graph-driving endpoints, after the graph run
+and off the response's critical path:
 
-    from .agent.telemetry_drain import DrainContext, drain_audit_trail
+===============  ==========================  ==================
+``routes.py``    Endpoint                    Route handler
+===============  ==========================  ==================
+``:400``         ``POST /ask``               ``ask_route``      (``:239``)
+``:739``         ``POST /workflow``          ``workflow_route`` (``:619``)
+``:1081``        ``POST /execute``           ``execute_route``  (``:891``)
+===============  ==========================  ==================
 
-    snapshot = graph.get_state(config)
-    await drain_audit_trail(
-        snapshot.values.get("audit_trail", []),
-        DrainContext(
-            model_id=model_used,
-            surface=surface,
-            trace_id=getattr(handler, "last_trace_id", None),
-        ),
-    )
+The graph itself is driven with ``graph.ainvoke(...)`` — the M4-I1-04
+conversion away from the sync ``graph.invoke(...)``, required because every
+``@tool`` in ``agent/tools.py`` is ``async def``. ``_drain_telemetry`` is a
+sync function and bridges into the loop through ``routes.py:_run_async``
+(``:94``), the same helper the ``ainvoke`` callsites use.
 
-(``last_trace_id`` is the ``traceId`` join key — ``agent/tracing.py``'s
-``LangGraphSpanCallbackHandler`` holds the hex id of the invocation's spans.)
+The ``traceId`` join key is read by ``routes.py:_last_trace_id`` (``:122``)
+off ``agent/tracing.py``'s ``LangGraphSpanCallbackHandler``, which holds the
+hex id of the invocation's spans, and is threaded onto the
+:class:`DrainContext` so telemetry rows join back to ``malcolm_ai_traces-*``.
+
+(Historical: M3-I1-03's file ownership was this module + ``middleware/audit.py``
++ tests, and no issue in that iteration owned the ``routes.py`` callsite — so
+the drain did originally ship with no caller, and a banner here said so.
+**Issue M3-I1-06 closed that gap**; the banner was stale from that point until
+it was corrected here.)
 
 Anchors
 -------

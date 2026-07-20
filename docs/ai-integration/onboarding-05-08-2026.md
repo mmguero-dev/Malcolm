@@ -1,5 +1,33 @@
 # Malcolm AI Integration — Onboarding & State Audit (2026-05-08)
 
+> # 🛑 SUPERSEDED IN WHOLE — HISTORICAL SNAPSHOT, NOT AN ONBOARDING GUIDE
+>
+> **Do not onboard from this document.** It is an accurate snapshot of
+> **2026-05-08** and is preserved for that reason, but the architecture it
+> describes was replaced by the LangGraph migration (M1–M3, landed 2026-06-10;
+> ADR-007) and by fixes through 2026-07-20. A narrower banner used to sit at
+> the top of Part 2 covering only §2.3 and §2.7; **that was far too narrow** —
+> the staleness is document-wide, in both Part 1 and Part 2.
+>
+> **Start here instead:** [`AI_BRANCH_OVERVIEW.md`](./AI_BRANCH_OVERVIEW.md)
+> (current architecture) and [`DEV_STACK.md`](./DEV_STACK.md) (how to actually
+> run and test it).
+>
+> Two specific traps in the text below:
+>
+> **1. "Suggested first reads" sends you to three files that no longer exist.**
+> `agent/loop.py`, `llm/safety.py`, and `agent/models.py` were all **deleted**
+> at M3-I1-06. The request flow now lives in `agent/graph.py` (the `StateGraph`)
+> and `agent/safety.py`.
+>
+> **2. Six audit findings are INVERTED** — reported as broken/missing/rejected,
+> but since implemented. Anything below described as rejected, deferred,
+> hand-rolled, or not-present should be re-checked against the current tree
+> before you believe it. In particular: LangChain/LangGraph was **not**
+> rejected — it is the substrate; the hand-rolled loop is gone; the default
+> model is `phi4-q4_K_M`, not `llama3.2:3b`; and there are **43** model cards,
+> not "20+".
+
 This document is two things stitched together:
 
 1. **Onboarding** — what was added to this fork, where it lives, how to read it.
@@ -72,7 +100,7 @@ Both live in `docs/ai-integration/` (and `malcolm-ai-integration.md` is also dup
 
 Compiled from four parallel deep-read passes over the codebase (MCP/agent/LLM, config/RAG/enrichment, widget/routes/deploy, roadmap-vs-reality). Citations are `file:line`.
 
-> **Update (2026-05-13)**: This audit captured the project state as of 2026-05-08. Several of the rejection-and-deferral claims in §2.3 and §2.7 (specifically: "LangChain explicitly rejected", "LangGraph orchestrator ❌→ rejected and replaced with hand-rolled loop") are being **reversed** by proposal `prop-langgraph-0513` (`docs/ai-integration/proposals/langgraph-migration-05-13-2026.md`) and ADR-007. The audit body below is preserved unedited as a snapshot; the reversal is recorded here for readers who arrive at the audit via search and need to know the current direction.
+> **Update (2026-05-13, widened 2026-07-20)**: This audit captured the project state as of 2026-05-08. The 2026-05-13 note here originally scoped the staleness to §2.3 and §2.7 ("LangChain explicitly rejected", "LangGraph orchestrator ❌→ rejected and replaced with hand-rolled loop") and described the reversal as in progress. **Both of those framings were too narrow.** The reversal *completed* — proposal `prop-langgraph-0513` and ADR-007 (status: **Implemented**, 2026-06-10) — and the staleness extends across the whole document, Part 1 included. **See the document-wide SUPERSEDED banner at the top of this file before reading any finding below.** The audit body is preserved unedited as a historical snapshot.
 
 ### 2.1 At-a-glance scorecard
 

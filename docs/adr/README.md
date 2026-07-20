@@ -40,7 +40,7 @@ slug. Example: `007-langgraph-orchestrator.md`.
 ## Numbering note
 
 **This fork's ADR series starts at 007.** That is not a mistake. The
-existing citation at `api/project/ai/mcp/run_servers.py:73` ("Service MCPs
+existing citation at `api/project/ai/mcp/run_servers.py:82` ("Service MCPs
 (Arkime, OpenSearch, NetBox) are external — see docs/adr/007") locked in the
 number 007 for the LangGraph orchestrator decision before this directory
 existed. Creating ADR-007 first satisfies that dangling citation.
@@ -58,6 +58,12 @@ ADRs move through the following statuses (MADR §"Status"):
 
 - **Proposed** — drafted, under review, not yet binding.
 - **Accepted** — ratified; the decision is in force.
+- **Implemented** — accepted *and* the implementing work has landed and
+  cleared its acceptance gate. A local addition to the MADR set (MADR does not
+  define it), kept because the distinction is load-bearing on this fork: an
+  ADR can be in force long before the code exists. An ADR at this status
+  carries both a `Date (Accepted)` and a `Date (Implemented)` line, the latter
+  naming the milestone or gate that closed it.
 - **Deprecated** — no longer recommended, but historical record kept; usually
   paired with a newer ADR that supersedes it.
 - **Superseded by ADR-NNN** — explicitly replaced; the superseding ADR carries
@@ -71,7 +77,7 @@ flips).
 
 | ADR | Title | Status | Date | Decider(s) |
 |---|---|---|---|---|
-| [007](./007-langgraph-orchestrator.md) | LangGraph as the AI agent orchestrator | Accepted | 2026-06-05 | rcooley |
+| [007](./007-langgraph-orchestrator.md) | LangGraph as the AI agent orchestrator | Implemented | 2026-06-05 | rcooley |
 | [008](./008-ai-benchmark-index-topology.md) | AI benchmark results go to a dedicated OpenSearch index family | Accepted | 2026-07-14 | rcooley |
 
 (ADRs 001–006 reserved; see "Numbering note" above.)

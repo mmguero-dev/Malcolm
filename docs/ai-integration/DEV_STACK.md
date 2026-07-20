@@ -164,31 +164,154 @@ is present. Note Malcolm never runs Kibana (in ES mode the operator points
 Elastic APM expects a different schema entirely — so the UI story there would be
 a data view over `malcolm_ai_traces-*`, not a waterfall.
 
+## Running the tests
+
+**You cannot run the test suite in the api container.** `pytest` is not in
+`api/requirements.txt`, and there is no `requirements-dev.txt` anywhere in the
+repo. Verified live on rlyeh (2026-07-20):
+
+```
+$ docker exec 31smart_malcolm-api-1 python --version
+Python 3.14.5
+$ docker exec 31smart_malcolm-api-1 python -m pytest --version
+/usr/local/bin/python: No module named pytest
+```
+
+So the 61 `test_*.py` files under `api/project/ai/tests/` have **no shipped way
+to run**. This is the single biggest undocumented gap in the dev setup.
+
+### The working venv
+
+Use `.venv-phase3-fixes/` at the repo root:
+
+```bash
+cd /home/rcooley/_workspace/50.projects/31.SMART_malcolm
+.venv-phase3-fixes/bin/python -m pytest api/project/ai/tests/ -q
+```
+
+Current baseline (run 2026-07-20 on carcossa, ~45s):
+
+```
+1594 passed, 18 skipped, 1 xfailed
+```
+
+Treat any deviation as a regression.
+
+Two caveats about that venv, both load-bearing:
+
+- **It is local-only and will not exist on a fresh clone.** It is hidden via
+  `.git/info/exclude:8`, not a committed `.gitignore` — so it is invisible to
+  everyone else and is not reproducible from the repo. Recreating it on a new
+  machine is undocumented work.
+- **It is Python 3.12.2, while the api container is Python 3.14.5.** The suite
+  therefore does not run on the production interpreter. Version-sensitive
+  behaviour can pass here and fail in the container.
+
+### There is no CI for this work
+
+`.github/workflows/` exists and holds 30 workflows, but **none of them touch
+`api/project/ai`** — `grep -rl 'project/ai' .github/workflows/` returns nothing.
+They are upstream Malcolm's build/release pipelines. Nothing runs these tests
+automatically; nothing gates a merge on them. The baseline above is enforced by
+you, by hand, or not at all.
+
+## MCP servers start automatically — do not double-start them
+
+Since `dfc99b98` the **api container starts the MCP servers itself**, before
+gunicorn:
+
+```yaml
+# docker-compose.override.yml:15-17
+PYTHONPATH=/malcolm/api nohup python -m project.ai.mcp.run_servers
+  > /tmp/mcp_servers.log 2>&1 &
+gunicorn --bind 0:5000 --chdir /malcolm/api manage:app
+```
+
+Both servers run as threaded uvicorn apps **inside the api container** (by
+design — `mcp_client.py` defaults to `localhost:8085` / `localhost:8088`):
+
+| Server | Port | Tools |
+|---|---|---|
+| `malcolm` | 8085 | 9 |
+| `malcolm-api` | 8088 | 5 |
+
+Before that commit nothing had *ever* started them, so `build_all_tools()`
+silently degraded to 20 direct tools behind a graceful-degradation path. With
+them running the registry loads **34** tools (19 direct + `core:next_page` + 14
+MCP).
+
+Check them with:
+
+```bash
+ssh rlyeh 'docker exec 31smart_malcolm-api-1 cat /tmp/mcp_servers.log'
+ssh rlyeh 'docker exec 31smart_malcolm-api-1 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8085/mcp'
+```
+
+⚠️ **`api/project/ai/mcp/README.md` still reads as though launching is manual.**
+It predates this change. If you follow it inside a running api container you
+will start a second copy and collide on ports 8085/8088. Launch by hand only
+outside the container (e.g. for a Claude Desktop stdio client).
+
+## Config: `config/ai.env` has no committed example
+
+`docker-compose.override.yml:26` hard-requires `config/ai.env` via `env_file:`.
+Compose **fails to start** if it is absent — and there is no `config/ai.env.example`
+in the repo to copy from. The file is host-local and gitignored, so a fresh
+clone cannot bring the stack up without someone telling you what belongs in it.
+
+It no longer carries Langfuse keys (telemetry terminates in Malcolm's own
+OpenSearch — see the telemetry section above); it is kept as the seam for any
+operator secret that must stay out of the committed override. An empty file is
+enough to satisfy compose if you have no such secrets.
+
 ## Keeping rlyeh's checkout in sync
 
 `docker-compose.override.yml` bind-mounts `./api/project` into the api
 container, so **rlyeh's working tree is the deployed code**. Keep it level with
 carcossa.
 
-rlyeh has a `carcossa` git remote, but it is **dead** — there is no reverse ssh
-key from rlyeh back to carcossa, so `git fetch carcossa` on rlyeh fails. (Worse:
-a following `git merge --ff-only FETCH_HEAD` will happily report "Already up to
-date" off a *stale* FETCH_HEAD and silently do nothing. Don't trust it.)
+### Topology: a bare hub on each host
 
-Push from carcossa instead. Push to a *remote-tracking* ref rather than the
-branch — rlyeh has `langchain-poc` checked out, so a direct branch push is
-refused by `receive.denyCurrentBranch`:
+Each host has **two** paths: a working tree and a sibling **bare** repo that
+acts as its push target. Verified on both hosts 2026-07-20:
+
+| Host | Working tree | Remotes it has |
+|---|---|---|
+| carcossa | `~/_workspace/50.projects/31.SMART_malcolm` | `origin` → `~/_workspace/50.projects/31.SMART_malcolm.git` (local bare hub) · `rlyeh` → `rlyeh:_workspace/50.projects/31.SMART_malcolm.git` (rlyeh's bare hub) |
+| rlyeh | `~/_workspace/50.projects/31.SMART_malcolm` | `rlyeh` → `/home/rcooley/_workspace/50.projects/31.SMART_malcolm.git` (its own local bare hub) · `origin` → `git@github.inl.gov:SMART/malcolm.git` · `carcossa` → **dead, see below** |
+
+**Direction is one-way: carcossa can reach rlyeh; rlyeh cannot reach carcossa.**
+rlyeh's `carcossa` remote is a leftover and is **dead** — there is no reverse
+ssh key, so `git fetch carcossa` on rlyeh fails. (Worse: a following
+`git merge --ff-only FETCH_HEAD` will happily report "Already up to date" off a
+*stale* FETCH_HEAD and silently do nothing. Don't trust it. Push from carcossa;
+never try to pull from rlyeh.)
+
+### The sync
+
+Because the push target is a **bare** repo, there is no
+`receive.denyCurrentBranch` problem and no remote-tracking-ref trick needed —
+push the branch by name:
 
 ```bash
-# on carcossa
-git push rcooley@rlyeh:_workspace/50.projects/31.SMART_malcolm \
-  langchain-poc:refs/remotes/carcossa/langchain-poc
+# on carcossa — push to rlyeh's bare hub
+git push rlyeh langchain-poc
 
-# on rlyeh
+# on rlyeh — update the working tree from its own local bare hub
 cd /home/rcooley/_workspace/50.projects/31.SMART_malcolm
-git merge --ff-only carcossa/langchain-poc
-git status --short           # expect only: ?? demo/  ?? planning/
+git fetch rlyeh
+git reset --hard rlyeh/langchain-poc
 ```
+
+`reset --hard` rather than `merge --ff-only` is deliberate: rlyeh's working tree
+is frequently dirty with **superseded committed copies** of files, which can
+block a fast-forward. Verify the tree against history before you reset if you
+are unsure anything there is unique — but in normal operation rlyeh is a
+deployment target, not a place you author from, so nothing on it is precious.
+
+> An earlier revision of this section documented pushing to rlyeh's **working
+> tree** with a `refs/remotes/carcossa/...` ref to dodge `denyCurrentBranch`.
+> That describes a topology that no longer exists. Use the bare-hub flow above.
 
 `demo/` and `planning/` at rlyeh's repo root are **stale pre-reorg leftovers**
 (superseded by the `docs/ai-integration/` relocation in `c2743b1b`). They are

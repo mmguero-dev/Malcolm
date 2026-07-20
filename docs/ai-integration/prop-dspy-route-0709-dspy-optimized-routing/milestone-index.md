@@ -16,6 +16,12 @@ Master status dashboard for the DSPy-optimized-routing + CI-gated-eval-harness i
 
 `not-started` → `in-progress` → `cycles-defined` → `reviews-complete` → `ready` (or `ready-with-override`)
 
+> ⚠️ **This lifecycle describes PLANNING maturity, not execution.** `ready` is its **terminal**
+> state and means "planned and reviewed, cleared to execute" — it does **not** mean "not started."
+> The `Status` column in the Milestones table below is therefore frozen at `ready` even for work
+> that has shipped. **For execution status, read the "Execution progress" block immediately after
+> the table.** (Same convention as the sibling `prop-grounding-0709` tree.)
+
 ## Milestones
 
 | ID | Name | Goal | Dependencies | Status | Folder |
@@ -26,6 +32,37 @@ Master status dashboard for the DSPy-optimized-routing + CI-gated-eval-harness i
 | M4 | stretch | (Optional) runtime DSPy `safety_dspy` feature-flagged branch behind `_invoke_with_fallback_chain` preserving the `AgentState` contract + `dspy.Refine`/`dspy.BestOfN` graded-reward constraint enforcement, OR a documented decision not to pursue Mode B. (P7, stretch) | M3 | ready | [M4-stretch/](M4-stretch/) |
 
 **Total**: ~12–16d core aggregate effort across M1–M3 (P1–P6). M4 (P7) is an optional stretch milestone, unestimated in the proposal's core effort table and droppable in full.
+
+> **Execution progress (updated 2026-07-20; `langchain-poc`).** The `Status` column above is the
+> **planning** status (terminal `ready`) — see the lifecycle warning. Actual execution:
+>
+> | Milestone | Iteration | Execution status |
+> |---|---|---|
+> | **M1 measure** | **M1-I1** (eval corpus + scoring) | ✅ **DONE**, live-calibrated |
+> | **M1 measure** | **M1-I2** (CI floor gate + adversarial) | ✅ **DONE**, live-calibrated, **gate PASSES live** |
+> | **M1 measure** | **M1-I3** (hardening + telemetry) | ⬜ not started |
+> | M2 tune | I1–I3 | ⬜ not started |
+> | M3 optimize-ship | I1–I3 | ⬜ not started |
+> | M4 stretch | I1 | ⬜ not started (optional) |
+>
+> **⭐ NEXT STEP: `M1-I3` (hardening + telemetry) or `M2` (tune).** Operator's choice — M1-I3 is
+> not a prerequisite for M2. **Note that M1-I3-03 (the async-`StructuredTool` guard spike) is now
+> obsolete and should be dropped or rewritten before M1-I3 is picked up** — see the F3 closure note
+> in `M1-measure/iteration-3-hardening-and-telemetry.md`.
+>
+> **What M1-I1 + M1-I2 shipped:** the `route_score` metric (which also unblocked the sibling
+> `prop-grounding-0709`'s M2-I2), the eval runner, the calibrated **FLOOR 0.87** (`route_score`) and
+> **FLOOR 0.73** (`param_score`), both-sided budgets, and a pytest-free `merge_gate`. The full
+> lifecycle was proven end-to-end: **NOT MEASURED → calibrate → PASS**. Live baseline: 205 records ×
+> 3 runs = 615 invocations, `n_errors=0`, `route_score` **0.90**, `param_score` **0.7545**.
+>
+> **⚠️ Two facts recorded 2026-07-20 that a reader of this file must not miss:**
+> 1. **FLOOR 0.87 / `route_score` is NOT invalidated** by the 2026-07-20 async-dispatch fix, nor by
+>    the tool-registry growth from 20 → 34 tools. See "Registry growth does not reach the eval path"
+>    below for the mechanism and its verified anchors.
+> 2. **The `param_score` 0.7545 signal — the stated motivation for M2 — is under an open question.**
+>    It may be **partly a scoring artifact**, not a real model weakness. See **OQ-006** below.
+>    *Do not treat "param content is where the headroom is" as settled until OQ-006 is decided.*
 
 **sizing-rationale (M4):** M4 wraps a single proposal phase (P7) and is an explicitly-optional stretch that may resolve to "documented decision not to pursue Mode B" rather than code. It is kept as a distinct milestone (not folded into M3) because it is gated behind full P1–P6 completion, carries the Mode-B runtime-DSPy supply-chain risk that Mode A was chosen to avoid, and may be dropped entirely — bundling it into M3 would blur M3's clean "ship the baked artifact, keep runtime pure" acceptance boundary. Milestone count (4) sits inside the §1 target of 3–8 milestones per initiative.
 
@@ -170,6 +207,20 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
   - **Signal for M2/M3:** `param_score` (0.75) trails `route_score` (0.90) markedly — the model picks
     the right *tool* far more reliably than it fills the right *params*. **Param content is where the
     optimization headroom is.**
+    - **⚠️ QUALIFIED 2026-07-20 — see [OQ-006](open-questions/OQ-006-param-score-dict-vs-list-scoring-artifact.md).**
+      This signal — **the stated motivation for M2** — **may be partly a scoring artifact rather than
+      a model weakness.** `scorer.py:177-180` returns **`0.0`** when `expected` is a dict and `actual`
+      is not. All **95** `core.jsonl` records carrying `expected_params.filters` encode it as a
+      **dict**, but the model's *routine* live shape is a **LIST**
+      (`[{"field": ..., "value": ...}]`) — a shape **production normalizes and treats as CORRECT**
+      (`field_mappings.py:106-146`, shapes observed live on rlyeh 2026-07-20). The eval path
+      **never** normalizes: it scores the raw pre-normalization `ToolSelection` off the graph stash.
+      So `param_score` is a **lower bound** by an **unmeasured** margin. **The magnitude is NOT
+      established** — nobody has counted how often the list form was emitted across the 615
+      invocations — and even fully corrected, `param_score` might still trail `route_score`.
+      **Nothing has been changed**: `param_score` is frozen (`scorer.py:207`) and any change is a
+      **supersession decision** that would force a **FLOOR 0.73 recalibration**. **Treat the M2
+      headroom figure as provisional until OQ-006 is decided.**
   - **⭐ The gate's three-way contract is proven live:** with the relay up, a healthy model available,
     and artifacts still provisional, `merge_gate` returned **exit 2 / NOT MEASURED** and explicitly
     warned against hunting a prompt regression. It refuses to claim a pass it did not measure.
@@ -179,7 +230,14 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
     catch it because they inject the sha at the `build_baseline` seam. Both `_git_sha()` copies now
     read `MALCOLM_EVAL_GIT_SHA` and the CLI warns when it lands empty. Direct analogue of the sibling
     initiative's `cosine→cosinesimil` Phase-3 catch.
-  - **Remaining:** re-run the baseline with `MALCOLM_EVAL_GIT_SHA` set (the current artifact is
+  - ~~**Remaining:**~~ **✅ ALL OF THIS "Remaining" IS DONE (verified 2026-07-20).** The baseline was
+    re-run with `MALCOLM_EVAL_GIT_SHA` set and **committed** (`git_sha 517402b0`, route 0.8976 →
+    **FLOOR 0.87**, param 0.7545 → **FLOOR 0.73**); the adversarial-budget calibration finished;
+    both artifacts are committed; and **the gate flipped from NOT MEASURED to a real live PASS**.
+    The Phase-5 fast-forward into `langchain-poc` completed and all 3 hosts are synced.
+    **M1-I1 and M1-I2 are both DONE and calibrated. The next step is `M1-I3` or `M2`** (see the
+    Execution progress block near the top of this file). Original text retained below for the record.
+  - ~~**Remaining:**~~ re-run the baseline with `MALCOLM_EVAL_GIT_SHA` set (the current artifact is
     unattributable and must not be committed as-is); finish the adversarial-budget calibration
     (573 invocations, in flight); commit both artifacts; then the gate flips from NOT MEASURED to a
     real PASS/BREACH verdict. Two ratified deviations: (i) **`param_score` wired
@@ -189,3 +247,37 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
   seed-only state. Integration branch tip carries the work; **Phase-5 fast-forward into
   `langchain-poc` pending operator go-ahead.** M1-I2 (CI floor gate + adversarial suite) is now
   unblocked. Details: the per-issue Execution-outcome bullets in `M1-measure/iteration-1-eval-corpus-and-scoring.md`.
+
+---
+
+## Registry growth does not reach the eval path (recorded 2026-07-20)
+
+**Standing question:** *"Did growing the tool surface from 20 → 34 tools hurt routing accuracy?"*
+
+**Answer for the EVAL path: NO — registry size cannot affect it, structurally.** Two independent
+anchors, both opened and verified 2026-07-20:
+
+1. **The eval never reaches the tool registry at all.** The runner drives the compiled graph, which
+   has a static `interrupt_before=["tool_executor"]` (`agent/graph.py:841`). The run **pauses before
+   `tool_executor`**, and the runner scores the **upstream `ToolSelection`** recovered from the
+   message stash — `tests/eval/runner.py:248-253` states this explicitly ("The safety branches stash
+   the serialised `ToolSelection` … `interrupt_before=["tool_executor"]`"), with the recovery at
+   `:286-340`. `build_all_tools()` / `abuild_all_tools()` are **never** called on the scored path.
+2. **The routing prompt is not built from the registry either.** The tool vocabulary offered to the
+   router comes from `CommandCatalog.verb_constraints()` — `agent/safety.py:514-517` builds
+   `_all_tool_names_cache` by unioning that catalogue's values, and `llm/prompts.py:215-216, 242-243`
+   consume it. That catalogue is sourced from `config/commands/*.yml`, **not** from
+   `build_all_tools()`. Adding MCP tools to the registry does not change a single token of the
+   routing prompt. (`agent/graph.py:284` carries an in-code note to the same effect.)
+
+**⇒ `route_score` 0.90 and FLOOR 0.87 are NOT invalidated** by the 20 → 34 registry growth, nor by
+the 2026-07-20 async-dispatch fix (`ecbddbef` + `581ac14f`) — that fix changed *how* tools are
+dispatched **after** the interrupt the eval stops at. No recalibration is owed on these grounds.
+The same reasoning covers `param_score`/FLOOR 0.73, which is graded off the same `ToolSelection`.
+
+**⚠️ This does NOT answer the question for the live `/ask` surface.** `/ask` is a different path:
+it runs the real router against real traffic and, since the async fix, actually dispatches tools.
+Registry size *could* affect live behaviour there through mechanisms the eval structurally excludes
+(prompt/context pressure, MCP tool descriptions, latency). **The live-routing question remains
+OPEN and unmeasured** — it is tracked in the demo-readiness work, not here. Do not cite this section
+as evidence that the 20 → 34 growth was harmless in production.

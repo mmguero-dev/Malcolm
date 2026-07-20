@@ -91,8 +91,13 @@ maintainer-account-takeover LiteLLM supply-chain compromise of March 2026
    from the runtime image.
 6. The genuinely-open `safety_disabled` dead-TODO (`api/project/ai/agent/graph.py:186-200`)
    is fixed, with regression coverage added for the already-shipped Patch-15
-   two-step alignment and a guard test for the latent async-tool path (audit
+   two-step alignment and ~~a guard test for the latent async-tool path~~ (audit
    F1/F3 rebased T4 onto post-M3 patch state).
+   **✅ Async half CLOSED 2026-07-20 — externally.** The async-tool defect was **confirmed real,
+   not latent** (`_tool_executor` was sync; all 19 `@tool`s are async ⇒ **no tool could execute**),
+   and was fixed + live-verified in `prop-langgraph-0513/M4-I1` (`ecbddbef` + `581ac14f`).
+   **The remaining open work in this goal is the `safety_disabled` fix and the Patch-15
+   regression test only.**
 7. A **routing-telemetry signal** (chosen tool, confidence, latency) projected to
    OpenSearch, aligned with roadmap A2's index pattern.
 
@@ -232,12 +237,25 @@ regression coverage for the two the audit found already-shipped/reframed:
 - **(b) `safety_disabled → tool_selector` dead-TODO — GENUINELY OPEN.** Still
   forces `unknown` (`api/project/ai/agent/graph.py:186-200`). → Fix + regression
   test. This is the one real defect fix in T4.
-- **(c) sync-over-async `StructuredTool` — LATENT, reframed by Patch 16→18.** The
+- **(c) ~~sync-over-async `StructuredTool` — LATENT~~ → ✅ CONFIRMED REAL AND FIXED (2026-07-20).
+  NO SPIKE NEEDED; THIS SUB-ITEM IS CLOSED.** The defect was **not** latent — it was **active and
+  total**: `_tool_executor` was sync while **all 19 `@tool`s are `async def`**, so it could execute
+  **no tool at all**, raising *"StructuredTool does not support sync invocation"* on every dispatch.
+  Two compounding defects were found with it: `ToolManifest.resolve()` (the UI-name → registry-name
+  bridge) had **zero callers repo-wide**, so every LLM-emitted tool name missed the audited registry;
+  and the sync `build_all_tools` silently degraded the registry **34 → 20** inside a live event loop.
+  **Fixed and live-verified on rlyeh** by `prop-langgraph-0513/M4-I1`: `ecbddbef` (fix) and
+  `581ac14f` (mutation-verified acceptance gate driving the **real compiled graph** via
+  `graph.ainvoke`). Suite **1566 passed / 18 skipped / 1 xfailed**. It stayed hidden because
+  `AI_EXECUTE_ENABLED` defaults false, `/ask` halts at `interrupt_before=["tool_executor"]`, and the
+  hermetic suite dispatched via `.func`/`.coroutine`. **The guard test this item asked for now
+  exists and is stronger than specified**, so the planned issue (`M1-I3-03`) is **obsolete**.
+  *Superseded framing retained below for the record:* The
   `/ask` routing regression Patch 16 was written for was actually a
   RunnableConfig-missing-`configurable.models` bug, fixed by Patch 18; the
   async-tool defect "remains potentially latent" pending reproduction through a
   sync caller of `_tool_executor` (`prop-langgraph-0513/supersession-patches.md`
-  Patch 16/18 notes). → Add a **guard test** that reproduces-or-proves-absent
+  Patch 16/18 notes). → ~~Add a **guard test** that reproduces-or-proves-absent~~
   under a sync caller; only fix (async-all-the-way / sync-shim) if it reproduces.
 
 ### prop-dspy-route-0709/P2.2 Adversarial / injection suite (T5)
@@ -257,7 +275,7 @@ signal).
 
 ### Deliverables
 
-- [ ] `safety_disabled` fix + regression test; regression test for Patch-15 two-step alignment; guard test for the latent async-tool path
+- [ ] `safety_disabled` fix + regression test; regression test for Patch-15 two-step alignment; ~~guard test for the latent async-tool path~~ **✅ DELIVERED ELSEWHERE (2026-07-20): the async-tool defect was confirmed real (not latent) and fixed in `prop-langgraph-0513/M4-I1` — `ecbddbef` + `581ac14f`, live-verified; the acceptance gate drives the real compiled graph via `graph.ainvoke` and is mutation-verified. Nothing is owed here.**
 - [ ] `tests/test_routing_adversarial.py` gating ASR + false-abstain
 - [ ] Routing-telemetry documents landing in OpenSearch
 
@@ -512,7 +530,7 @@ A3 assumed but never specified.
 2. Corpus is ≥200 labeled examples, stratified, with ground-truth params + an adversarial-`unknown` stratum, 40/40/20 split.
 3. The DSPy-baked prompt **matches-or-beats** the hand-written prompt on held-out test across ≥3 spectrum models, **with no `dspy`/`litellm` import reachable from the runtime image** (P6.3 verified).
 4. Confidence-abstention lowers false routes on the adversarial+vague strata **without** raising benign false-abstain beyond a set budget.
-5. The `safety_disabled` dead-TODO is fixed; the Patch-15 two-step alignment and the latent async-tool path have regression/guard tests.
+5. The `safety_disabled` dead-TODO is fixed; the Patch-15 two-step alignment and ~~the latent async-tool path~~ **the async-tool path** have regression/guard tests. **(Async half ✅ SATISFIED 2026-07-20 — externally, by `prop-langgraph-0513/M4-I1`: the defect was confirmed **real**, not latent, and fixed in `ecbddbef`; the standing guard is `581ac14f`, which drives the real compiled graph via `graph.ainvoke` and is mutation-verified. The `safety_disabled` and Patch-15 halves remain open work in M1-I3.)**
 6. Routing telemetry is visible in OpenSearch/Dashboards.
 
 ## Open questions
@@ -562,8 +580,15 @@ Applied the Phase-6 overlap audit findings
   regression test; cascade fixes to Goal 6, `P3.3`, and Success-criterion 5.
 - **F2 (blocker, Cat 6)** — `Phase 0` renamed to slug-prefixed
   `prop-dspy-route-0709/P0` + `P0.1`/`P0.2`.
-- **F3 (concern)** — async `StructuredTool` defect re-characterized as latent
-  (Patch 16 misdiagnosed → Patch 18 real fix); demoted to a guard test.
+- **F3 (concern)** — ~~async `StructuredTool` defect re-characterized as latent
+  (Patch 16 misdiagnosed → Patch 18 real fix); demoted to a guard test.~~
+  **🛑 SUPERSEDED 2026-07-20 — F3's "latent" re-characterization was WRONG.** The defect was
+  **active and total**, not latent: `_tool_executor` was sync while all 19 `@tool`s are `async def`,
+  so **no tool could execute**. F3 was correct that Patch 16 misdiagnosed the `/ask intent=unknown`
+  regression (that was the RunnableConfig bug Patch 18 fixed), but wrongly inferred from that
+  misdiagnosis that the async defect might not be real. **Fixed and live-verified 2026-07-20** in
+  `prop-langgraph-0513/M4-I1` (`ecbddbef` + `581ac14f`). **F3 closes as "confirmed real, fixed" —
+  not "proved absent"; the guard-test spike is obsolete.**
 - **F4 (concern)** — substrate/benchmark citations repointed
   (`…migration:63` → `:39` Goal 1 / `:44` Goal 6).
 - **F5 (concern)** — `benchmark_models.py:413` → `:432` (`has_params`).

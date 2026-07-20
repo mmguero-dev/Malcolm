@@ -175,7 +175,38 @@ it in [[feedback_hermetic_test_blind_spots]] as a new species.
 
 ---
 
-## ⚠️ PHASE-3 ADDENDUM (2026-07-17) — LIVE-2 follow-up found a BLOCKING SUBSTRATE DEFECT
+## ~~⚠️ PHASE-3 ADDENDUM (2026-07-17)~~ — ✅ SUPERSEDED 2026-07-20: THE DEFECT IS FIXED
+
+> **STATUS: RESOLVED. Do not act on this addendum — it is retained as the diagnostic record
+> only.** The substrate defect described below was fixed on **2026-07-20** by
+> `prop-langgraph-0513/M4-I1` and **live-verified on rlyeh**:
+>
+> - `ecbddbef` — `fix(langgraph): M4-I1-01..04,06 — tool_executor could not execute ANY tool`
+> - `581ac14f` — `test(langgraph): M4-I1-05 — acceptance gate for async tool dispatch`
+>
+> **What this tree gets, measured (not inferred):** `tier_hit` **populates**. Measured through
+> the real registry with real grounding retrieval:
+> `{"outcome":"success","node_name":"tool_executor","tier_hit":"1","duration_ms":1037}`
+> (3 results, hybrid retrieval). **The OQ-007 runtime mirror is CLOSED** — the thing this
+> addendum recorded as *structurally impossible* now happens. A1's two grounding retrieval
+> `@tool`s are **reachable at agent runtime**.
+>
+> `581ac14f`'s gate case (e) is the standing regression guard: it drives a **real** grounding
+> tool through the **compiled** graph via `graph.ainvoke(...)` and asserts `tier_hit` lands in
+> `result_summary` — i.e. it honors this addendum's own instruction that the acceptance test
+> must dispatch through the graph rather than via `.func`/`.coroutine`. The fix was
+> mutation-verified: reverting `await bound.ainvoke` → `bound.invoke` reproduces the original
+> `NotImplementedError` on exactly that case.
+>
+> **⚠️ One correction to the diagnosis below.** The addendum's account of the *async* half is
+> accurate. But the root cause was **not single** — a **second, independent** defect had to be
+> fixed for any tool to run: `ToolManifest.resolve()` (the `manifest.yml` `service_tool:` field
+> that bridges the LLM's UI-level tool vocabulary — `arkime:export`, `netbox:search` — to the
+> audited registry's `@tool` names — `arkime:export_pcap`, `netbox:lookup_device`) **had ZERO
+> callers repo-wide**, so every name the LLM can emit missed the registry and degraded to
+> `outcome=skipped, tool not in audited registry`. A third: `_tool_executor` called the sync
+> `build_all_tools`, which refuses to run inside a live event loop and silently degraded the
+> registry from 34 tools to 20 (dropping all MCP tools). See `ecbddbef` for all three.
 
 Chasing why `tier_hit` stayed null (LIVE-5) surfaced a defect **outside M3's scope that
 blocks M3's signal and A1's runtime deliverable**. Recorded here because the runbook is
@@ -216,15 +247,20 @@ identically**, so this is **not** grounding-specific and **not** introduced by M
    graph's sync dispatch — [[feedback_hermetic_test_blind_spots]] species 1 again: the
    composed production path was never executed.
 
-**Consequences:**
-- **`tier_hit` can never populate** — structurally, not merely "unexercised". The tool
-  emits `"1"` correctly (proven above); it cannot reach the drain through the graph.
-  The **OQ-007 runtime mirror** of the corpus-fitness loop is therefore **not closed**.
-- **A1's two grounding retrieval `@tool`s are unreachable at agent runtime.** They are
-  registered, counted (18→19), and hermetically green — but the agent cannot invoke them.
-- The introspection dashboard's tier panels stay empty for the same reason.
+**Consequences (~~as recorded 2026-07-17~~ — ALL REVERSED 2026-07-20, see the banner above):**
+- ~~**`tier_hit` can never populate**~~ — **it populates.** Live-verified 2026-07-20:
+  `tier_hit:"1"` reached the drain through the compiled graph. The **OQ-007 runtime mirror**
+  is **CLOSED**.
+- ~~**A1's two grounding retrieval `@tool`s are unreachable at agent runtime.**~~ — **they are
+  reachable**, and one of them is the subject of `581ac14f`'s standing gate case (e).
+- ~~The introspection dashboard's tier panels stay empty for the same reason.~~ — the blocker
+  is removed; the tier panels populate once agent-path traffic accumulates. **Panel render on
+  populated tier data is not itself re-verified** — that remains a live-render follow-up, but
+  it is now a data-volume question, not a structural one.
 
-**Fix shape (NOT done — belongs to `prop-langgraph-0513`, needs its own iteration):** make
+**~~Fix shape (NOT done~~ — ✅ DONE 2026-07-20 in `ecbddbef` + `581ac14f`; the shape below was
+predicted correctly, and the executed fix additionally covered the `service_tool` translation
+and the `abuild_all_tools` registry degradation, neither of which this prediction anticipated):** make
 `_tool_executor` `async def` + `await bound.ainvoke(...)`, and drive the graph with
 `graph.ainvoke(...)` at the five `routes.py` callsites (LangGraph supports async nodes).
 Requires care around the sync `_run_async` helper, the HITL `Command(resume=...)` path, and
@@ -232,7 +268,13 @@ the `interrupt_before` semantics. **The acceptance test must dispatch a real asy
 THROUGH the graph** — not via `.func`/`.coroutine` — or it will re-create the exact blind
 spot that hid this.
 
-### ✅ Scoped as a langgraph-0513 milestone (2026-07-17)
+### ✅ Scoped as a langgraph-0513 milestone (2026-07-17) → ✅ **EXECUTED AND LIVE-VERIFIED (2026-07-20)**
+
+**Outcome:** the milestone landed as `ecbddbef` (fix, issues 01–04 + 06) and `581ac14f`
+(acceptance gate, issue 05). Suite `api/project/ai/tests/` = **1566 passed / 18 skipped /
+1 xfailed** (from 1548/18/1). The fix converted the graph drivers to `ainvoke` at **more**
+callsites than the plan listed — the 5 in `routes.py`, plus 2 in `mcp/malcolm_server.py` and
+the eval + benchmark runners. **Nothing further is owed to this tree by that milestone.**
 
 The fix is now planned, not just filed: **`prop-langgraph-0513/M4 — async-tool-execution`**,
 1 iteration / 5 issues / ~2.5d →
@@ -242,7 +284,9 @@ The fix is now planned, not just filed: **`prop-langgraph-0513/M4 — async-tool
 `audit.py:60-68`) → async `_tool_executor` → `ainvoke` at the five `routes.py` callsites → an
 acceptance gate that dispatches a real async tool **through the compiled graph**.
 
-**What this tree gets when M4 lands:** A1's grounding retrieval tools become reachable at agent
-runtime, and **`tier_hit` becomes populatable** — closing the **OQ-007 runtime mirror** this Phase-3
-recorded as structurally impossible, and filling the introspection dashboard's tier panels.
-`M4-I1-05` carries a reciprocal note to notify this initiative on green.
+**What this tree got when M4 landed (2026-07-20 — delivered, not pending):** A1's grounding retrieval
+tools **are** reachable at agent runtime, and **`tier_hit` populates** — **closing the OQ-007 runtime
+mirror** this Phase-3 recorded as structurally impossible. The introspection dashboard's tier panels
+are unblocked (they fill as agent-path traffic accumulates; a live panel render on populated tier data
+is not yet re-run). `M4-I1-05` carried a reciprocal note to notify this initiative on green, and case
+(e) of that gate is the permanent regression guard for `tier_hit`.

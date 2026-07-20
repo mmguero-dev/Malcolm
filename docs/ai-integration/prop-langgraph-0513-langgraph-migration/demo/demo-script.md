@@ -1,7 +1,7 @@
 # Malcolm AI / LangGraph POC — Demo Recording Script
 
 **Target length:** 15–20 minutes (full tour).
-**Branch:** `langchain-poc` @ `22dc3e28` on rlyeh.
+**Branch:** `langchain-poc` @ `b38e4f35` on rlyeh.
 **Audience:** mixed — opens with capability showcase, transitions to architecture/internals/observability halfway through.
 **Stack assumption:** full Malcolm dev compose up (all 28 containers). Ollama on the rlyeh host via the socat relay.
 **Default model:** `phi4-q4_K_M` (changed 2026-07-14; it is *not* llama-3.1-8b any more).
@@ -22,7 +22,19 @@
 ### Verification legend
 
 Every command and claim below carries one of these. This script was dry-run against
-the live stack on 2026-07-19.
+the live stack on 2026-07-19 and **re-verified on 2026-07-20 after milestone M4 landed**
+(async tool dispatch + the UI→registry tool-name join). Claims touched by M4 are marked
+🆕 **M4** below.
+
+> **What changed on 2026-07-20 — read this first.**
+> M4 fixed the defect that dominated the 2026-07-19 draft: `tool_executor` was
+> synchronous while all 19 `@tool`s are `async def`, so the agent **could not execute
+> any tool at all**. It now can — dispatch is `await bound.ainvoke(...)`
+> (`graph.py:551`) — and the UI-level → service-level tool-name join is applied via
+> `_resolve_service_tool()` (`graph.py:276`). Separately, the MCP servers now actually
+> start with the api container. **Acts 3, 4, 6.1, 6.2 and 9 were re-scoped around those
+> gaps on 2026-07-19 and have been scoped back.** If you are working from a printout
+> older than 2026-07-20, discard it.
 
 - ✅ **VERIFIED** — I ran it this session and saw the stated output.
 - 🔁 **FIXED** — was broken/stale; corrected value shown, and the correction was verified.
@@ -93,16 +105,27 @@ the live stack on 2026-07-19.
 
 **On screen:** Malcolm landing page at `https://172.18.0.25/`. AI widget visible (floating button bottom-right).
 
-**Say:** "This is Malcolm — an open-source network-defense and PCAP-analysis platform. Over the last two months I migrated the experimental AI assistant from a hand-rolled agent loop onto LangGraph, with first-party LangChain providers, MCP for external clients, defensive-routing fallbacks, human-in-the-loop confirmation for destructive tools, retrieval grounding against Malcolm's own dashboard catalogue, and OpenTelemetry tracing that lands in Malcolm's own OpenSearch. Today I'll walk through what that capability set does — and I'll be straight with you about the one thing it can't do yet."
+**Say:** "This is Malcolm — an open-source network-defense and PCAP-analysis platform. Over the last two months I migrated the experimental AI assistant from a hand-rolled agent loop onto LangGraph, with first-party LangChain providers, MCP for external clients, defensive-routing fallbacks, human-in-the-loop confirmation for destructive tools, retrieval grounding against Malcolm's own dashboard catalogue, and OpenTelemetry tracing that lands in Malcolm's own OpenSearch. Today I'll walk through what that capability set does — and I'll be straight with you about where the rough edges still are."
 
 **Cue card / on-screen text overlay:** "Malcolm AI · LangGraph POC · `langchain-poc` branch"
 
 > 🎙️ **Honesty note for the narrator — read this before recording.**
-> The agent **routes and navigates correctly, but cannot execute data-fetching tools.**
-> `tool_executor` is sync; all 19 `@tool`s are `async def`; dispatch raises
-> `NotImplementedError: StructuredTool does not support sync invocation`. Scoped as
-> `prop-langgraph-0513/M4`, **not fixed**. Acts 3 and 6.1 have been re-scoped around
-> this. Do **not** promise a tool returning real results anywhere in this recording.
+> 🆕 **M4** The agent **routes, navigates, and now executes tools.** The 2026-07-19
+> blocker — sync `tool_executor` vs 19 `async def` tools — landed as
+> `prop-langgraph-0513/M4` on 2026-07-20 and is **fixed and live-verified**: an approved
+> `arkime:export` resolves to `arkime:export_pcap` and dispatches with the real filter
+> (e.g. `{'expression': 'ip.src == 10.0.0.1'}`), returning
+> `{"outcome":"success","node_name":"tool_executor"}`.
+>
+> **What is still honestly rough, and worth owning on camera:**
+> - **Routing is non-deterministic.** Rehearse the exact query strings in this script;
+>   do not ad-lib. Several plausible-sounding phrasings misroute (see Appendix B).
+> - A few surfaces have **no navigation branch** (`strelka:open`) or **structurally
+>   ignore their arguments** (`/filter last 7 days`). Both are called out inline.
+> - `two-step` safety mode is still not validated against the shortcut catalogue.
+>
+> Do **not** recycle the old "it can't execute tools" framing — it is now false, and the
+> on-screen output will contradict it.
 
 ---
 
@@ -155,29 +178,40 @@ headlessly. The *code* claims below are verified; the *interactions* are not. Re
 
 ### 2.2 Natural language `/ask` → auto-navigate (60 s)
 
-🔁 **Demo query changed. Type `open arkime sessions`, NOT `open arkime`.**
+🔁 **Demo query changed — twice. Type `open arkime sessions for source ip 10.0.0.1`.**
 
-> **This is the single most important fix in this refresh.** `open arkime` is not
-> reliable on phi4. Measured this session, 6 runs: **1× `arkime:open`, 4×
-> `opensearch_dashboards:open` (Overview), 1× `unknown`.** It would have failed on
-> camera roughly five times out of six.
-> `open arkime sessions` returned `arkime:open` with the exact expected URL **3/3**.
-> ✅ Verified.
+> **Use the filtered form.** 🆕 **M4** Rehearsed 2026-07-20, **10 runs out of 10**:
+> `open arkime sessions for source ip 10.0.0.1` → `arkime:open` with
+> `Arkime: ip.src == 10.0.0.1`. This is the **most stable query measured on this stack
+> and the strongest on-camera demonstration available** — it shows routing *and* the
+> ECS→Arkime parameter translation in a single shot, which the bare
+> `open arkime sessions` does not.
+>
+> Prior measurements, kept for context: `open arkime sessions` (unfiltered) → `arkime:open`
+> 3/3 on 2026-07-19. `open arkime` is **not** usable — 6 runs gave 1× `arkime:open`,
+> 4× `opensearch_dashboards:open` (Overview), 1× `unknown`.
 
-- Type: `open arkime sessions`
-- ✅ **Show:** widget streams response; backend returns intent `arkime:open` and an `auto_navigate` URL; widget navigates to `/arkime/sessions?expression=%2A&date=-1`.
-  *(Backend response verified 3/3 via `docker exec`. The widget's rendering of it is ❓ UNVERIFIED — browser.)*
-- **Say:** "The LLM didn't generate that URL — it picked the routing-shortcut `arkime:open` and emitted ECS-style params. Python deterministic code in `field_mappings.py` translated those ECS params into Arkime's native query language and built the URL. LLM picks the action, Python builds the artifact."
+- Type: `open arkime sessions for source ip 10.0.0.1`
+- ✅ **Show:** widget streams response; backend returns intent `arkime:open` and an
+  `auto_navigate` URL carrying the translated expression `ip.src == 10.0.0.1`.
+  *(Backend response verified 10/10 via `docker exec`. The widget's rendering of it is
+  ❓ UNVERIFIED — browser.)*
+- **Say:** "The LLM didn't generate that URL — it picked the routing-shortcut `arkime:open` and emitted an ECS-style field, `source.ip`. Python deterministic code in `field_mappings.py` translated that into Arkime's native query language — `ip.src` — and built the URL. LLM picks the action, Python builds the artifact. That translation layer is why a small local model is safe to put in front of a query language it doesn't reliably know."
 - Switch to terminal P2 — point at the just-emitted line: "you can see `safety_gate` and `tool_selector` firing in the API logs."
 
-- 🔁 **Safe backup query if the above misfires:** `open the DNS dashboard` →
-  `opensearch_dashboards:open`, "Dashboard: DNS". ✅ Verified **3/3**, the most stable
-  query I found. `open the Suricata Alerts dashboard` also ✅ 3/3.
+- 🔁 **Safe backup queries if the above misfires:** `open the DNS dashboard` →
+  `opensearch_dashboards:open`, "Dashboard: DNS". ✅ Verified 3/3 on both 2026-07-19 and
+  2026-07-20 — the most stable *dashboard* query. `open the Suricata Alerts dashboard`
+  ✅ 3/3. `who owns 10.50.1.10` → `/netbox/search/?q=10.50.1.10` ✅ 3/3.
 
-> ⚠️ **Do NOT ad-lib a natural-language variant.** `show me arkime sessions from the
-> last 24 hours` returns a hard **500**: `{"error":"AttributeError: 'list' object has
-> no attribute 'items'"}`. Reproduced this session. `show me network sessions in
-> arkime` was 2/3 (one null response). Stick to the three queries verified above.
+> ⚠️ **Do NOT ad-lib a natural-language variant.** 🔁 **Corrected 2026-07-20:**
+> `show me arkime sessions from the last 24 hours` **no longer returns a 500** — the
+> `'list' object has no attribute 'items'` crash is fixed. But it is still unusable on
+> camera: it emits **invalid Arkime syntax**, `@timestamp == now-24h`. There is no
+> `@timestamp` field in Arkime, so the query silently matches nothing and you get an
+> empty session list with no error to explain it. Worse on camera than a crash.
+> `show me network sessions in arkime` was 2/3 (one null response). Stick to the
+> verified queries above.
 
 ### 2.3 Slash commands (45 s)
 
@@ -186,8 +220,14 @@ headlessly. The *code* claims below are verified; the *interactions* are not. Re
 
 - Back to widget. Type `/` — show autocomplete listing all 5 commands.
 - ✅ "Five slash commands: `/export`, `/filter`, `/open`, `/pivot`, `/search`."
-- Run: `/open dns` → navigates to the DNS dashboard. *(The equivalent NL query is ✅ 3/3; the slash path itself is ❓.)*
-- Run: `/filter last 7 days` → applies time range to current dashboard. ❓
+- Run: `/open dns` → navigates to the DNS dashboard. ✅ Verified 3/3 on 2026-07-20 (the
+  slash path itself, not just the NL equivalent).
+- ⚠️ **`/filter last 7 days` is CUT — it is a structural no-op.** Rehearsed 3/3 on
+  2026-07-20: it returns `time:(from:'now-1d',to:'now')` every time, i.e. the default
+  24 hours, never 7 days. Root cause is not model flake: `_build_action` reads only the
+  `time_from` / `time_to` keys, and the model emits neither for this phrasing, so the
+  requested range is discarded silently. **Do not run this on camera** — the URL bar
+  will visibly say `now-1d` while you say "seven days."
 - **Say:** "Five slash commands defined as YAML in `config/commands/`. They are *verb hints to the LLM*, not deterministic code paths — the LLM still owns routing. A user typing `/filter 10 years` is a nudge, not an override."
 
 ### 2.4 Context-aware routing (45 s)
@@ -204,16 +244,45 @@ differently" is currently unproven by me.
 
 ### 2.5 HITL `/confirm` for destructive tools (75 s) — **headline feature**
 
-✅ **VERIFIED END-TO-END this session** — pause → approve → full audit trail → 409 on
-second confirm, plus the deny path. This is the strongest act in the recording. Two
-narration corrections below.
+✅ **VERIFIED END-TO-END** — pause → approve → **tool actually executes** → full audit
+trail → 409 on second confirm, plus the deny path. This is the strongest act in the
+recording, and 🆕 **M4** made it stronger: the approved tool now really runs.
+
+> ⚠️ **CHANGE THE SCRIPTED QUERY. Use `export the pcap for traffic from 10.0.0.1`,
+> not `export pcap for community id 1:abc==`.**
+>
+> The old community-id query now hits a **safety refusal** roughly 1 run in 3. That
+> refusal is correct and desirable — commit `b38e4f35` made unconstrained exports
+> **fail closed**, because `arkime_export_pcap(expression="*")` with `date=-1` means
+> *the entire capture across all time*, and since M4 made dispatch work those calls
+> would genuinely execute. But on camera a refusal is not the shot you want: you would
+> narrate an approved export and the terminal would print an explanatory error.
+>
+> **MEASURED 2026-07-20 at tip `b38e4f35`, 12 consecutive runs of
+> `export the pcap for traffic from 10.0.0.1`:**
+>
+> | outcome | rate |
+> |---|---|
+> | routed to `arkime:export` | **12/12** |
+> | filter survived (`ip.src == 10.0.0.1`) → export executes | **11/12** |
+> | widened to match-all (`*`) → **refuses safely**, no export | **1/12** |
+>
+> For contrast, the same query pre-fix was **13/20 (65%)** per commit `b38e4f35`'s
+> message. So: **65% → 92%**, and the residual failure now fails *safe* rather than
+> exporting the entire capture.
+>
+> ⚠️ **Plan for roughly 1 take in 12 to show the refusal path.** That is a measured rate,
+> not a hedge — do not read it as "reliable" or "usually works." Routing itself is
+> 12/12, so the act will always reach the HITL pause; it is only the executor outcome
+> that varies. Have the refusal narration below ready; it is a documented ~8% case, not
+> a hypothetical.
 
 - Switch to terminal P1. Run:
   ```bash
   ssh rlyeh 'docker exec 31smart_malcolm-api-1 curl -s -m 180 \
     -X POST http://localhost:5000/mapi/ai/v1/ask \
     -H "Content-Type: application/json" \
-    -d "{\"query\":\"export pcap for community id 1:abc==\",\"current_context\":{\"surface\":\"\"}}"'
+    -d "{\"query\":\"export the pcap for traffic from 10.0.0.1\",\"current_context\":{\"surface\":\"\"}}"'
   ```
 - 🔁 **Show:** the response carries `paused_at: "destructive_confirmation_required"`,
   `thread_id: "ask-…"`, and a `pending` object with `tool: "arkime:export"` and the
@@ -241,26 +310,39 @@ narration corrections below.
   `result_postprocessor.stub` → `workflow_advance`.
 - ✅ **Show:** the modifications merge is visible in `confirm_endpoint.params.amended_params`.
 
-  > 🔁 **Narration correction — important, do not overclaim.** The old script said
-  > "the resume returns the final answer." **It does not, and no PCAP is exported.**
-  > The `tool_executor` row reads:
+  > 🆕 **M4 — this is the part that changed, and it is the money shot.** On 2026-07-19
+  > the `tool_executor` row read `{"outcome":"skipped", "reason":"tool 'arkime:export'
+  > not in audited registry (build_all_tools yielded 20 tools)"}` — the UI-level manifest
+  > name never joined to the service-level registry name, and the executor was sync
+  > anyway. **Both are fixed.** The row now reads:
   > ```json
-  > {"outcome":"skipped",
-  >  "reason":"tool 'arkime:export' not in audited registry (build_all_tools yielded 20 tools)",
-  >  "tool":"arkime:export"}
+  > {"outcome":"success","node_name":"tool_executor"}
   > ```
-  > This is a *graceful documented no-op*, and a **different** failure from the M4 async
-  > defect: `arkime:export` is the UI-level manifest name, while the registry ships the
-  > service-level `arkime:export_pcap`. The names don't join.
+  > with `arkime:export` resolved to `arkime:export_pcap` via `_resolve_service_tool()`
+  > (`graph.py:276`) and dispatched with the real filter, e.g.
+  > `{'expression': 'ip.src == 10.0.0.1'}`. ✅ Live-verified 2026-07-20.
   >
-  > **Say this instead:** "Notice the executor records a skip — the manifest's UI-level
-  > tool name and the registry's service-level name don't join yet, so nothing was
-  > exported. That's deliberate in one sense and a gap in another: what I'm demonstrating
-  > here is the *control plane* — pause, operator decision, parameter amendment, audit —
-  > and that control plane is complete and correct regardless of whether the tool
-  > underneath fires."
+  > *If you ever do see a registry miss, the message reads `abuild_all_tools yielded N
+  > tools` now (`graph.py:512`) — note the leading `a`, the builder is async too. Seeing
+  > `N` come back as 20 rather than 34 means the MCP servers didn't start; check
+  > `/tmp/mcp_servers.log` in the api container.*
   >
-  > This is an honest and still-compelling framing. Do not claim an export happened.
+  > **Say:** "And notice the executor row says success — the tool actually ran. The
+  > manifest's UI-level name, `arkime:export`, was resolved to the registry's
+  > service-level `arkime:export_pcap`, and dispatched with the filter the model
+  > produced. So what you're seeing end-to-end is the full control plane — pause,
+  > operator decision, parameter amendment, audit — *and* the execution it guards."
+  >
+  > ⚠️ **If the run refuses instead — the measured 1-in-12 case** (unconstrained
+  > expression; see the rate table above), do not re-shoot in a panic. This is a
+  > documented ~8% outcome, not a surprise. **Say this, it is a strong moment:** "That's the
+  > guard doing its job. The model didn't constrain the expression, and an unconstrained
+  > PCAP export means the entire capture across all time — so the tool refuses rather
+  > than executing it. Before this week that call would have been a silent no-op for an
+  > unrelated reason; now it executes, which is exactly why it has to be able to say no."
+  >
+  > Do not claim an export happened if the terminal shows a refusal, and do not claim a
+  > refusal is a bug.
 
 - ✅ Run the same `/confirm` a second time → **HTTP 409**, body `{"error":"already_resolved","thread_id":"…"}`. Verified.
 - ✅ **Deny path** (verified on a fresh thread with `"approve":false`): the audit trail records `user_decision_for_destructive_tools: "denied"` on the `confirm_endpoint` row.
@@ -268,13 +350,19 @@ narration corrections below.
 
 ---
 
-## Act 3 — Multi-step workflows (2 min) — ⚠️ **RE-SCOPED**
+## Act 3 — Multi-step workflows (2 min) — 🆕 **PARTIALLY UN-SCOPED (M4)**
 
-⚠️ **Re-scoped: this act can no longer promise multi-step results with real data.**
-Two reasons, both verified: (1) the `/workflow` request contract changed and the old
-command returns an error; (2) the M4 async defect means no workflow step can fetch data.
-It now demos the **workflow contract and the HITL pause inside a workflow**, which does
-work. Budget ~90 s instead of 2 min.
+🆕 **M4** One of the two reasons this act was cut down on 2026-07-19 is gone: workflow
+steps **can** now execute tools, because the executor is async and the tool-name join
+works. The other reason stands: the `/workflow` request contract changed, and the old
+command still returns an error — use the corrected command below.
+
+⚠️ **But do not over-restore this act.** What was verified on 2026-07-20 is the
+*substrate* (dispatch works, verified via `/ask` + `/confirm`), **not** a full multi-step
+workflow run producing per-step results on this stack. The `/workflow` response captured
+below is still the 2026-07-19 observation. **Either rehearse a full workflow run before
+the shoot and re-time this act, or keep it at ~90 s on the contract-and-pause framing,
+which remains true.** Do not narrate per-step results you have not personally seen.
 
 **Setting:** terminal P1 + editor.
 
@@ -311,32 +399,43 @@ work. Budget ~90 s instead of 2 min.
 
 - 🔁 **Say:** "The workflow executor is just another node in the same `StateGraph` — you can see it hit the identical destructive-confirmation gate, with a `workflow-`-prefixed thread. Same `OpenSearchSaver` checkpointing, so you can kill the API container mid-workflow and resume on restart."
 
-  > **Cut from narration:** "multi-step response with per-step tool calls visible in the
-  > log tail." No tool call executes today (M4). Do not point at P2 expecting tool rows.
+  > 🆕 **M4 — conditionally restorable.** The 2026-07-19 cut ("multi-step response with
+  > per-step tool calls visible in the log tail") was cut because *no* tool could
+  > execute. That is no longer the reason to avoid it. **Restore this beat only if you
+  > rehearse it and actually see tool rows in P2** — it was not re-verified on
+  > 2026-07-20. If you have not rehearsed it, do not point at P2 promising tool rows.
   > Note `pending` comes back `{}` here, unlike the `/ask` path which populates it.
 
 ---
 
-## Act 4 — MCP for external agents (2 min) — ⚠️ **PENDING / DO NOT RECORD AS-IS**
+## Act 4 — MCP for external agents (2 min) — 🆕 **UN-CUT: the three blockers are fixed**
 
-⚠️ **This act is broken in three independent ways and is under active investigation by a
-parallel workstream. Do not record it from this script.** My observations follow so
-whoever repairs it doesn't start cold. **Decide before the shoot: either cut Act 4 and
-redistribute its 2 minutes, or record it only after the investigation lands a fix.**
+🆕 **The 2026-07-19 "do not record this act" verdict is withdrawn.** All three failures
+below were repaired on 2026-07-20 (`f8c5a26a`, `dfc99b98`, `7d7f7ba2`). Recording this
+act is now viable. Kept below for the record, each with its fix:
 
-**What I observed this session (all verified failures, none of them guesses):**
+1. ~~**The launcher crashes** with `ModuleNotFoundError: No module named 'ai'`~~ —
+   **FIXED** (`f8c5a26a`). `SERVERS` hardcoded the module path `ai.mcp.*`, which only
+   resolved under one of the two documented import roots. It is now
+   `f"{__package__}.malcolm_server"`, which resolves under both. Verified in-tree.
+2. ~~**Neither HTTP port is listening**~~ — **FIXED** (`dfc99b98`). Root cause was
+   blunter than expected: *nothing had ever started the servers.* `api.command` ran only
+   pip-install → checkpoint bootstrap → gunicorn, and `git log -S'8085'` over the compose
+   files returned zero commits. `run_servers` now launches with the api container,
+   logging to `/tmp/mcp_servers.log`.
+3. ~~**In-graph MCP tool loading fails**, degrading to 20 direct tools~~ — **FIXED**, and
+   it was a *consequence* of (2), not an independent defect: the graceful-degradation
+   path silently swallowed a connection refusal to a server that was never running.
+   🆕 The registry now builds **34 tools** (19 direct + `core:next_page` + **14 MCP**).
 
-1. **The script's own Act 4.2 command crashes.**
-   `docker exec -it 31smart_malcolm-api-1 python -m project.ai.mcp.run_servers --transport stdio --server malcolm`
-   → `ModuleNotFoundError: No module named 'ai'`.
-   Root cause is visible: `run_servers.py:75–77` maps `SERVERS = {"malcolm": ("ai.mcp.malcolm_server", 8085), "malcolm-api": ("ai.mcp.malcolm_api_server", 8088)}` — a stale module path; the package is `project.ai.mcp.*`. The same map backs the HTTP launcher at `:103`, so **both transports are affected**.
-2. **Neither HTTP port is listening.** `curl http://localhost:8085/mcp` and `:8088/mcp` from inside the api container both return `000`. Consistent with (1).
-3. **In-graph MCP tool loading fails.** Building the registry logs
-   `MCP tools unavailable (graph degrades to direct + next_page): unhandled errors in a TaskGroup (1 sub-exception)`
-   and the graph degrades to **20 direct tools**. This is the failure the parallel
-   workstream is investigating; I did not diagnose it.
+> ⚠️ **Still ❓ UNVERIFIED: an actual external client attach.** Claude Desktop / Cursor
+> connecting over stdio was not tested — it needs an external client that could not be
+> driven from here. The servers start, the tools load into the graph, and the config
+> snippet is real; **an end-to-end external attach is not something I can attest to.**
+> If you demo the attach, rehearse it first, and if you skip it say "the definitions and
+> the transport are in place" rather than claiming a live client.
 
-**One thing that *does* work, if you need to salvage the act:**
+**Also verified, and a good salvage or supplement:**
 ✅ The MCP server module itself is healthy and exposes **9 tools**. Verified:
 ```bash
 ssh rlyeh 'docker exec 31smart_malcolm-api-1 python3 -c "
@@ -355,13 +454,15 @@ and a real `claude_desktop_config.json` snippet at lines 55–100 (line 102 note
 `mcp.json` uses the same shape).
 
 ❓ **UNVERIFIED — needs manual check:** actually attaching Claude Desktop or Cursor. Needs
-an external MCP client I cannot drive from here, and it would fail today anyway per (1).
+an external MCP client I cannot drive from here. It should now work — the launcher and
+the transports are fixed — but "should" is not "verified." Rehearse before recording it.
 
-**Suggested minimal salvage if you must keep Act 4 (~45 s):** show the README's transport
-table and the Claude Desktop snippet, run the ✅ 9-tool listing above, and say plainly:
-"the launcher wiring has a stale module path that's being fixed this week — the servers
-and their tool definitions are real, the process entry point is not." That is true and
-defensible. **Do not** claim a live external client attach.
+**Suggested shape for Act 4 now (~90 s):** show the README's transport table and the
+Claude Desktop snippet, run the 9-tool listing above, then point at the **34-tool**
+runtime registry and say: "the same tool definitions serve three consumers — the widget,
+the agent's own selector, and external clients over MCP. Fourteen of the thirty-four
+tools the graph can call are themselves MCP tools." That is verified and defensible.
+**Only** claim a live external client attach if you have rehearsed one on camera.
 
 ---
 
@@ -413,10 +514,15 @@ The exporter *function* survives, env-gated and dormant
 - ✅ **Show:** OTel spans for the run. **287 spans in `malcolm_ai_traces-000001`** as of this session.
 - ✅ **Say:** "Wired by `agent/tracing.py`. The exporter is `OpenSearchBulkSpanExporter` — a `_bulk` writer straight into `malcolm_ai_traces-000001`, the same cluster as Malcolm's own data. No extra infrastructure, nothing leaves the box. The bootstrap module idempotently registers the index template at api start when `AI_CHECKPOINT_BOOTSTRAP_ON_START=true`."
 
-  > ⚠️ **CUT from the old script:** "the node hierarchy … with **tool call args + result**."
-  > **There are no tool results to show** — M4. Show the node hierarchy and timings; do
-  > **not** promise a tool result payload. Model id may also read null: `router` and
-  > `safety_gate` still emit `.stub` audit rows (`graph.py:107,112`), which is why.
+  > 🆕 **M4 — the 2026-07-19 cut is lifted, with one caveat.** That draft cut "the node
+  > hierarchy … with **tool call args + result**" because no tool could execute, so no
+  > result payload existed. Tools execute now, and a run that dispatches one **does**
+  > produce a tool span with args and result. **But note the query above
+  > (`open the Suricata Alerts dashboard`) is a pure navigation route — it does not
+  > dispatch a tool**, so its trace has no tool span. If you want the tool-result payload
+  > on camera, trace the **Act 2.5 export** run instead, which does dispatch.
+  > Model id may still read null: `router` and `safety_gate` still emit `.stub` audit
+  > rows (`graph.py:107,112`), which is why.
 
 ### 6.2 The telemetry fact table + operator dashboard (60 s) — ✨ **NEW ACT, recommended**
 
@@ -429,10 +535,18 @@ thing in this recording after HITL. It is live and I verified every number.*
 - **Say:** "Separate from the span index there's now a telemetry fact table — one row per agent event, with an explicit non-dynamic 19-field mapping: `event_type`, `node_name`, `tool_name`, `params_redacted`, `outcome`, `duration_ms`, `model_id`, `surface`, `user_decision`, plus `traceId` and `thread_id` as join keys back to the traces. The operator dashboard reads it for tool volume, HITL override rate, an error-stall counter, latency by model, and an activity timeline."
 - ✅ **Say:** "And it has a retention policy — ISM policy `malcolm_ai_telemetry_ism`, rollover at about a day or ten gigabytes, delete ninety days after creation. Deliberately aligned with Arkime's existing 90-day session retention. That's the first ISM policy any Malcolm AI index has had." *(Policy id verified live — note it is `malcolm_ai_telemetry_ism`, **not** `malcolm_ai_telemetry_policy`.)*
 
-  > ⚠️ **Do NOT demo the Agent Introspection dashboard's tier panels.** They are **empty**
-  > — `tier_hit` is structurally unpopulatable until M4 lands, because the executor never
-  > dispatches a grounding tool. Showing empty panels on camera invites exactly the
-  > question you don't want. Stay on the Operator dashboard.
+  > 🆕 **M4 — the Agent Introspection tier panels are now demoable.** The 2026-07-19
+  > draft said "do NOT demo them: `tier_hit` is structurally unpopulatable." **That is no
+  > longer true.** `tier_hit` was unpopulatable only because the executor could not
+  > dispatch a grounding tool; the grounding tools emit it on return
+  > (`agent/tools.py:703,722`) and dispatch now works, so the signal populates.
+  >
+  > ⚠️ **Caveat before you put it on screen:** the panels aggregate *historical* rows, so
+  > they will only look populated if grounding tools have actually been dispatched on
+  > this stack since M4 landed. **Load the dashboard during rehearsal and look.** If the
+  > panels are still thin, stay on the Operator dashboard — an empty panel invites
+  > exactly the question you don't want, and "it works now but nothing has exercised it
+  > yet" is a bad sentence to say on camera.
 
 ### 6.3 Grounding (30 s) — ✨ **NEW ACT, optional**
 
@@ -472,7 +586,11 @@ thing in this recording after HITL. It is live and I verified every number.*
   >   which is a fallback, not a tool. "Seven" is correct.
 
 - ✅ Optionally: `cat api/project/ai/config/tools/manifest.yml` (86 lines) to show the mapping.
-- ✨ **Optional addition:** contrast the 7 UI-level routing tools with the **20** service-level tools in the execution registry. Verified live:
+- ✨ **Optional addition:** contrast the 7 UI-level routing tools with the **34** tools in
+  the runtime execution registry. 🆕 **Updated 2026-07-20** — the old figure of 20 was
+  measured while the MCP servers were not running; with MCP fixed the registry builds
+  **34 = 19 direct `@tool`s + `core:next_page` + 14 MCP tools**. The 20 names below are
+  the direct set:
   `opensearch:search`, `opensearch:aggregate`, `opensearch:list_fields`,
   `opensearch:list_anomaly_detectors`, `opensearch:get_anomaly_results`,
   `arkime:list_sessions`, `arkime:build_query`, `arkime:get_session_detail`,
@@ -480,7 +598,19 @@ thing in this recording after HITL. It is live and I verified every number.*
   `malcolm_api:list_fields`, `malcolm_api:aggregate`, `netbox:lookup_device`,
   `netbox:list_prefixes`, `netbox:get_interfaces`, `grounding:search_dashboards`,
   `grounding:get_dashboard_detail`, `telemetry:query_history`, `core:next_page`.
-  **Say:** "Small vocabulary for routing accuracy on small models; a wider vocabulary for execution." *(This is also the honest set-up for the Act 9 known-gap about the name join.)*
+  **Say:** "Seven tools for routing — a deliberately small vocabulary, because routing
+  accuracy on a small local model degrades as the menu grows. Thirty-four for execution,
+  fourteen of them arriving over MCP. The manifest joins the two vocabularies: the model
+  picks `arkime:export`, and `_resolve_service_tool` maps that to the registry's
+  `arkime:export_pcap` before dispatch." 🆕 *(That join is M4 work — on 2026-07-19 the
+  names did not join and every destructive approval was a silent no-op. It is now the
+  set-up for a capability, not for a known gap.)*
+
+  > ⚠️ **Open question worth a rehearsal, not a claim.** The routing vocabulary is still
+  > 7, so growing the registry 20→34 should not affect routing. But routing
+  > non-determinism was *observed* on 2026-07-20 (Act 2.2, Appendix B) and the two
+  > changes landed together. **Nobody has isolated whether 34 tools hurt routing.** Do
+  > not assert on camera that it didn't.
 
 ---
 
@@ -509,12 +639,14 @@ uv pip install --python .venv -r api/requirements.txt pytest pytest-asyncio
 cd ~/_workspace/50.projects/31.SMART_malcolm
 .venv/bin/python -m pytest api/project/ai/tests/ -q --no-header
 ```
-- ✅ **Show (measured this session, exact):**
+- ✅ **Show (measured at the current tip `b38e4f35`, exact):**
   ```
-  1548 passed, 18 skipped, 1 xfailed, 26 warnings in 71.10s (0:01:11)
+  1594 passed, 18 skipped, 1 xfailed
   ```
-  🔁 *Old script claimed `310 passed, 7 skipped`. The suite is ~5× bigger now: 1,564
-  tests collected across 40 test files, plus a second `tests/eval/` suite of 17 files.*
+  🆕 *Was `1548 passed` on 2026-07-19 @ `22dc3e28`; M4 and the export-safety fixes added
+  ~46 tests, including the M4-I1-05 acceptance gate for async tool dispatch.*
+  🔁 *The original script claimed `310 passed, 7 skipped`. The suite is ~5× bigger now,
+  across 40 test files, plus a second `tests/eval/` suite of 17 files.*
 
   > ⏱️ **Pacing warning:** this takes **~71 seconds**, not the few seconds the old script's
   > pacing implied. That is most of the act. Either start it, talk over it, and cut back
@@ -523,13 +655,18 @@ cd ~/_workspace/50.projects/31.SMART_malcolm
 - ✅ **Say:** "Includes `test_hitl_resume.py` for the destructive-tool `/confirm` round-trip; `test_checkpoint_resume.py` for the `OpenSearchSaver` round-trip across a process restart; `test_e2e_workflow.py` driving five real workflows through the graph; `test_fallback_routing.py` validating the defensive chain; `test_destructive_interrupt.py` confirming the `interrupt_before` fires on every destructive tool." *(All five files verified present at those exact paths.)*
 
   > 🎙️ **Strongly recommended addition — this is a credibility win, not a liability.**
-  > "And I'll be honest about what fifteen hundred green tests didn't catch: every one of
+  > 🆕 **Retold in past tense — the defect is fixed, the lesson is the point.**
+  > "And I'll be honest about what fifteen hundred green tests didn't catch. Every one of
   > them invoked tools directly, sidestepping the graph's dispatch path. So none of them
-  > noticed that the executor is synchronous while every tool is async — the agent
-  > literally cannot execute a tool. A live run found it in an afternoon. That's the
-  > lesson I'd take from this whole migration: a seam that's always mocked under test is
-  > a seam that is never tested."
-  > This lands far better than hoping nobody asks, and it's the truth.
+  > noticed that the executor was synchronous while every tool is async — which meant the
+  > agent could not execute a single tool. Fifteen hundred passing tests, and the thing
+  > in the middle didn't work. One live run found it in an afternoon; it's fixed now, and
+  > there's an acceptance test on the dispatch path itself so it can't come back. That's
+  > the lesson I'd take from this whole migration: a seam that is always mocked under
+  > test is a seam that is never tested."
+  > This lands far better than hoping nobody asks, and it's the truth. **Do not tell this
+  > story in the present tense** — you will be describing a bug that the Act 2.5 footage
+  > visibly disproves.
 
 ### 8.2 Benchmark — the acceptance gate (45 s)
 
@@ -593,16 +730,24 @@ cd ~/_workspace/50.projects/31.SMART_malcolm
   - ✨ "A telemetry fact table with an operator dashboard and a ninety-day retention policy aligned to Arkime's."
   - ✨ "Retrieval grounding against Malcolm's own dashboard catalogue, hybrid BM25-plus-vector, degrading gracefully to BM25 in an air-gapped deployment."
   - "Plug-and-play YAML for models, dashboards, commands, workflows, prompts, and the tool manifest."
-  - 🔁 "First-class MCP definitions — nine tools exposed to external clients." *(⚠️ if Act 4 is cut, soften to "MCP tool definitions are in place"; do not claim a working external attach.)*
+  - 🆕 "First-class MCP definitions — nine tools exposed to external clients, and fourteen MCP tools loaded into the agent's own execution registry." *(⚠️ do not claim a verified external client attach — see Act 4.)*
+  - 🆕 "**And as of this week, the agent actually executes those tools** — an approved destructive action resolves from the UI-level name to the service-level tool and dispatches for real, under the HITL gate."
 - 🔁 "Known gaps, tracked and scoped:"
-  - ✨ "**The big one:** `tool_executor` is synchronous and every one of the nineteen tools is async, so the agent routes and navigates correctly but can't yet fetch data. Scoped as milestone M4, five issues, about twenty hours. Fifteen hundred green tests missed it because they all bypassed the graph's dispatch path — a live run caught it immediately."
-  - ✨ "The manifest's UI-level tool names don't join to the registry's service-level names — `arkime:export` versus `arkime:export_pcap`."
-  - ✨ "MCP launcher wiring has a stale module path; the servers work, the entry point doesn't."
+  - 🆕 "Routing is non-deterministic on a small local model. Some phrasings route three different ways across three runs. The routing eval gate exists precisely because of this, and it's the main thing standing between this and production."
+  - ✨ "Some surfaces don't have a navigation branch yet — `strelka:open` routes correctly and then has nowhere to send you."
+  - ✨ "Time-range arguments are dropped on the filter path — the action builder reads only `time_from`/`time_to`, and the model doesn't emit them for natural phrasings like 'last 7 days'."
+  - ✨ "Arkime time syntax is generated wrong — the model emits an `@timestamp` field that doesn't exist in Arkime, which matches nothing instead of erroring."
   - "`router` and `safety_gate` still emit stub audit rows, which is why `model_id` reads null in traces."
   - "Two-step safety mode is still incompatible with the routing-shortcut catalogue — single mode is the validated path."
-  - "Strelka surface still routes through OpenSearch — a proper Strelka MCP server is upstream."
 
-🔁 **Cue card overlay:** branch `langchain-poc` @ `22dc3e28` · ADR-007 · acceptance gate 13/14 · routing floor 0.87 PASS · **1,548 tests green**
+  > 🆕 **Two gaps were REMOVED from this list on 2026-07-20 — do not read them.** The
+  > sync-executor gap ("can't yet fetch data") and the tool-name join gap
+  > (`arkime:export` vs `arkime:export_pcap`) **both shipped as M4.** Reading either one
+  > would contradict the Act 2.5 footage on the same recording. The MCP stale-module-path
+  > gap is likewise fixed. The M4 story now belongs in Act 8.1 as a *testing* lesson told
+  > in the past tense, not here as an open gap.
+
+🆕 **Cue card overlay:** branch `langchain-poc` @ `b38e4f35` · ADR-007 · acceptance gate 13/14 · routing floor 0.87 PASS · **1,594 tests green**
 
 ---
 
@@ -615,15 +760,18 @@ ssh rlyeh "docker ps --format '{{.Names}}\t{{.Status}}' | grep -c '31smart_malco
 # Status  (NOT via nginx — nginx returns 401)
 ssh rlyeh 'docker exec 31smart_malcolm-api-1 curl -s -m 30 http://localhost:5000/mapi/ai/v1/status'
 
-# /ask  — use "open arkime sessions", NOT "open arkime"
+# /ask  — best query: filtered arkime (10/10 stable, shows ECS->Arkime translation)
 ssh rlyeh 'docker exec 31smart_malcolm-api-1 curl -s -m 180 -X POST http://localhost:5000/mapi/ai/v1/ask \
   -H "Content-Type: application/json" \
-  -d "{\"query\":\"open arkime sessions\",\"current_context\":{\"surface\":\"\"}}"'
+  -d "{\"query\":\"open arkime sessions for source ip 10.0.0.1\",\"current_context\":{\"surface\":\"\"}}"'
 
 # /ask destructive -> HITL pause
+# Use the CONSTRAINED phrasing. Measured 2026-07-20, 12 runs: routes 12/12, exports
+# 11/12, refuses safely 1/12 (65% -> 92% vs pre-fix). The community-id phrasing refuses
+# ~1 run in 3 (fail-closed on unconstrained export, b38e4f35).
 ssh rlyeh 'docker exec 31smart_malcolm-api-1 curl -s -m 180 -X POST http://localhost:5000/mapi/ai/v1/ask \
   -H "Content-Type: application/json" \
-  -d "{\"query\":\"export pcap for community id 1:abc==\",\"current_context\":{\"surface\":\"\"}}"'
+  -d "{\"query\":\"export the pcap for traffic from 10.0.0.1\",\"current_context\":{\"surface\":\"\"}}"'
 
 # /confirm  (second call returns HTTP 409 already_resolved)
 ssh rlyeh 'docker exec 31smart_malcolm-api-1 curl -s -m 240 -X POST http://localhost:5000/mapi/ai/v1/confirm \
@@ -649,21 +797,46 @@ cd ~/_workspace/50.projects/31.SMART_malcolm && .venv/bin/python -m pytest api/p
 
 **Commands deliberately NOT in this cheat sheet, because they fail:**
 `curl -sk https://localhost/mapi/...` (TLS) · `curl -sk https://172.18.0.25/mapi/...` (401) ·
-`-d '{"workflow":"alert_triage"}'` (Empty query) · `python -m project.ai.mcp.run_servers --transport stdio`
-(ModuleNotFoundError) · `benchmark_models --model X --mode single` (flags don't exist) ·
+`-d '{"workflow":"alert_triage"}'` (Empty query) ·
+`benchmark_models --model X --mode single` (flags don't exist) ·
 `source .venv/bin/activate` (no such venv).
+
+🆕 *Removed from this fail-list 2026-07-20:
+`python -m project.ai.mcp.run_servers --transport stdio` — the `ModuleNotFoundError` was
+fixed in `f8c5a26a` and the command now resolves.*
 
 ---
 
 ## Appendix B — Risk / fallback during recording
 
-- 🔁 **Highest risk: routing non-determinism.** `open arkime` was correct **1 time in 6**.
-  Use only the three queries verified 3/3 this session: `open arkime sessions`,
-  `open the DNS dashboard`, `open the Suricata Alerts dashboard`. If a query misroutes on
-  camera, **re-run it** — it is a sampling failure, not a broken build — or fall back to
-  `open the DNS dashboard`, the most stable of the three.
-- ⚠️ **Do not ad-lib queries.** `show me arkime sessions from the last 24 hours` returns a
-  500 (`AttributeError: 'list' object has no attribute 'items'`).
+- 🔁 **Highest risk: routing non-determinism.** Still the single biggest on-camera hazard.
+  `open arkime` was correct **1 time in 6**. Use only these, all measured:
+  | query | result | runs |
+  |---|---|---|
+  | `open arkime sessions for source ip 10.0.0.1` | `arkime:open`, `ip.src == 10.0.0.1` | ✅ **10/10** |
+  | `open the DNS dashboard` | `opensearch_dashboards:open`, "DNS" | ✅ 3/3 |
+  | `open the Suricata Alerts dashboard` | `opensearch_dashboards:open` | ✅ 3/3 |
+  | `show me the SSH dashboard` | `opensearch_dashboards:open` | ✅ 3/3 |
+  | `suricata alerts` | `opensearch_dashboards:open` | ✅ 3/3 |
+  | `/open dns` | DNS dashboard | ✅ 3/3 |
+  | `who owns 10.50.1.10` | `/netbox/search/?q=10.50.1.10` | ✅ 3/3 |
+
+  If a query misroutes on camera, **re-run it** — it is a sampling failure, not a broken
+  build — or fall back to `open the DNS dashboard`.
+- ⚠️ 🆕 **`lateral movement detections` is NOT reliable — it was the manual's primary Act 2.2
+  query.** Measured 2026-07-20: it routed to **three different dashboards in three runs**
+  (Connections / Overview / Security Overview) and **never** to the "Lateral Movement
+  Detections" dashboard the narration promises. The earlier "3/3 deterministic" claim for
+  it was wrong. Do not use it.
+- ⚠️ **Do not ad-lib queries.** 🆕 `show me arkime sessions from the last 24 hours` no
+  longer 500s, but emits invalid Arkime syntax (`@timestamp == now-24h`) and silently
+  matches nothing — worse on camera than a crash.
+- ⚠️ 🆕 **`strelka:open` has no navigation branch** in `_build_action` — it returns "no
+  navigation available" 3/3. Avoid Strelka queries entirely.
+- ⚠️ 🆕 **`/filter last 7 days` is a structural no-op** — always returns `now-1d`. Cut from
+  Act 2.3.
+- ✅ 🆕 **Latency is not a risk.** Held ~1.1–1.3 s across every call measured 2026-07-20.
+  No dead air to talk over on `/ask`.
 - **If `/ask` returns `intent=unknown` for everything** → check the socat relay on
   `172.17.0.1:11434` first. A dead relay is indistinguishable from a routing regression.
 - **If browser TLS fails** → you are on `localhost` or the physical NIC. Use
@@ -674,6 +847,8 @@ cd ~/_workspace/50.projects/31.SMART_malcolm && .venv/bin/python -m pytest api/p
   *most recent* `/ask` response. A second confirm on the same thread is a 409 **by design**
    — that's the demo, not a failure.
 - 🔁 **Timing:** Act 8.1's test run is ~71 s of dead air. Plan the talk-over or pre-record.
-- 🔁 **Act 4 (MCP) should be treated as cut** unless the parallel investigation lands a fix
-  before the shoot. Redistribute its 2 minutes to Acts 6.2/6.3, which are new, working, and
-  currently under-sold.
+- 🆕 **Act 4 (MCP) is no longer cut** — all three blockers were fixed 2026-07-20. Budget
+  its time back in, but **do not demo an external client attach you haven't rehearsed**.
+- 🆕 **Act 2.5 may show a refusal rather than an export** if the model leaves the export
+  expression unconstrained. That is the safety guard working as designed, and there is
+  scripted narration for it in Act 2.5. Rehearse the export query the morning of the shoot.

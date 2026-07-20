@@ -3,6 +3,17 @@
 **Branch:** `malcolm-ai-integration` (post-migration tip: `langchain-poc` — see ADR-007)
 **Substrate (post 2026-06-10 cutover):** LangGraph `StateGraph` with `OpenSearchSaver` checkpointer, MCP tools surfaced via `langchain-mcp-adapters` over streamable-HTTP, defensive-routing fallback chain, HITL `interrupt_before` on destructive tools.
 
+> ## ⚠️ Before you run anything: read [`DEV_STACK.md`](./DEV_STACK.md)
+>
+> This document describes **what the system is**, not how to run it. Do **not**
+> `docker compose up` this stack on a workstation — the 29-container stack
+> OOM'd and took a 62 GiB host down on 2026-07-07. The stack runs on rlyeh and
+> you reach it over an ssh tunnel.
+>
+> [`DEV_STACK.md`](./DEV_STACK.md) is the operational runbook: spin-up, the
+> tunnel, telemetry, **how to run the test suite** (it cannot run in the api
+> container as shipped), MCP server startup, and host sync.
+
 ## What This Is
 
 An AI-powered analyst assistant for Malcolm that works in two modes:
@@ -126,7 +137,7 @@ api/project/ai/
 │   │   ├── manifest.yml          #     UI-level → service-level tool mapping
 │   │   ├── catalog.py            #     ToolManifest loader
 │   │   └── translators.py        #     Param translation functions
-│   ├── models/*.yml              #   Model cards (40 Ollama/Anthropic models, incl. quant ladders)
+│   ├── models/*.yml              #   Model cards (43 Ollama/Anthropic models, incl. quant ladders)
 │   ├── models/catalog.py         #   ModelCatalog — glob-based auto-discovery
 │   ├── commands/*.yml            #   Slash command definitions (5 commands)
 │   ├── commands/catalog.py       #   CommandCatalog
@@ -456,7 +467,7 @@ The MCP servers (`api/project/ai/mcp/README.md`) ship two transports:
 3. **Python handles facts, LLM handles language** — Deterministic enrichment before LLM, deterministic execution after.
 4. **YAML plug-and-play** — Drop a file, system discovers it. No code changes.
 5. **Single source of truth** — Tool manifest owns tool definitions, connections.py owns service config.
-6. **Two-tier tool names** — Small routing-shortcut vocabulary (7 UI-level tools) for small-model accuracy, service-level tools (16+) for execution.
+6. **Two-tier tool names** — Small routing-shortcut vocabulary (7 UI-level tools) for small-model accuracy, service-level tools (34) for execution. The 34 = 19 direct-HTTP `@tool`s in `agent/tools.py` + `core:next_page` (`agent/middleware/pagination.py`) + 14 MCP tools (9 from `mcp/malcolm_server.py`, 5 from `mcp/malcolm_api_server.py`). The MCP count degrades to 0 with a warning if the MCP servers are unreachable — see `build_all_tools()` in `agent/tools_registry.py`.
 7. **LangChain + LangGraph is the substrate (post-migration)** — First-party LangChain providers (`langchain-ollama`, `langchain-anthropic`, `langchain-openai`) drive the LLM calls; `any-llm` is retained as a library for airgap fallback only (no gateway container). MCP tools are surfaced through `langchain-mcp-adapters` over streamable-HTTP. State, checkpointing, HITL, audit, and tracing are properties of the graph substrate, not bespoke code.
 
 ## What's NOT Here
@@ -468,8 +479,6 @@ The MCP servers (`api/project/ai/mcp/README.md`) ship two transports:
 
 ## Known Issues / Next Steps
 
-- **Sync `StructuredTool`-over-async @tool defect (Patch-15/16 candidate)** — surfaced during M3-I2-03. Production direct-HTTP tools in `agent/tools.py` are `async def @tool`; `langchain-core>=1.0` raises `NotImplementedError` when `StructuredTool.invoke()` (sync) is called on an async-only tool. `paginate` + `audit_wrap` middleware currently call sync `.invoke()`. Net effect: sync `graph.invoke()` cannot drive any production direct-HTTP tool today — only `ainvoke` paths work end-to-end. M3-I2-03/04/05 tests used sync stubs / stub models to side-step this. A fix (async-all-the-way or a sync-shim wrapper) is needed in a follow-on iteration.
-- **`_safety_two_step_impl` is incompatible with the routing-shortcut catalogue** — step-2's description lookup against `build_all_tools()` does not match the shortcut names step-1 emits. Rewire is a Patch-15/16 candidate; `_tool_catalog` retained pending that work.
 - Widget non-Shadow-DOM may conflict with host page CSS in some edge cases.
 - AI subsystem will eventually move to its own Docker container.
 - Strelka MCP server doesn't exist yet (`strelka:open` routes through OpenSearch).

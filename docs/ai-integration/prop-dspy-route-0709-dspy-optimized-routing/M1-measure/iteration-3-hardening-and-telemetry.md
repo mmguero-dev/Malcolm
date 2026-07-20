@@ -113,7 +113,44 @@ This iteration realizes proposal `prop-dspy-route-0709/P2.1` (T4, known-defect r
 - **Open Questions:** none
 - **Notes:** Audit F1 demoted this from a fix to a regression test because Patch 15 already landed the two-step shortcut alignment (rebased onto post-M3 patch state). Proposal anchor: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L227-L231`.
 
-### M1-I3-03: Async-`StructuredTool` guard test
+### ~~M1-I3-03: Async-`StructuredTool` guard test~~ — ✅ **OBSOLETE (2026-07-20): THE DEFECT WAS REAL, AND IS FIXED ELSEWHERE**
+
+> **🛑 DO NOT EXECUTE THIS ISSUE AS WRITTEN. Drop it or rewrite it before starting M1-I3.**
+>
+> This issue was scoped as a **bounded spike** to "reproduce-or-prove-absent" a defect audit F3 had
+> re-characterized as **latent**. That framing is now **settled by measurement, not by spike**:
+>
+> **The defect was REAL, not latent, and far worse than "potentially latent" implied.**
+> `_tool_executor` was a sync `def` while **all 19 `@tool`s are `async def`**, so it could execute
+> **no tool at all** — every dispatch raised *"StructuredTool does not support sync invocation."*
+> Two further defects compounded it: `ToolManifest.resolve()` (the UI-name → registry-name bridge)
+> had **zero callers repo-wide**, so every LLM-emitted tool name missed the audited registry; and
+> the sync `build_all_tools` refuses to run inside a live event loop, silently degrading the
+> registry from **34 tools to 20**.
+>
+> **Fixed and live-verified on rlyeh, 2026-07-20**, by the sibling `prop-langgraph-0513/M4-I1`:
+> - `ecbddbef` — `fix(langgraph): M4-I1-01..04,06 — tool_executor could not execute ANY tool`
+> - `581ac14f` — `test(langgraph): M4-I1-05 — acceptance gate for async tool dispatch`
+>
+> **The standing guard this issue asked for ALREADY EXISTS**, and is stronger than what was
+> specified here. `581ac14f` drives every assertion through the **real compiled graph** via
+> `graph.ainvoke(...)` — never `.func`/`.coroutine` on a tool directly — and is
+> **mutation-verified**: reverting `await bound.ainvoke` → `bound.invoke` reproduces the original
+> `NotImplementedError`. Suite: **1566 passed / 18 skipped / 1 xfailed**.
+>
+> **⚠️ Note the method lesson, which outlives the issue.** This issue's own premise — drive
+> `_tool_executor` "through a **sync** caller" — was the right instinct. The defect survived ~1548
+> green tests precisely because every existing test reached tools via `.func`/`.coroutine` to
+> sidestep `InjectedState` marker-stripping, so the composed production path was never executed
+> ([[feedback_hermetic_test_blind_spots]] species 1). **A guard that repeated that shortcut would
+> have recreated the blind spot verbatim.**
+>
+> **Effect on M1-I3:** this issue's **S (3–4h)** estimate and, more importantly, its **unbounded
+> contingency fix** (flagged as a tail risk in `review-milestone.md` and as a bounding concern in
+> its Recommendation 6) are **both removed** from the iteration. M1-I3 is correspondingly smaller
+> and less variable.
+
+*Original description, retained for the record:*
 
 - **Description:** Add a guard test that reproduces-or-proves-absent the latent sync-over-async `StructuredTool` defect by driving `_tool_executor` through a **sync** caller; commit the test as a standing guard. Fix (async-all-the-way or a sync shim) **only if** it reproduces — otherwise the test documents absence. Bounded spike-style issue producing a committed artifact. Implements `prop-dspy-route-0709/P2.1`(c).
 - **Labels:** testing, routing, python
@@ -122,6 +159,13 @@ This iteration realizes proposal `prop-dspy-route-0709/P2.1` (T4, known-defect r
 - **Blocked by:** none
 - **Open Questions:** none
 - **Notes:** Audit F3 re-characterized this as latent: the `/ask` regression Patch 16 targeted was actually a RunnableConfig-missing-`configurable.models` bug fixed by Patch 18, so the async-tool defect "remains potentially latent" pending reproduction through a sync caller. Proposal anchor: `github.inl.gov:SMART/malcolm@4290f3e9:docs/ai-integration/proposals/dspy-optimized-routing-07-09-2026.md:L235-L241`.
+  **⚠️ CORRECTION (2026-07-20): audit F3's "latent" characterization was WRONG.** The defect was
+  **active and total** — no tool could execute. F3 was right that Patch 16 misdiagnosed the *`/ask`
+  intent=unknown regression* (that really was the RunnableConfig bug), but it wrongly inferred from
+  that misdiagnosis that the async defect itself might not exist. It did exist; it was simply
+  **masked** — `AI_EXECUTE_ENABLED` defaults false, `/ask` halts at `interrupt_before` before ever
+  reaching `tool_executor`, and the hermetic suite dispatched via `.func`/`.coroutine`. **F3 is now
+  CLOSED as "confirmed real, fixed" — not as "proved absent."** See `ecbddbef` + `581ac14f`.
 
 ### M1-I3-04: Routing-telemetry schema and index alignment
 

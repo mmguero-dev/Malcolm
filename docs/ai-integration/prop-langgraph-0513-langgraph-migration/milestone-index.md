@@ -5,7 +5,7 @@ permalink: prop-langgraph-0513/planning/milestone-index
 sop-version: 1.3
 initiative: prop-langgraph-0513-langgraph-migration
 proposal: docs/ai-integration/proposals/langgraph-migration-05-13-2026.md
-last-updated: 2026-07-14
+last-updated: 2026-07-20
 ---
 
 # Milestone Index — LangGraph Migration (prop-langgraph-0513)
@@ -24,11 +24,17 @@ Master status dashboard for the LangGraph migration initiative. Sourced from the
 | M2 | tools-safety-workflow | Direct + MCP tools wired through `AuditedTool` and pagination middleware; `SafetyGate`, destructive-tool HITL, and R-override fallback routing operational; workflow runtime executor passes all 5 shipped workflows end-to-end. (P3-P5, ~5.5d) | M1 | executed (M2-I1 acceptance gate GREEN at 180/180; M2-I2 acceptance gate GREEN at 267/267; M2 milestone functionally complete; fast-forwarded into `langchain-poc`; Phase 3 deferred-verification complete with 3 follow-up production-readiness fixes — live HITL flow 5/5 smoke GREEN at 278/278 tests) | [M2-tools-safety-workflow/](M2-tools-safety-workflow/) |
 | M3 | cutover-and-acceptance | Flask `/mapi/ai/v1/*` and MCP `ask`/`workflow` driven by the new graph; hand-rolled loop deleted; 14-query benchmark ≥ baseline; doc supersession patches applied. (P6-P8, ~3.5d) | M2 | **executed** (M3-I1 + M3-I2 complete on integration `prop-langgraph-0513/M3-I2` at HEAD `e70b31ee`; M3-I1 7/7 issues GREEN; M3-I2 8/8 issues GREEN across 3 rounds; acceptance gates cleared: benchmark primary 10-11/14 ≥ 10/14 baseline + Haiku 14/14 ≥ 95% floor; 294 host-side / 7 live-OS / 7 integration-skip; AI_BRANCH_OVERVIEW + ADR-007 finalized at `b1cd5a54` flipping ADR status `Accepted → Implemented`; Phase 5 fast-forward into `langchain-poc` pending; Phase 3 deferred-verification parked per M2 precedent to `/tmp/m3-i2-ui-prep-handoff-2026-06-10.md`) | [M3-cutover-and-acceptance/](M3-cutover-and-acceptance/) |
 
-| M4 | async-tool-execution | **Defect remediation (post-M3).** `tool_executor` can actually dispatch the shipped tool set: an async path through all three wrapper layers (`paginate` → `audit_wrap` → `_tool_executor`), the graph driven by `ainvoke` at the five `routes.py` callsites, and an acceptance gate that dispatches a real async tool **through the compiled graph**. (~2.5d) | M3 | `ready` (scoped 2026-07-17; 1 iteration, 5 issues, unexecuted) | [M4-async-tool-execution/](M4-async-tool-execution/) |
+| M4 | async-tool-execution | **Defect remediation (post-M3).** `tool_executor` can actually dispatch the shipped tool set: an async path through all three wrapper layers (`paginate` → `audit_wrap` → `_tool_executor`), the graph driven by `ainvoke` at **all nine** graph-driver callsites (the plan said five — see below), and an acceptance gate that dispatches a real async tool **through the compiled graph**. (~2.5d planned) | M3 | **executed** (2026-07-20 on `langchain-poc`; 5 planned issues + 1 unplanned — M4-I1-06 — landed across `ecbddbef`+`581ac14f`; acceptance gate GREEN and mutation-verified; hermetic suite 1594 passed / 18 skipped / 1 xfailed; live-verified on rlyeh; retrospective review pass `pass-with-concerns` / milestone `ready`; 3 downstream defects found by the live run and fixed at `fce34e5d`+`b49ef308`+`b38e4f35`) | [M4-async-tool-execution/](M4-async-tool-execution/) |
 
 **Total**: 12.5d across M1–M3 (matches proposal Implementation Summary) + ~2.5d M4 defect remediation.
 
 ## M4 — why a post-M3 milestone exists
+
+> **RESOLVED 2026-07-20 (`ecbddbef` + `581ac14f`).** This section is retained as the historical
+> statement of the defect that motivated the milestone. It is written in the present tense of
+> 2026-07-17, when the defect was live. **Every code anchor it cites has since moved** — the
+> post-fix anchors are given inline below. See the *Post-fix state* subsection and the
+> 2026-07-20 decision-history entry for what actually shipped.
 
 **All 19 `@tool`s in `agent/tools.py` are `async def`; the entire dispatch chain is sync.** Every tool
 invocation through the graph raises `NotImplementedError: StructuredTool does not support sync
@@ -38,15 +44,17 @@ the sibling `prop-grounding-0709` M3 Phase-3 live run (`9efaf069`; addendum in t
 `malcolm_api:list_fields` — a long-shipped tool — fails identically, so this is **ours, not the
 sibling's**.
 
-Chain (each link verified in-pass): `_tool_executor` sync (`graph.py:269`) → `bound.invoke(...)`
-(`:458`) → audit `_wrapped` sync, `from_function(func=..., no coroutine=)` (`audit.py:704`) →
-`tool.invoke(kwargs, config=config)` on an async-only inner tool → raise. The pagination wrapper has
-the same shape (`pagination.py:271,304`). No `ainvoke` path exists in `graph.py`.
+Chain (each link verified in-pass **at 2026-07-17 HEAD**): `_tool_executor` sync (`graph.py:269`) →
+`bound.invoke(...)` (`:458`) → audit `_wrapped` sync, `from_function(func=..., no coroutine=)`
+(`audit.py:704`) → `tool.invoke(kwargs, config=config)` on an async-only inner tool → raise. The
+pagination wrapper has the same shape (`pagination.py:271,304`). No `ainvoke` path exists in
+`graph.py`.
 
 Latent behind three masks: `AI_EXECUTE_ENABLED` defaults false; `/ask` never reaches `tool_executor`
 (static `interrupt_before`, and `/ask` abandons the thread there); and every test invokes tools via
 `.func`/`.coroutine` to sidestep `InjectedState` marker-stripping — so the composed production path
-was never executed by ~300 green tests.
+was never executed by ~300 green tests. *(That "~300" figure was already stale when written — the
+suite stood at 1548 at the time of the fix.)*
 
 **The fix was already named in-tree:** `audit.py:60-68` offers "(a) make this wrapper async via
 `StructuredTool(coroutine=_awrapped)` or (b) hook a graph-end callback". **(b) shipped** as
@@ -55,7 +63,35 @@ makes tools *runnable*, while (b) only made their audit rows *shippable*.
 
 **Downstream unblocked by M4:** `prop-grounding-0709`'s A1 grounding retrieval tools become reachable
 at agent runtime, and `tier_hit` becomes populatable — closing that initiative's **OQ-007 runtime
-mirror** of the corpus-fitness loop, currently recorded there as structurally impossible.
+mirror** of the corpus-fitness loop, previously recorded there as structurally impossible.
+
+### Post-fix state (verified in-pass 2026-07-20, at `b38e4f35`)
+
+Every link in the chain above is now async. Anchors re-verified by opening each file this pass:
+
+| 2026-07-17 claim (now false) | 2026-07-20 reality |
+|---|---|
+| `_tool_executor` is sync `def` — `graph.py:269` | `async def _tool_executor` — `graph.py:321` |
+| dispatch is `bound.invoke(...)` — `graph.py:458` | `result = await bound.ainvoke(envelope, config=config)` — `graph.py:551` |
+| audit `from_function(func=..., no coroutine=)` — `audit.py:704` | `async def _awrapped` — `audit.py:740`; `from_function` at `:800` now passes `coroutine=_awrapped` at `:802` |
+| pagination `inner.invoke(kwargs)` / `from_function` no `coroutine=` — `pagination.py:271,304` | `async def _apaginated` — `pagination.py:309`; `from_function` at `:337` passes `coroutine=_apaginated` at `:339` |
+| "No `ainvoke` path exists in `graph.py`" | `graph.py:467` awaits `abuild_all_tools(state)`; `:551` awaits `bound.ainvoke` |
+
+**Two corrections to the milestone's own framing, both surfaced by execution:**
+
+1. **The callsite census was wrong.** The plan asserted **five** `graph.invoke` drivers (all in
+   `routes.py`). There were **nine**: `routes.py:351,687,987,1028,1340` **plus**
+   `mcp/malcolm_server.py:217,604` **plus** `tests/eval/runner.py:327` and
+   `tests/benchmark_models.py:524` (the latter two wrapped in `asyncio.to_thread(graph.invoke, ...)`,
+   which is why a naive `graph.invoke(` scan of `routes.py` alone missed them). Verified by
+   `git grep -n "graph\.invoke(" ba15217f`. The two MCP callsites are the substantive miss —
+   leaving them sync would have kept **external MCP clients on the broken path** while the Flask
+   surface worked. A tenth textual occurrence, `tracing.py:808`, is a docstring example and was
+   updated for consistency only.
+2. **A second, independent defect shipped alongside the async one** and was never in the plan —
+   see **M4-I1-06** in the iteration file. `ToolManifest.resolve()` (`config/tools/catalog.py:69`)
+   had **zero callers repo-wide**, so every UI-level tool name the LLM can emit missed the audited
+   registry entirely. Async dispatch alone would not have made a single tool run.
 
 ## Concurrency
 
@@ -85,6 +121,8 @@ Maximum concurrent in-progress milestones: **1** (solo execution on the `langcha
 | P8 (Documentation & supersession) | ~0.5d | M3 |
 
 ## Decision history
+
+- **2026-07-20** — **⚙️ M4 milestone EXECUTED. `tool_executor` can dispatch tools for the first time; acceptance gate GREEN and mutation-verified.** Landed directly on `langchain-poc` across 5 commits (`ecbddbef` → `b38e4f35`); **no integration branch and no round-based fan-out** — a single-operator serial run, a deviation from the multi-agent-execution SOP that is recorded rather than excused. **What shipped:** (1) `fix(langgraph)` `ecbddbef` — **M4-I1-01..04 plus an unplanned M4-I1-06**. Async twins at each wrapper layer (`_apaginated` at `pagination.py:309` passed as `coroutine=` at `:339`; `_awrapped` at `audit.py:740` passed at `:802`); `_tool_executor` converted to `async def` (`graph.py:321`) awaiting `bound.ainvoke` (`:551`); **nine** graph drivers converted to `ainvoke`, not the five the plan listed. In both middleware layers the sync/async twins **share one body** for everything that shapes an `AuditEntry`, so the paths cannot drift — a divergence there would silently corrupt the telemetry drain's projection. `_tool_executor` also now awaits `abuild_all_tools` (`graph.py:467`) rather than `build_all_tools`: **the sync builder refuses to run inside a live event loop, so calling it from an async node silently degraded the registry from 34 tools to 20, dropping all 14 MCP tools.** That degradation was not foreseen by the plan; it was caught only because M4-I1-03's spec said "verify rather than assume" which node conversions were needed. (2) `test(langgraph)` `581ac14f` — **M4-I1-05 acceptance gate**, 7 tests, every one driving the REAL compiled graph via `graph.ainvoke`; nothing touches `.func`/`.coroutine`/`.invoke` on a tool directly. **MUTATION-VERIFIED**: each half of the fix was reverted and the gate reproduced the original defect (reverting `await bound.ainvoke` → `bound.invoke` fails (a)(b)(e) with `NotImplementedError`; reverting `abuild_all_tools` → `build_all_tools` fails (f) with `reached=['sync']`). An earlier draft patched the registry builder — the seam under test — and failed mutation 3 on the patch target rather than the property, i.e. it would have been *green for the wrong reason*; the mutation demand in the plan is what caught that. (3) `fce34e5d` + `b49ef308` + `b38e4f35` — **three downstream defects that only became visible once dispatch worked**, all found by the Phase-3 live run: LLM-authored `filters` routinely arrives as a list-of-objects and was being silently discarded (widening every query to match-all), `_build_action` carried a duplicate of the same `arkime:export` defect, and — the serious one — **`arkime_export_pcap` reached the tool with an unconstrained `"*"` expression in 7 of 20 rehearsal runs (3/3 on the scripted demo query), which with `date=-1` means the entire capture across all time**. Those calls ACTUALLY EXECUTED post-M4; only an incidental Arkime 401 prevented a full-capture export, and the graph still recorded `outcome: success`. Fixed by making the tool **FAIL CLOSED** on an empty/`*` expression rather than by relying on filter-shape coverage, because reaching that tool means an operator approved *the request they saw*, not a total dump. **M4-I1-06 — the unplanned half.** `ToolManifest.resolve()` (`config/tools/catalog.py:69`) had **zero callers repo-wide**, so the LLM's UI-level tool vocabulary (`arkime:export`, `netbox:search`, …) never mapped onto the audited registry's `@tool` keys (`arkime:export_pcap`, `netbox:lookup_device`, …) and **every** dispatch degraded to `outcome=skipped, tool not in audited registry`. Now wired at `graph.py:308`, deliberately **after** `enforce_allowlist` and `detect_destructive` — `manifest.yml` keys `destructive: true` by UI name, so translating earlier would defeat the HITL gate. This was never scoped, sized, or reviewed; it is roughly half of what shipped. **Root cause of the miss:** the plan's causal-chain analysis reasoned *backward from a stack trace*, so it found every link that `raise`s and was structurally blind to a defect whose signature is a silent `outcome=skipped`. **Two tests were passing precisely BECAUSE dispatch was broken** — both asserted `"tool_executor" in trail_names` as a proxy for "the executor fired", but that name is emitted ONLY by `_executor_skip_audit`; re-expressed to assert the resolved tool dispatched and that no skip row was emitted. This is a **fourth species** for [[feedback_hermetic_test_blind_spots]], distinct from the three masks the plan enumerated. **Verification — two distinct classes, deliberately not conflated:** *hermetic* = suite 1594 passed / 18 skipped / 1 xfailed (from 1548 baseline; author-reported from commit trailers — this fork has no CI and no pytest in the api container, so it is not independently reproducible); *live on rlyeh* = 34-tool registry confirmed, the full HITL export chain dispatching with the correct expression (`safety_single(arkime:export)` → `tool_selector` → [interrupt] → `confirm_endpoint(approved)` → `arkime:export_pcap` `{"outcome":"success","node_name":"tool_executor","duration_ms":4}`), and `tier_hit` populating. **Downstream:** `prop-grounding-0709`'s **OQ-007 runtime mirror** is now closed — that initiative's M3 Phase-3 sign-off records `tier_hit` as structurally unpopulatable, and M4-I1-05 test (e) asserts it populating through the compiled graph. **Review posture:** M4 executed **without the mandatory pre-execution review pass** required by `AGENTS.md:50-55` — the only milestone in M1–M4 to do so. A **retrospective** review was conducted 2026-07-20 rather than waived: `review-iteration-1-async-tool-dispatch.md` (verdict `pass-with-concerns`) and `review-milestone.md` (verdict `ready`, scoped to the shipped outcome, with the reviewer recording explicitly that **a pre-execution review of this plan would have returned `needs-iteration-revision`** on the callsite-census error alone). **Plan defects recorded as process signal** (see the iteration file's *Plan defects surfaced during execution* section): five-vs-nine callsites (stated 5× in the iteration file and baked into this index's M4 goal row), the unbudgeted test-side driver conversion, three undeclared labels (`defect`, `middleware`, `api`), zero SHA-anchored permalinks (M2 and M3 both anchored), and no completion-criteria section in the original plan. **Supersession:** Patch 16 — long carried as `NOT YET APPLIED` and marked "misdiagnosed" — is now **flipped to applied**; its *hypothesis* was misdiagnosed as the cause of the 2026-06-10 `intent=unknown` symptom (Patch 18 was that fix), but **the defect it described was real all along** and is what M4 fixed. Its four "remains potentially latent" statements are cleared, and **Patch 20** records the M4 remediation. **M4 advances from `ready` to `executed`.**
 
 - **2026-07-14** — **📡 Post-M3 telemetry hardening: AI traces now terminate in Malcolm's own OpenSearch; asgard Langfuse dropped.** Operational follow-on to the M3 observability wiring, landed on `langchain-poc` (tip `21f82ec1`, synced carcossa/origin/rlyeh). **What changed:** (1) `feat(telemetry)` `264f607c` — removed the asgard Langfuse env / `extra_hosts` pin / `langfuse-ca.pem` bind mount from `docker-compose.override.yml`; the asgard ingress was returning 503 and every span export failed (log noise only — `BatchSpanProcessor` is async, so it cost no request latency). Spans always went to the OpenSearch `_bulk` exporter anyway (Langfuse was only ever the *secondary* mirror). Langfuse exporter code stays, env-gated on `LANGFUSE_*`, so re-enable is config-only. (2) **Reindexed `malcolm_ai_traces-000001` to fix its mappings** — the concrete index from M2 Phase 3 carried dynamic `text` mappings for `traceId`/`spanId`/`parentSpanId`/`serviceName`/`kind`/`traceState` because it was created *before* `_put_traces_template` existed (the exact "retains its inferred mapping" hand-off flagged in the 2026-06-09T18:00 entry below). `text` fields can't be aggregated, so spans could never be grouped into traces. Reindexed through a correctly-templated index; all 2241 spans preserved, fields now `keyword`. (3) `feat(dashboards)` `21f82ec1` — `dashboards/scripts/shared-object-creation.sh` now POSTs `observability:traceAnalyticsCustomModeDefault=true` + `observability:traceAnalyticsSpanIndices=malcolm_ai_traces-*` on every startup, so OpenSearch Dashboards → Observability → Trace Analytics reads our index instead of its default `otel-v1-apm-span-*`. Verified end-to-end: 13 spans/`/ask` group under `traceGroup: LangGraph`, zero export errors. (4) Related perf fix `79a16ae3` — checkpoints index `refresh_interval` 1s → 200ms (`refresh="wait_for"` writes were each blocking ~1s; ~5s/request removed, `/ask` 6000ms → 1250ms). Full setup documented in `AI_BRANCH_OVERVIEW.md` (Tracing/telemetry section) + `docs/ai-integration/DEV_STACK.md`. **⚠️ CARRYOVER — dashboards-helper image rebuild required:** the `shared-object-creation.sh` edit is baked into the `dashboards-helper` image (run via supercronic, not bind-mounted), so the committed provisioning only takes effect on the next `docker compose build dashboards-helper` (or full rebuild). The exact committed commands were validated by a quick test — run verbatim in the running dashboards-helper container's env from a clean-slate reset, both returned HTTP 200 and the settings verified set — so the *logic* is proven; what's unverified is only the image bake. The running rlyeh stack already has the settings applied out-of-band, so there is no functional gap today. **Caveat found during testing:** on the current rlyeh `dashboards-helper` instance the supercronic `shared-object-creation.sh` job has been stuck "still running" since 2026-06-11 (797h), so it has NOT re-run there — after a rebuild, confirm the fresh container's first run actually applies the two settings (check them via the OSD settings API) rather than assuming the cron fired.
 
