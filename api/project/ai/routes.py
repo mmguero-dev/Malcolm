@@ -1464,7 +1464,15 @@ def _build_action(tool, params):
         return {"type": "filter", "params": params, "description": "Apply filter"}
 
     elif tool == "arkime:export":
-        expression = params.get("expression", "")
+        # Same shape rule as the arkime:open branch above: the model emits
+        # ECS ``filters``, not a literal ``expression``. Reading only
+        # ``expression`` here produced an empty Arkime URL and a bare
+        # "Arkime export: " description on every export intent — the
+        # user-visible twin of the translator defect fixed in
+        # config/tools/translators.py:arkime_export.
+        expression = params.get("expression") or ecs_filters_to_arkime_expression(
+            params.get("filters", {})
+        )
         url = build_arkime_url(expression)
         return {"type": "url", "url": url, "description": f"Arkime export: {expression}"}
 

@@ -90,3 +90,29 @@ def test_arkime_open_and_export_agree_on_the_same_filters():
         arkime_open({"filters": LIVE_LIST})["expression"]
         == arkime_export({"filters": LIVE_LIST})["expression"]
     )
+
+
+# ---------------------------------------------------------------------------
+# The nav-action builder carried a duplicate of the same defect.
+# ---------------------------------------------------------------------------
+
+def test_build_action_export_url_carries_the_expression():
+    """routes._build_action had its own `params.get("expression")` copy.
+
+    Demo-visible: every export intent rendered an empty Arkime URL and a
+    bare "Arkime export: " description.
+    """
+    from project.ai.routes import _build_action
+
+    action = _build_action("arkime:export", {"filters": LIVE_LIST})
+    assert "ip.src" in action["url"], action
+    assert action["description"] != "Arkime export: "
+    assert "10.0.0.1" in action["description"]
+
+
+def test_build_action_open_and_export_agree():
+    from project.ai.routes import _build_action
+
+    opened = _build_action("arkime:open", {"filters": LIVE_LIST})
+    exported = _build_action("arkime:export", {"filters": LIVE_LIST})
+    assert opened["url"] == exported["url"]
