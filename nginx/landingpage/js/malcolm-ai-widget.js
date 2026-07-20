@@ -239,7 +239,7 @@
       else if (entry.type === 'confirm_done') {
         var del = document.createElement('div');
         del.className = 'maw-msg maw-msg-confirm';
-        renderOutcome(del, entry.text, entry.kind);
+        renderOutcome(del, entry.text, entry.kind, entry.url);
         chatLog.appendChild(del);
       }
       else if (entry.type === 'error') renderErrorMsg(entry.text);
@@ -370,11 +370,23 @@
     // NB key off `paused_at`, NOT `status` — a paused response still carries
     // status:"resolved".
 
-    function renderOutcome(parent, text, kind) {
+    function renderOutcome(parent, text, kind, url) {
       var out = document.createElement('div');
       out.className = 'maw-confirm-outcome maw-confirm-' + (kind || 'info');
       out.textContent = text;
       parent.appendChild(out);
+      // Some tools return a result the operator must act on — e.g. an export
+      // hands back a download URL rather than streaming the (possibly huge)
+      // file through the agent. Surface it as a clickable link, or the
+      // "executed" message is a dead end.
+      if (url && (url.charAt(0) === '/' || url.indexOf(window.location.origin) === 0)) {
+        var link = document.createElement('a');
+        link.className = 'maw-msg-link';
+        link.href = url;
+        link.textContent = 'Download ↓';
+        link.title = url;
+        parent.appendChild(link);
+      }
       scrollToBottom();
     }
 
@@ -398,6 +410,16 @@
           }
           if (payload && payload.error) {
             return {kind: 'toolerror', text: 'Approved, but the tool failed: ' + String(payload.error)};
+          }
+          // Success. If the tool handed back a URL to act on (e.g. an export
+          // download), carry it so the outcome can offer a link instead of a
+          // dead "executed" message. `note` is the tool's own phrasing.
+          if (payload && payload.url) {
+            return {
+              kind: 'ok',
+              text: payload.note || 'Approved — ready to download.',
+              url: payload.url
+            };
           }
           break;
         }
@@ -444,8 +466,8 @@
           return;
         }
         var outcome = describeConfirmResult(res.data);
-        renderOutcome(container, outcome.text, outcome.kind);
-        appendHistory({type: 'confirm_done', text: outcome.text, kind: outcome.kind});
+        renderOutcome(container, outcome.text, outcome.kind, outcome.url);
+        appendHistory({type: 'confirm_done', text: outcome.text, kind: outcome.kind, url: outcome.url});
       })
       .catch(function(err) {
         btnRow.classList.remove('maw-confirm-pending');
