@@ -86,7 +86,16 @@ def ecs_filters_to_arkime_expression(filters: dict) -> str:
 
     Handles list values (from merge_filters) as OR expressions,
     and special character quoting.
+
+    ``filters`` is LLM-authored and is **not** reliably a dict: observed live
+    as a ``list``, a ``str`` and ``None`` across repeated identical /ask calls
+    (~25% of requests), each raising ``AttributeError: '<type>' object has no
+    attribute 'items'`` and surfacing as a hard 500. A non-dict carries no
+    usable field:value pairs, so it degrades to "no filters" -> the ``"*"``
+    match-all this function already returns for an empty dict.
     """
+    if not isinstance(filters, dict):
+        filters = {}
     parts = []
     for ecs_field, value in filters.items():
         arkime_field = ECS_TO_ARKIME.get(ecs_field, ecs_field)
@@ -102,7 +111,12 @@ def ecs_filters_to_lucene_query(filters: dict) -> str:
     """Translate ECS field:value filters to a Lucene/DQL query string.
 
     Handles list values as OR groups and quotes values with special characters.
+
+    Same LLM-authored-shape guard as :func:`ecs_filters_to_arkime_expression`:
+    a non-dict degrades to "no filters" -> the ``"*"`` match-all below.
     """
+    if not isinstance(filters, dict):
+        filters = {}
     parts = []
     for field, value in filters.items():
         if isinstance(value, list):

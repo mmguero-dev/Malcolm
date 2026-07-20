@@ -102,6 +102,11 @@ class DashboardCatalog:
 
     def dashboard_url_with_filters(self, uuid, filters=None, from_time=None, to_time=None):
         base_url = self.dashboard_url(uuid, from_time, to_time)
+        # ``filters`` is LLM-authored; a non-empty non-dict (observed live as a
+        # list/str) passes the falsy check below and then explodes on .items().
+        # Degrade to "no filters" -> the unfiltered base_url.
+        if not isinstance(filters, dict):
+            filters = {}
         if not base_url or not filters:
             return base_url
 
