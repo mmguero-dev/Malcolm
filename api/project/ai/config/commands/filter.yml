@@ -9,11 +9,21 @@ llm:
     opensearch_dashboards:filter — Modify filters or time range on the current dashboard.
     Use when: "filter to last 2 years", "narrow to source IP 10.0.0.1", "change time range"
     Only valid when the analyst is already viewing a dashboard.
+    TIME RANGE: when the request is about time, emit time_range_from (and
+    time_range_to if given) as a relative OpenSearch expression — units are
+    y (years), M (months), w (weeks), d (days), h (hours), m (minutes).
+    Examples: "last 6 years" -> time_range_from: "now-6y"; "last 2 weeks" ->
+    "now-2w"; "last 24 hours" -> "now-24h"; "past 90 days" -> "now-90d".
+    Do NOT put the time inside filters; use time_range_from/time_range_to.
   context: >-
     opensearch_dashboards:filter — Modify filters or time range on the CURRENT view.
     Use when: "filter", "narrow", "change time range", or referencing values on this view.
     This keeps the analyst on their current view and applies changes.
     IMPORTANT: Use ONLY the fields listed above for this view.
+    TIME RANGE: emit time_range_from (and time_range_to if given) as a relative
+    expression with units y/M/w/d/h/m — "last 6 years" -> time_range_from:
+    "now-6y", "last 2 weeks" -> "now-2w", "last 24 hours" -> "now-24h".
+    Do NOT put the time inside filters.
   arkime: >-
     arkime:open — Refine the current Arkime session query by adding filters.
     Use when: "filter", "narrow", "add", "also show" — adds to the active expression.
