@@ -80,7 +80,7 @@ curl -s http://127.0.0.1:11434/api/generate \
 | Pane | Contents | Purpose |
 |------|---------|---------|
 | **Browser tab T1** | `https://172.18.0.25/` (Malcolm landing) | Acts 0, 2, 6 |
-| **Browser tab T2** | 🔁 `https://172.18.0.25/dashboards/` → dashboard **"Malcolm AI — Telemetry (Operator)"** (Langfuse dropped 2026-07-14) | Act 6 |
+| **Browser tab T2** | 🔁 Operator dashboard, deep-linked: `https://172.18.0.25/dashboards/app/dashboards#/view/malcolm-ai-telemetry-operator-dashboard` (Langfuse dropped 2026-07-14; must be imported first — see Act 6.0) | Act 6 |
 | **Browser tab T3** | `https://172.18.0.25/dashboards/` (warm) | Act 2.3 fallback |
 | **Terminal P1** | `cd ~/_workspace/50.projects/31.SMART_malcolm`, env sourced | All curl commands |
 | **Terminal P2** | `cd ~/_workspace/50.projects/31.SMART_malcolm` | File walkthroughs (acts 1, 5, 7) |
@@ -411,6 +411,42 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 
 ## Act 6 — Observability (~2 min)
 
+### 6.0 🔗 Direct links to the observability surfaces (VERIFIED 2026-07-20)
+
+All three resolve live on rlyeh @ `899d2554`. Two forms per link: through the
+**carcossa tunnel** (`https://localhost:8443`) and **on-box / bridge**
+(`https://172.18.0.25`). Both go through nginx Basic Auth.
+
+| Surface | Link (tunnel form) | What it actually shows |
+|---|---|---|
+| **Operator dashboard** | `https://localhost:8443/dashboards/app/dashboards#/view/malcolm-ai-telemetry-operator-dashboard` | ✅ REAL DATA — ~188 requests telemetered today: routing nodes, safety mode, **HITL `user_decision`**, **`duration_ms` latency**. This is the one to demo. |
+| **Agent Introspection dashboard** | `https://localhost:8443/dashboards/app/dashboards#/view/malcolm-ai-telemetry-introspection-dashboard` | ⚠️ RESOLVES BUT TIER PANELS ARE EMPTY — see the warning in 6.2b. Do **not** put this on screen. |
+| **Trace Analytics** | Menu (☰) → **Observability → Traces** (span index now set to `malcolm_ai_traces-*`) | ✅ 2,689 spans; ~13 per `/ask`, `traceGroup: LangGraph`. Deep-linked app route differs on OSD 3.5 — navigate via the menu, don't hand-type a URL. |
+| **Raw fact table (fallback)** | Discover → index pattern `malcolm_ai_telemetry-*` | The underlying rows, if a panel misbehaves on camera. |
+
+> ⚠️ **These dashboards are OUT-OF-BAND saved objects — a stack rebuild wipes them.**
+> They are committed at `dashboards/dashboards/malcolm-ai-telemetry-{operator,introspection}.json`
+> but the dashboards-helper image only imports `*.ndjson` from its BAKED `/opt/dashboards`,
+> so a fresh stack will NOT have them until the image is rebuilt. To re-provision without a
+> rebuild (this is exactly what was run 2026-07-20), and to re-point Trace Analytics:
+>
+> ```bash
+> # on rlyeh, from the repo root — import both bundles into the running OSD
+> C=31smart_malcolm-dashboards-helper-1
+> for b in operator introspection; do
+>   docker cp dashboards/dashboards/malcolm-ai-telemetry-$b.json $C:/tmp/ai-$b.json
+>   docker exec $C sh -c "jq -c '.objects[]' /tmp/ai-$b.json > /tmp/ai-$b.ndjson && \
+>     curl -s --config /var/local/curlrc/.opensearch.primary.curlrc \
+>       -XPOST 'http://dashboards:5601/dashboards/api/saved_objects/_import?overwrite=true' \
+>       -H 'osd-xsrf:true' --form file=@/tmp/ai-$b.ndjson"
+> done
+> # re-point Trace Analytics at the AI span index
+> docker exec $C sh -c "curl -s --config /var/local/curlrc/.opensearch.primary.curlrc \
+>   -XPOST 'http://dashboards:5601/dashboards/api/opensearch-dashboards/settings' \
+>   -H 'osd-xsrf:true' -H 'Content-Type: application/json' \
+>   -d '{\"changes\":{\"observability:traceAnalyticsSpanIndices\":\"malcolm_ai_traces-*\",\"observability:traceAnalyticsCustomModeDefault\":true}}'"
+> ```
+
 ### 6.1 Fire a query through the widget
 
 **Window:** T1.
@@ -447,21 +483,30 @@ Open this script in a 4th tab/window on a second monitor so you can glance at it
 
 ### 6.2b ✨ NEW — telemetry fact table + operator dashboard (recommended, ~60 s)
 
-See `demo-script.md` Act 6.2 for full narration. Verified live 2026-07-19:
-`malcolm_ai_telemetry-000001` (52 rows), both saved dashboards present
-("Malcolm AI — Telemetry (Operator)" and "(Agent Introspection)"), ISM policy
-`malcolm_ai_telemetry_ism` registered. Grounding index `malcolm-ai-grounding` holds
-6,546 docs — **narrate that as a live cluster count, not a curated corpus size.**
+See `demo-script.md` Act 6.2 for full narration. Verified live 2026-07-20:
+`malcolm_ai_telemetry-*` (752 rows), ISM policy `malcolm_ai_telemetry_ism`
+registered. Grounding index holds 6,546 docs — **narrate that as a live cluster
+count, not a curated corpus size.** The two saved dashboards were **NOT present
+until imported out-of-band on 2026-07-20** (see the re-provision block in 6.0);
+the earlier "both saved dashboards present" note was wrong — they render the
+committed bundle only after an explicit import.
 
-> 🆕 **The Agent Introspection tier panels are now demoable.** The 2026-07-19 warning
-> ("do NOT demo them — `tier_hit` is structurally unpopulatable until M4 lands") is
-> **obsolete**: M4 landed 2026-07-20, the grounding tools emit `tier_hit` on return
-> (`agent/tools.py:703,722`), and dispatch works, so the signal populates.
+> 🛑 **DO NOT demo the Agent Introspection tier panels — measured EMPTY 2026-07-20.**
+> The telemetry index has **zero rows with `tier_hit` populated**, so every tier panel
+> is blank. This is structural, not a rehearsal-warmup issue: `tier_hit` comes only from
+> grounding-tool dispatches, grounding tools are **not** in the `/ask` routing vocabulary
+> (so a normal query never reaches them), and the one path that does execute tools —
+> `/confirm` after a HITL approve — is deliberately **not** telemetry-drained. So no
+> normal-operation path writes a `tier_hit` row today. `tier_hit` IS live (proven through
+> the compiled graph, and it lands in the `/confirm` audit trail), it just never reaches
+> the fact table the dashboard reads. Tracked as a follow-up alongside the /confirm-drain gap.
 >
-> ⚠️ **Check them during rehearsal before committing to them on camera.** The panels
-> aggregate historical rows, so they only look populated if grounding tools have actually
-> been dispatched on this stack since M4. If they're still thin, stay on the Operator
-> dashboard — "it works, but nothing has exercised it yet" is a bad sentence to say live.
+> ✅ **The Operator dashboard IS demo-worthy.** ~188 telemetered requests today with real
+> routing, safety-mode, HITL `user_decision`, and `duration_ms` latency. Note its "tool
+> volume" panel shows the routing/stub nodes (`router.stub`, `safety_gate.stub`,
+> `safety_single`, `tool_selector`), NOT executed tools like `arkime:export_pcap` — same
+> reason: executed tools ride the undrained `/confirm` path. Frame it as "every request's
+> decision path and latency," not "which tools ran."
 
 ---
 
