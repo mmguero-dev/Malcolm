@@ -82,6 +82,7 @@ UPDATED_AT = "2026-07-17T00:00:00.000Z"
 
 # --- stable object ids (fixed => re-import overwrites in place) -------------
 DASH_ID = "malcolm-ai-telemetry-introspection-dashboard"
+NAV_ID = "malcolm-ai-telemetry-nav-introspection"
 V_REPEAT = "malcolm-ai-telemetry-repeat-queries"
 V_TIER_HIT = "malcolm-ai-telemetry-tier-hit"
 V_TIER_CORRECT = "malcolm-ai-telemetry-tier-correctness"
@@ -264,10 +265,11 @@ def _query_volume_timeline() -> dict:
 
 def _dashboard() -> dict:
     specs = [
-        (V_TIER_HIT, 0, 0, 16, 12),
-        (V_TIER_CORRECT, 16, 0, 16, 12),
-        (V_REPEAT, 32, 0, 16, 12),
-        (V_TIMELINE, 0, 12, 48, 16),
+        (NAV_ID, 0, 0, 48, 6),           # nav bar spans the top
+        (V_TIER_HIT, 0, 6, 16, 12),
+        (V_TIER_CORRECT, 16, 6, 16, 12),
+        (V_REPEAT, 32, 6, 16, 12),
+        (V_TIMELINE, 0, 18, 48, 16),
     ]
     panels_json, refs = operator._panels(specs)
     attrs = {
@@ -301,6 +303,7 @@ def build_bundle() -> dict:
     props = operator._load_template_properties()
     objects = [
         _dashboard(),
+        operator.nav_viz(NAV_ID, "Malcolm AI — Telemetry Nav (Introspection)", "introspection"),
         _repeat_queries(),
         _tier_hit_breakdown(),
         _tier_correctness(),

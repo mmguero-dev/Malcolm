@@ -3,13 +3,13 @@
     {
       "id": "malcolm-ai-telemetry-introspection-dashboard",
       "type": "dashboard",
-      "updated_at": "2026-07-21T00:00:00.000Z",
+      "updated_at": "2026-07-17T00:00:00.000Z",
       "version": "1",
       "attributes": {
         "title": "Malcolm AI \u2014 Telemetry (Agent Introspection)",
         "hits": 0,
         "description": "Agent-introspection view of the malcolm_ai_telemetry-* fact table (prop-grounding-0709 M3-I2-04): repeat queries by query_hash, which tier answered (tier_hit), tier correctness where labeled (tier_correct), and unique-query volume over time. The runtime companion to the telemetry:query_history retrieval tool. No raw query text is ever stored or shown \u2014 only the query_hash digest.",
-        "panelsJSON": "[{\"panelRefName\": \"panel_5\", \"gridData\": {\"x\": 0, \"y\": 0, \"w\": 48, \"h\": 6, \"i\": \"5\"}, \"version\": \"7.10.0\"}, {\"version\": \"7.10.0\", \"gridData\": {\"x\": 0, \"y\": 6, \"w\": 16, \"h\": 12, \"i\": \"1\"}, \"panelIndex\": \"1\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_1\"}, {\"version\": \"7.10.0\", \"gridData\": {\"x\": 16, \"y\": 6, \"w\": 16, \"h\": 12, \"i\": \"2\"}, \"panelIndex\": \"2\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_2\"}, {\"version\": \"7.10.0\", \"gridData\": {\"x\": 32, \"y\": 6, \"w\": 16, \"h\": 12, \"i\": \"3\"}, \"panelIndex\": \"3\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_3\"}, {\"version\": \"7.10.0\", \"gridData\": {\"x\": 0, \"y\": 18, \"w\": 48, \"h\": 16, \"i\": \"4\"}, \"panelIndex\": \"4\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_4\"}]",
+        "panelsJSON": "[{\"version\": \"1.3.1\", \"gridData\": {\"x\": 0, \"y\": 0, \"w\": 48, \"h\": 6, \"i\": \"1\"}, \"panelIndex\": \"1\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_1\"}, {\"version\": \"1.3.1\", \"gridData\": {\"x\": 0, \"y\": 6, \"w\": 16, \"h\": 12, \"i\": \"2\"}, \"panelIndex\": \"2\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_2\"}, {\"version\": \"1.3.1\", \"gridData\": {\"x\": 16, \"y\": 6, \"w\": 16, \"h\": 12, \"i\": \"3\"}, \"panelIndex\": \"3\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_3\"}, {\"version\": \"1.3.1\", \"gridData\": {\"x\": 32, \"y\": 6, \"w\": 16, \"h\": 12, \"i\": \"4\"}, \"panelIndex\": \"4\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_4\"}, {\"version\": \"1.3.1\", \"gridData\": {\"x\": 0, \"y\": 18, \"w\": 48, \"h\": 16, \"i\": \"5\"}, \"panelIndex\": \"5\", \"embeddableConfig\": {}, \"panelRefName\": \"panel_5\"}]",
         "optionsJSON": "{\"hidePanelTitles\": false, \"useMargins\": true}",
         "version": 1,
         "timeRestore": true,
@@ -27,29 +27,46 @@
         {
           "name": "panel_1",
           "type": "visualization",
-          "id": "malcolm-ai-telemetry-tier-hit"
+          "id": "malcolm-ai-telemetry-nav-introspection"
         },
         {
           "name": "panel_2",
           "type": "visualization",
-          "id": "malcolm-ai-telemetry-tier-correctness"
+          "id": "malcolm-ai-telemetry-tier-hit"
         },
         {
           "name": "panel_3",
           "type": "visualization",
-          "id": "malcolm-ai-telemetry-repeat-queries"
+          "id": "malcolm-ai-telemetry-tier-correctness"
         },
         {
           "name": "panel_4",
           "type": "visualization",
-          "id": "malcolm-ai-telemetry-query-volume-timeline"
+          "id": "malcolm-ai-telemetry-repeat-queries"
         },
         {
           "name": "panel_5",
           "type": "visualization",
-          "id": "malcolm-ai-telemetry-nav-introspection"
+          "id": "malcolm-ai-telemetry-query-volume-timeline"
         }
       ]
+    },
+    {
+      "id": "malcolm-ai-telemetry-nav-introspection",
+      "type": "visualization",
+      "updated_at": "2026-07-17T00:00:00.000Z",
+      "version": "1",
+      "attributes": {
+        "title": "Malcolm AI \u2014 Telemetry Nav (Introspection)",
+        "visState": "{\"title\": \"Malcolm AI \\u2014 Telemetry Nav (Introspection)\", \"type\": \"markdown\", \"aggs\": [], \"params\": {\"fontSize\": 11, \"openLinksInNewTab\": true, \"markdown\": \"**Malcolm AI \\u00b7 Telemetry** &nbsp;&nbsp;|&nbsp;&nbsp; [Operator](/dashboards/app/dashboards#/view/malcolm-ai-telemetry-operator-dashboard) &nbsp;\\u00b7&nbsp; **Agent Introspection** &nbsp;\\u00b7&nbsp; [Span traces \\u2197](/dashboards/app/observability-traces#/traces)\\n\\nEvery row carries a `traceId` \\u2014 open **Span traces** and search that id to see the request's full LangGraph span tree.\"}}",
+        "uiStateJSON": "{}",
+        "description": "",
+        "version": 1,
+        "kibanaSavedObjectMeta": {
+          "searchSourceJSON": "{\"query\": {\"query\": \"\", \"language\": \"kuery\"}, \"filter\": []}"
+        }
+      },
+      "references": []
     },
     {
       "id": "malcolm-ai-telemetry-repeat-queries",
@@ -152,23 +169,6 @@
         "title": "malcolm_ai_telemetry-*",
         "timeFieldName": "@timestamp",
         "fields": "[{\"name\": \"@timestamp\", \"type\": \"date\", \"esTypes\": [\"date\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"traceId\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"thread_id\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"event_type\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"node_name\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"tool_name\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"params_redacted\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"outcome\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"size\", \"type\": \"number\", \"esTypes\": [\"long\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"user_decision\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"destructive\", \"type\": \"boolean\", \"esTypes\": [\"boolean\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"duration_ms\", \"type\": \"number\", \"esTypes\": [\"long\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"model_id\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"surface\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"query_hash\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"tier_hit\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"tier_expected\", \"type\": \"string\", \"esTypes\": [\"keyword\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"tier_correct\", \"type\": \"boolean\", \"esTypes\": [\"boolean\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"route_confidence\", \"type\": \"number\", \"esTypes\": [\"float\"], \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": true}, {\"name\": \"_id\", \"type\": \"string\", \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": false}, {\"name\": \"_index\", \"type\": \"string\", \"count\": 0, \"scripted\": false, \"searchable\": true, \"aggregatable\": true, \"readFromDocValues\": false}, {\"name\": \"_score\", \"type\": \"number\", \"count\": 0, \"scripted\": false, \"searchable\": false, \"aggregatable\": false, \"readFromDocValues\": false}]"
-      },
-      "references": []
-    },
-    {
-      "id": "malcolm-ai-telemetry-nav-introspection",
-      "type": "visualization",
-      "updated_at": "2026-07-21T00:00:00.000Z",
-      "version": "1",
-      "attributes": {
-        "title": "Malcolm AI \u2014 Telemetry Nav (Introspection)",
-        "visState": "{\"title\": \"Malcolm AI \\u2014 Telemetry Nav (Introspection)\", \"type\": \"markdown\", \"aggs\": [], \"params\": {\"fontSize\": 11, \"openLinksInNewTab\": true, \"markdown\": \"**Malcolm AI \\u00b7 Telemetry** &nbsp;&nbsp;|&nbsp;&nbsp; [Operator](/dashboards/app/dashboards#/view/malcolm-ai-telemetry-operator-dashboard) &nbsp;\\u00b7&nbsp; **Agent Introspection** &nbsp;\\u00b7&nbsp; [Span traces \\u2197](/dashboards/app/observability-traces#/traces)\\n\\nEvery row carries a `traceId` \\u2014 open **Span traces** and search that id to see the request's full LangGraph span tree.\"}}",
-        "uiStateJSON": "{}",
-        "description": "",
-        "version": 1,
-        "kibanaSavedObjectMeta": {
-          "searchSourceJSON": "{\"query\": {\"query\": \"\", \"language\": \"kuery\"}, \"filter\": []}"
-        }
       },
       "references": []
     }

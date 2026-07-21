@@ -415,7 +415,12 @@ def _panels(specs: list) -> tuple[str, list]:
     for i, (oid, x, y, w, h) in enumerate(specs, start=1):
         panels.append(
             {
-                "version": "7.10.0",
+                # Match the stock Malcolm dashboards' panel version — verified
+                # rendering on this OSD (3.5). The previous "7.10.0" was never
+                # browser-verified; a panel missing panelIndex/embeddableConfig
+                # (or with an unrecognized version) does not render and can
+                # blank the whole dashboard.
+                "version": "1.3.1",
                 "gridData": {"x": x, "y": y, "w": w, "h": h, "i": str(i)},
                 "panelIndex": str(i),
                 "embeddableConfig": {},
@@ -426,13 +431,61 @@ def _panels(specs: list) -> tuple[str, list]:
     return json.dumps(panels), refs
 
 
+# --- navigation bar (cross-links the two AI telemetry dashboards + traces) ---
+NAV_ID = "malcolm-ai-telemetry-nav-operator"
+_OP_URL = f"/dashboards/app/dashboards#/view/{DASH_ID}"
+_IN_URL = "/dashboards/app/dashboards#/view/malcolm-ai-telemetry-introspection-dashboard"
+_TRACES_URL = "/dashboards/app/observability-traces#/traces"
+
+
+def nav_markdown(current: str) -> str:
+    """Markdown for the nav bar; ``current`` bolds the active dashboard."""
+    op = "**Operator**" if current == "operator" else f"[Operator]({_OP_URL})"
+    intro = (
+        "**Agent Introspection**" if current == "introspection"
+        else f"[Agent Introspection]({_IN_URL})"
+    )
+    return (
+        f"**Malcolm AI · Telemetry** &nbsp;&nbsp;|&nbsp;&nbsp; {op} &nbsp;·&nbsp; {intro} "
+        f"&nbsp;·&nbsp; [Span traces ↗]({_TRACES_URL})\n\n"
+        f"Every row carries a `traceId` — open **Span traces** and search that id to see the "
+        f"request's full LangGraph span tree."
+    )
+
+
+def nav_viz(vid: str, title: str, current: str) -> dict:
+    """A markdown visualization object for the nav bar (no index-pattern)."""
+    vis_state = {
+        "title": title,
+        "type": "markdown",
+        "aggs": [],
+        "params": {"fontSize": 11, "openLinksInNewTab": True, "markdown": nav_markdown(current)},
+    }
+    return _obj(
+        vid,
+        "visualization",
+        {
+            "title": title,
+            "visState": json.dumps(vis_state),
+            "uiStateJSON": "{}",
+            "description": "",
+            "version": 1,
+            "kibanaSavedObjectMeta": {
+                "searchSourceJSON": json.dumps({"query": {"query": "", "language": "kuery"}, "filter": []})
+            },
+        },
+        [],  # markdown is static — no index-pattern reference
+    )
+
+
 def _dashboard() -> dict:
     specs = [
-        (V_ERRORS, 0, 0, 12, 10),
-        (V_HITL, 12, 0, 18, 10),
-        (V_TOOL_VOLUME, 30, 0, 18, 10),
-        (V_LATENCY, 0, 10, 24, 16),
-        (V_TIMELINE, 24, 10, 24, 16),
+        (NAV_ID, 0, 0, 48, 6),           # nav bar spans the top
+        (V_ERRORS, 0, 6, 12, 10),
+        (V_HITL, 12, 6, 18, 10),
+        (V_TOOL_VOLUME, 30, 6, 18, 10),
+        (V_LATENCY, 0, 16, 24, 16),
+        (V_TIMELINE, 24, 16, 24, 16),
     ]
     panels_json, refs = _panels(specs)
     attrs = {
@@ -466,6 +519,7 @@ def build_bundle() -> dict:
     # _import resolves references order-independently, so deps may follow).
     objects = [
         _dashboard(),
+        nav_viz(NAV_ID, "Malcolm AI — Telemetry Nav (Operator)", "operator"),
         _tool_volume(),
         _hitl_override(),
         _error_stalls(),

@@ -120,15 +120,19 @@ def test_dashboard_panels_have_no_dangling_references(by_id: dict[str, dict]):
         assert r["id"] in by_id, f"dashboard references missing object {r['id']}"
         assert by_id[r["id"]]["type"] == r["type"]
 
-    # The five operator panels are all present.
-    assert len(panels) == 5
-    assert len(refs) == 5
+    # The nav bar + five operator panels are all present.
+    assert len(panels) == 6
+    assert len(refs) == 6
 
 
 def test_visualizations_point_at_shipped_index_pattern(objects: list[dict], by_id: dict[str, dict]):
     assert gen.IP_ID in by_id, "the bundle must ship its own index-pattern object"
     for o in objects:
         if o["type"] != "visualization":
+            continue
+        # The nav-bar markdown viz is static (links only) and has no
+        # index-pattern by design; every DATA visualization must reference one.
+        if json.loads(o["attributes"].get("visState", "{}")).get("type") == "markdown":
             continue
         ip_refs = [r for r in o["references"] if r["type"] == "index-pattern"]
         assert ip_refs, f"{o['id']}: no index-pattern reference"
