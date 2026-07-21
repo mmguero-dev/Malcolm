@@ -435,7 +435,7 @@ All three resolve live on rlyeh @ `899d2554`. Two forms per link: through the
 |---|---|---|
 | **Operator dashboard** | `https://localhost:8443/dashboards/app/dashboards#/view/malcolm-ai-telemetry-operator-dashboard` | ✅ REAL DATA — ~188 requests telemetered today: routing nodes, safety mode, **HITL `user_decision`**, **`duration_ms` latency**. This is the one to demo. |
 | **Agent Introspection dashboard** | `https://localhost:8443/dashboards/app/dashboards#/view/malcolm-ai-telemetry-introspection-dashboard` | 🆕 NOW DEMOABLE **once seeded** — run a few `/discover` queries first (see 6.2b) and the tier panels populate. A fresh stack starts EMPTY. Previously a hard DO-NOT-DEMO; that was fixed 2026-07-20 (`/discover` + `_EXECUTE_INLINE_TOOLS`, OQ-008 resolved). |
-| **Trace Analytics** | Menu (☰) → **Observability → Traces** (span index now set to `malcolm_ai_traces-*`) | ✅ 2,689 spans; ~13 per `/ask`, `traceGroup: LangGraph`. Deep-linked app route differs on OSD 3.5 — navigate via the menu, don't hand-type a URL. |
+| **Trace Analytics (Span traces)** | `https://localhost:8443/dashboards/app/observability-traces#/traces` — OR the **Span traces ↗** link now on both AI dashboards (see 6.2c) — OR Menu (☰) → **Observability → Traces** | ✅ **3,137 spans** as of 2026-07-20; ~8–13 per request, `traceGroup: LangGraph`. Span index set to `malcolm_ai_traces-*`. The app path was taken from this OSD 3.5's own plugin bundle; **click-test the link once before recording** — if it lands off-target, the menu path always works. |
 | **Raw fact table (fallback)** | Discover → index pattern `malcolm_ai_telemetry-*` | The underlying rows, if a panel misbehaves on camera. |
 
 > ✅ **These dashboards auto-provision the standard Malcolm way — VERIFIED 2026-07-20.**
@@ -547,6 +547,41 @@ committed bundle only after an explicit import.
 > runs inline and drains). It still does NOT show tools that ride the undrained `/confirm`
 > path, e.g. `arkime:export_pcap`. Frame it as "every request's decision path and latency,"
 > and note `/discover`'s grounding call is the one executed tool that also appears.
+
+### 6.2c ✨ NEW — cross-linking + span traces (recommended, ~60 s)
+
+**Window:** T2 (an AI telemetry dashboard). **Setup:** open the **Operator** dashboard and let it
+load; if you did 6.2b, you've already seeded `tier_hit` rows.
+
+Both AI telemetry dashboards now carry a **navigation bar at the top** (added 2026-07-20,
+`dashboards/dashboards/malcolm-ai-telemetry-{operator,introspection}.json`) linking the sibling
+dashboard and **Span traces**. Links open in a new tab.
+
+**Actions:**
+
+1. Point at the nav bar: **Malcolm AI · Telemetry** | Operator · Agent Introspection · **Span traces ↗**.
+2. Click **Agent Introspection** → the sibling dashboard opens (new tab). One sentence: "same fact
+   table, two lenses — operator-facing volume/latency here, agent-internal tier retrieval there."
+3. Back on a dashboard, click **Span traces ↗** → OSD Trace Analytics, `traceGroup: LangGraph`,
+   ~8–13 spans per request.
+4. **The join — the payoff beat.** Every telemetry row carries a `traceId`. Show the pivot: in the
+   fact table (Discover on `malcolm_ai_telemetry-*`, or the nav-bar note) copy a row's `traceId`,
+   paste it into Trace Analytics' search → land on that exact request's span tree
+   (`tool_executor` → `result_postprocessor` → `workflow_advance` under the `LangGraph` root).
+   LIVE-VERIFIED 2026-07-20: a `/discover` row's `traceId` resolved to its **8-span** trace.
+
+**Say:**
+
+> Telemetry and tracing are joined by a real `traceId` — a row in the fact table links to the exact
+> span tree of the request that produced it. No external tracing service; the spans live in Malcolm's
+> own OpenSearch alongside the data.
+
+> ⚠️ **Two honesty notes for this act.** (1) The linking is **dashboard-to-dashboard**, not per-row —
+> clicking a specific chart bar does NOT open that row's trace; the `traceId` pivot in step 4 is
+> manual (copy/paste). A per-row click-through drilldown is deliberately out of scope (OSD 3.5
+> URL-drilldown wiring, unproven on camera). (2) The **Span traces ↗** URL was taken from the OSD
+> plugin bundle but **not browser-verified** — click-test it before the take; the ☰ menu path is the
+> safe fallback.
 
 ---
 
