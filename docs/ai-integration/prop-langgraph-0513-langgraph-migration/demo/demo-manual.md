@@ -55,6 +55,15 @@ docker ps --format '{{.Names}}' | grep -c '31smart_malcolm-'        # expect 28
 pgrep -af 'socat.*11434' >/dev/null \
   || socat TCP-LISTEN:11434,bind=172.17.0.1,reuseaddr,fork TCP:127.0.0.1:11434 &
 
+# 🔴 🆕 2026-07-30 — THE DASHBOARD-ACT KILLER. Must print `now-6y`.
+ssh rlyeh 'docker exec 31smart_malcolm-api-1 printenv AI_DEFAULT_TIME_FROM'   # expect now-6y
+# This capture spans 2021-03..2022-03. The product default window is `now-1d`, which
+# holds ZERO of the 279,147 documents — so every dashboard the assistant opens renders
+# EMPTY while routing, dashboard id and filter are all correct. It is set in
+# docker-compose.override.yml; `docker compose restart` does NOT re-read env, so if this
+# prints nothing, run `docker compose up -d api` and re-check. Arkime acts are immune
+# (they default to all-time), so a green Arkime rehearsal does NOT clear the dashboards.
+
 # API endpoint reachable through the bridge IP + basic auth?
 # 🔁 VERIFIED FAILING 2026-07-19: returns 401 — demo/.env creds are stale against the
 #    rebuilt stack. Refresh them (auth_setup) BEFORE recording, or use the docker exec

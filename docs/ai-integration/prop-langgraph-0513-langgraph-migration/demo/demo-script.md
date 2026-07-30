@@ -120,8 +120,10 @@ the live stack on 2026-07-19 and **re-verified on 2026-07-20 after milestone M4 
 > **What is still honestly rough, and worth owning on camera:**
 > - **Routing is non-deterministic.** Rehearse the exact query strings in this script;
 >   do not ad-lib. Several plausible-sounding phrasings misroute (see Appendix B).
-> - A few surfaces have **no navigation branch** (`strelka:open`) or **structurally
->   ignore their arguments** (`/filter last 7 days`). Both are called out inline.
+> - 🔁 **Corrected 2026-07-30 — both of these are now FIXED and re-verified live.**
+>   `strelka:open` navigates to the File Scanning dashboard, and `/filter last 7 days`
+>   applies `now-7d` (3/3). The old text called them out as gaps; do not narrate them
+>   as gaps any more. See Appendix B.
 > - `two-step` safety mode is still not validated against the shortcut catalogue.
 >
 > Do **not** recycle the old "it can't execute tools" framing — it is now false, and the
@@ -204,14 +206,13 @@ headlessly. The *code* claims below are verified; the *interactions* are not. Re
   2026-07-20 — the most stable *dashboard* query. `open the Suricata Alerts dashboard`
   ✅ 3/3. `who owns 10.50.1.10` → `/netbox/search/?q=10.50.1.10` ✅ 3/3.
 
-> ⚠️ **Do NOT ad-lib a natural-language variant.** 🔁 **Corrected 2026-07-20:**
-> `show me arkime sessions from the last 24 hours` **no longer returns a 500** — the
-> `'list' object has no attribute 'items'` crash is fixed. But it is still unusable on
-> camera: it emits **invalid Arkime syntax**, `@timestamp == now-24h`. There is no
-> `@timestamp` field in Arkime, so the query silently matches nothing and you get an
-> empty session list with no error to explain it. Worse on camera than a crash.
-> `show me network sessions in arkime` was 2/3 (one null response). Stick to the
-> verified queries above.
+> ⚠️ **Do NOT ad-lib a natural-language variant.** 🔁 **Corrected 2026-07-30:**
+> `show me arkime sessions from the last 24 hours` now builds a correct URL —
+> expression `*` with `&date=24`, 6/6 runs. The invalid `@timestamp == now-24h` syntax
+> is fixed. **It is still the wrong thing to say on camera:** this stack's capture runs
+> 2021-03..2022-03, so "the last 24 hours" honestly matches zero sessions. You would be
+> demonstrating a correct empty result. `show me network sessions in arkime` was 2/3
+> (one null response). Stick to the verified queries above.
 
 ### 2.3 Slash commands (45 s)
 
@@ -222,12 +223,13 @@ headlessly. The *code* claims below are verified; the *interactions* are not. Re
 - ✅ "Five slash commands: `/export`, `/filter`, `/open`, `/pivot`, `/search`."
 - Run: `/open dns` → navigates to the DNS dashboard. ✅ Verified 3/3 on 2026-07-20 (the
   slash path itself, not just the NL equivalent).
-- ⚠️ **`/filter last 7 days` is CUT — it is a structural no-op.** Rehearsed 3/3 on
-  2026-07-20: it returns `time:(from:'now-1d',to:'now')` every time, i.e. the default
-  24 hours, never 7 days. Root cause is not model flake: `_build_action` reads only the
-  `time_from` / `time_to` keys, and the model emits neither for this phrasing, so the
-  requested range is discarded silently. **Do not run this on camera** — the URL bar
-  will visibly say `now-1d` while you say "seven days."
+- ✅ 🔁 **`/filter last 7 days` is UN-CUT — it works.** Re-rehearsed 3/3 on 2026-07-30:
+  the URL now carries `time:(from:'now-7d',to:'now')`. The old cut was correct when
+  written — `_build_action` read only `time_from`/`time_to` and the model emits neither
+  for this phrasing. The action builder now resolves the range from wherever the model
+  actually put it. **Run it while a dashboard is open** (it needs
+  `current_context.dashboard_id`); from a bare widget it degrades to a non-navigating
+  `type:"filter"` action.
 - **Say:** "Five slash commands defined as YAML in `config/commands/`. They are *verb hints to the LLM*, not deterministic code paths — the LLM still owns routing. A user typing `/filter 10 years` is a nudge, not an override."
 
 ### 2.4 Context-aware routing (45 s)
@@ -734,9 +736,14 @@ cd ~/_workspace/50.projects/31.SMART_malcolm
   - 🆕 "**And as of this week, the agent actually executes those tools** — an approved destructive action resolves from the UI-level name to the service-level tool and dispatches for real, under the HITL gate."
 - 🔁 "Known gaps, tracked and scoped:"
   - 🆕 "Routing is non-deterministic on a small local model. Some phrasings route three different ways across three runs. The routing eval gate exists precisely because of this, and it's the main thing standing between this and production."
-  - ✨ "Some surfaces don't have a navigation branch yet — `strelka:open` routes correctly and then has nowhere to send you."
-  - ✨ "Time-range arguments are dropped on the filter path — the action builder reads only `time_from`/`time_to`, and the model doesn't emit them for natural phrasings like 'last 7 days'."
-  - ✨ "Arkime time syntax is generated wrong — the model emits an `@timestamp` field that doesn't exist in Arkime, which matches nothing instead of erroring."
+  - 🔁 **Three lines CUT 2026-07-30 — all three defects are fixed; claiming them would be
+    narrating a gap that no longer exists.** (Was: `strelka:open` has no navigation branch;
+    time-range arguments dropped on the filter path; Arkime `@timestamp` syntax matching
+    nothing.) Replace with the honest survivor below.
+  - 🆕 "The model puts a requested time range under a different key almost every run — we
+    saw three different keys in three consecutive runs of one query. We stopped trying to
+    enumerate the keys and now recognise a range by its *value*. That is the shape of most
+    of the hardening work here: the model's output is a distribution, not a contract."
   - "`router` and `safety_gate` still emit stub audit rows, which is why `model_id` reads null in traces."
   - "Two-step safety mode is still incompatible with the routing-shortcut catalogue — single mode is the validated path."
 
@@ -828,13 +835,27 @@ fixed in `f8c5a26a` and the command now resolves.*
   (Connections / Overview / Security Overview) and **never** to the "Lateral Movement
   Detections" dashboard the narration promises. The earlier "3/3 deterministic" claim for
   it was wrong. Do not use it.
-- ⚠️ **Do not ad-lib queries.** 🆕 `show me arkime sessions from the last 24 hours` no
-  longer 500s, but emits invalid Arkime syntax (`@timestamp == now-24h`) and silently
-  matches nothing — worse on camera than a crash.
-- ⚠️ 🆕 **`strelka:open` has no navigation branch** in `_build_action` — it returns "no
-  navigation available" 3/3. Avoid Strelka queries entirely.
-- ⚠️ 🆕 **`/filter last 7 days` is a structural no-op** — always returns `now-1d`. Cut from
-  Act 2.3.
+- ⚠️ **Do not ad-lib queries.** 🔁 **Corrected 2026-07-30:** `show me arkime sessions from
+  the last 24 hours` no longer emits invalid syntax — it now builds `*` with `&date=24`,
+  6/6. **But still keep it off camera:** this dataset's capture is 2021-03..2022-03, so a
+  literal "last 24 hours" correctly returns an EMPTY session list. It is now honest rather
+  than broken, which is not the same as being a good demo.
+- ✅ 🔁 **`strelka:open` navigates now** (fixed 2026-07-30; was "no navigation available"
+  3/3). Use **`show me extracted files`** — 3/3, routes `strelka:open` → File Scanning,
+  unscoped. **Do NOT use "pdf files":** the model invents a filter field (`file type`,
+  `mime_type` — not the ECS `file.mime_type`), *and* this capture contains no PDFs at all.
+  Top mime types present: `text/html` (3133), `text/plain` (358), `application/x-dosexec` (25).
+- ✅ 🔁 **`/filter last 7 days` WORKS — un-cut it.** Verified 3/3 on 2026-07-30: the URL
+  carries `time:(from:'now-7d',to:'now')`. It was a structural no-op when Act 2.3 was
+  written. Requires a `current_context.dashboard_id` (i.e. run it while on a dashboard).
+- 🔴 🆕 **The AI's default dashboard window was `now-1d` — which held ZERO of this stack's
+  279,147 documents** (capture is 2021-03..2022-03). Every dashboard the assistant opened
+  rendered empty while routing, dashboard id and filter were all correct. Fixed by
+  `AI_DEFAULT_TIME_FROM=now-6y` in `docker-compose.override.yml`. **Pre-flight check:
+  `docker exec 31smart_malcolm-api-1 printenv AI_DEFAULT_TIME_FROM` must print `now-6y`.**
+  If a rebuild loses it, every dashboard act goes blank on camera. Arkime acts are immune
+  (they default to all-time), which is very likely why Arkime queries felt like the
+  strongest material in the 2026-07-20 rehearsal.
 - ✅ 🆕 **Latency is not a risk.** Held ~1.1–1.3 s across every call measured 2026-07-20.
   No dead air to talk over on `/ask`.
 - **If `/ask` returns `intent=unknown` for everything** → check the socat relay on
