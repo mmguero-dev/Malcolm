@@ -12,6 +12,21 @@ def _str2bool(val):
 
 AI_EXECUTE_ENABLED = _str2bool(os.environ.get("AI_EXECUTE_ENABLED", "false"))
 
+# Time window applied to a dashboard navigation when the operator did not ask
+# for one. ``now-1d`` suits a live sensor, but it is WRONG for any deployment
+# whose data is historical: on the dev stack every document is from
+# 2021-03..2022-03, so a `now-1d` default opened every dashboard on a window
+# containing zero of 279,147 documents (measured 2026-07-30). The assistant
+# looked broken while the data and the routing were both fine. Arkime
+# navigation never showed the fault because it defaults to all-time
+# (``date=-1``) — which is why Arkime queries were the only ones that
+# demoed well.
+#
+# Set AI_DEFAULT_TIME_FROM to cover the ingested capture (e.g. `now-5y`) on
+# any stack loaded with historical PCAP.
+AI_DEFAULT_TIME_FROM = os.environ.get("AI_DEFAULT_TIME_FROM", "now-1d")
+AI_DEFAULT_TIME_TO = os.environ.get("AI_DEFAULT_TIME_TO", "now")
+
 # --- OpenSearch ---
 OPENSEARCH_URL = os.environ.get("OPENSEARCH_URL", "https://opensearch:9200")
 OPENSEARCH_VERIFY_SSL = os.environ.get(

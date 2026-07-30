@@ -1521,8 +1521,8 @@ def _build_action(tool, params):
             frm, to, filters = resolve_time_and_filters(params)
             url = dc.dashboard_url_with_filters(
                 uuid, filters=filters or None,
-                from_time=frm or "now-1d",
-                to_time=to or "now",
+                from_time=frm or None,
+                to_time=to or None,
             )
             return {"type": "url", "url": url, "description": f"Dashboard: {topic}"}
 
@@ -1565,8 +1565,8 @@ def _build_action(tool, params):
             frm, to, filters = resolve_time_and_filters(params)
             url = dc.dashboard_url_with_filters(
                 results[0]["id"], filters=filters or None,
-                from_time=frm or "now-1d",
-                to_time=to or "now",
+                from_time=frm or None,
+                to_time=to or None,
             )
             return {
                 "type": "url",

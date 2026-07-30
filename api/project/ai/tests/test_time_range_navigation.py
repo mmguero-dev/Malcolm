@@ -193,6 +193,52 @@ def test_dashboard_open_applies_a_range_packed_into_filters():
     assert "now-7d" in action["url"], "fell back to the now-1d default"
 
 
+# ------------------------------------------- the default window is config
+
+def _reloaded_catalog_url(monkeypatch, **env):
+    """Rebuild an action with connections re-read under the given env."""
+    import importlib
+
+    from project.ai import connections
+    from project.ai.config.dashboards import catalog
+
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    importlib.reload(connections)
+    importlib.reload(catalog)
+    try:
+        return catalog.DashboardCatalog().dashboard_url(
+            "2cf94cd0-ecab-40a5-95a7-8419f3a39cd9"
+        )
+    finally:
+        for k in env:
+            monkeypatch.delenv(k, raising=False)
+        importlib.reload(connections)
+        importlib.reload(catalog)
+
+
+def test_the_default_window_is_still_now_1d(monkeypatch):
+    """Guards against the demo-stack value leaking in as the product default."""
+    assert "from:'now-1d'" in _reloaded_catalog_url(monkeypatch)
+
+
+def test_a_deployment_can_widen_the_default_window(monkeypatch):
+    """Every document on the dev stack is from 2021-03..2022-03, so the
+    `now-1d` product default opened every dashboard on a window holding zero
+    of 279,147 documents (measured 2026-07-30). Arkime navigation hid the
+    fault by defaulting to all-time, which is why only Arkime demoed well."""
+    url = _reloaded_catalog_url(monkeypatch, AI_DEFAULT_TIME_FROM="now-5y")
+    assert "from:'now-5y'" in url
+    assert "to:'now'" in url
+
+
+def test_an_explicitly_requested_range_still_beats_the_default():
+    action = _build_action(
+        "opensearch_dashboards:open", {"topic": "DNS", "time_from": "now-7d"}
+    )
+    assert "from:'now-7d'" in action["url"]
+
+
 # --------------------------------------------------------- strelka:open
 
 def test_strelka_open_navigates_instead_of_dead_ending():

@@ -94,8 +94,13 @@ class DashboardCatalog:
     def dashboard_url(self, uuid, from_time=None, to_time=None):
         if not self.exists(uuid):
             return None
-        from_str = f"'{from_time}'" if from_time else "'now-1d'"
-        to_str = f"'{to_time}'" if to_time else "'now'"
+        # Deployment-configurable: a `now-1d` default silently empties every
+        # dashboard on a stack holding historical capture. See
+        # connections.AI_DEFAULT_TIME_FROM.
+        from ...connections import AI_DEFAULT_TIME_FROM, AI_DEFAULT_TIME_TO
+
+        from_str = f"'{from_time or AI_DEFAULT_TIME_FROM}'"
+        to_str = f"'{to_time or AI_DEFAULT_TIME_TO}'"
         return (
             f"/dashboards/app/dashboards#/view/{uuid}"
             f"?_g=(filters:!(),refreshInterval:(pause:!t,value:0),"
