@@ -30,6 +30,13 @@ services:
     - AI_SAFETY_MODE=single
     - AI_AUDIT_ENABLED=true
     - AI_CHECKPOINT_BOOTSTRAP_ON_START=true
+    # This stack holds the Malcolm-Test-Artifacts captures, which span
+    # 2021-03..2022-03 — zero documents fall inside the `now-1d` product
+    # default, so every dashboard the assistant opened rendered empty while
+    # the routing, the dashboard id and the filter were all correct
+    # (measured 2026-07-30). Widen the default to cover the capture; an
+    # explicitly requested range still overrides it.
+    - AI_DEFAULT_TIME_FROM=now-6y
     - OLLAMA_URL=http://172.17.0.1:11434
     # Only interpolated by the ollama-llama-3_1-8b card; inert while
     # AI_DEFAULT_MODEL selects a card with a literal `model:` field.
