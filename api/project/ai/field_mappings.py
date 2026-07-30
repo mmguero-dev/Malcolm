@@ -4,6 +4,8 @@ These mappings translate between ECS (Elastic Common Schema) field names used
 throughout Malcolm and tool-native field names used by individual backends.
 """
 
+import math
+import re
 import urllib.parse
 
 # Comprehensive ECS -> Arkime field mapping
@@ -230,8 +232,56 @@ def ecs_filters_to_lucene_query(filters: dict) -> str:
     return " AND ".join(parts) if parts else "*"
 
 
+# Multipliers to hours for the relative-time suffixes the model emits.
+# ``m`` is minutes (OpenSearch date-math); ``M`` is months. Case matters.
+_RELATIVE_UNIT_HOURS = {
+    "s": 1 / 3600,
+    "m": 1 / 60,
+    "h": 1,
+    "d": 24,
+    "w": 24 * 7,
+    "M": 24 * 30,
+    "y": 24 * 365,
+}
+
+_RELATIVE_RE = re.compile(r"^now-(\d+)([smhdwMy])$")
+
+
+def relative_time_to_arkime_date(from_time: str, to_time: str = "") -> int:
+    """Convert an OpenSearch-style relative range to Arkime's ``date`` (hours).
+
+    Arkime's sessions view takes a *lookback in hours* (Malcolm's own
+    dashboards link with ``&date=4380``), not the ``now-24h`` date-math the
+    rest of this codebase speaks. Nothing translated between the two, so
+    :func:`build_arkime_url` pinned ``date=-1`` and every Arkime navigation
+    landed on ALL time — "show me arkime sessions from the last 24 hours"
+    silently ignored the range (rehearsal 2026-07-20).
+
+    Returns ``-1`` (all time, Arkime's own sentinel) when the range is
+    absent, unparseable, or does not end at "now" — an open-ended range is
+    better shown wide than shown wrong. Rounds up to a minimum of 1 hour.
+    """
+    if not from_time:
+        return -1
+    if to_time and str(to_time).strip() not in ("now", ""):
+        # An absolute or past-anchored window; Arkime's ``date`` cannot
+        # express it, so fall back to all-time rather than lie about it.
+        return -1
+    match = _RELATIVE_RE.match(str(from_time).strip())
+    if not match:
+        return -1
+    amount, unit = int(match.group(1)), match.group(2)
+    hours = amount * _RELATIVE_UNIT_HOURS[unit]
+    return max(1, math.ceil(hours))
+
+
 def build_arkime_url(expression: str, date: int = -1) -> str:
-    """Build a relative URL for the Arkime sessions view."""
+    """Build a relative URL for the Arkime sessions view.
+
+    ``date`` is a lookback in HOURS (``-1`` = all time); use
+    :func:`relative_time_to_arkime_date` to derive it from a ``now-24h``
+    style range.
+    """
     return f"/arkime/sessions?expression={urllib.parse.quote(expression)}&date={date}"
 
 

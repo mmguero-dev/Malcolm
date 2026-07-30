@@ -5,7 +5,11 @@ a params dict suitable for the service-level tool (MCP server or direct-HTTP
 ``@tool`` function from :mod:`project.ai.agent.tools`).
 """
 
-from ...field_mappings import ecs_filters_to_arkime_expression, ecs_filters_to_lucene_query
+from ...field_mappings import (
+    ecs_filters_to_arkime_expression,
+    ecs_filters_to_lucene_query,
+    normalize_filters,
+)
 
 
 def _filters_of(params):
@@ -47,17 +51,36 @@ def times_of(params):
 
 _TIME_FILTER_KEYS = ("time_range", "time", "@timestamp", "timestamp", "time_period")
 
+# The model writes the two endpoints of a packed range with any of these
+# separators. ``..`` is the Lucene range idiom and is what the live stack
+# actually emitted for "the last 24 hours" (measured 2026-07-30:
+# ``{"timestamp": "now-24h..now"}``); splitting on "," alone left the whole
+# string in ``from``, which then parsed as no range at all.
+_RANGE_SEPARATORS = ("..", " TO ", " to ", ",")
+
+
+def _split_range(value):
+    """Split a packed "from<sep>to" range on the first separator present."""
+    text = str(value).strip()
+    for sep in _RANGE_SEPARATORS:
+        if sep in text:
+            parts = [p.strip() for p in text.split(sep, 1) if p.strip()]
+            if parts:
+                return parts[0], (parts[1] if len(parts) > 1 else "")
+    return (text, "") if text else ("", "")
+
 
 def lift_time_from_filters(filters):
     """Pop a time range that the model packed INTO a filters dict.
 
     Besides time_range_from/time_range_to, the model sometimes packs the whole
-    range into a single filter field — observed live 2026-07-20 as
-    ``{"time_range": "now-2y, now"}``. Left in the filters it renders as a
-    bogus ``match_phrase`` on a non-existent field (and the dashboard time
-    picker never changes); lifted out it feeds the time picker instead.
-    Returns ``(from, to, cleaned_filters)``. Value may be "from, to" or just
-    "from". Non-dict input passes through untouched.
+    range into a single filter field — observed live as
+    ``{"time_range": "now-2y, now"}`` (2026-07-20) and
+    ``{"timestamp": "now-24h..now"}`` (2026-07-30). Left in the filters it
+    renders as a bogus ``match_phrase`` on a non-existent field (and the
+    dashboard time picker never changes); lifted out it feeds the time picker
+    instead. Returns ``(from, to, cleaned_filters)``. Value may carry both
+    endpoints or just the start. Non-dict input passes through untouched.
     """
     if not isinstance(filters, dict):
         return "", "", filters
@@ -67,19 +90,39 @@ def lift_time_from_filters(filters):
         if k not in cleaned:
             continue
         val = cleaned.pop(k)
-        parts = [p.strip() for p in str(val).split(",") if p.strip()]
-        if parts and not frm:
-            frm = parts[0]
-            if len(parts) > 1:
-                to = parts[1]
+        if not frm:
+            frm, to = _split_range(val)
     return frm, to, cleaned
+
+
+def resolve_time_and_filters(params):
+    """Resolve the effective time range and the filters that survive it.
+
+    The two time defects have the same root — the model puts the range
+    wherever it likes — but only the ``opensearch_dashboards:filter`` path
+    handled both halves. Everywhere else read :func:`times_of` alone, so a
+    range packed into ``filters`` leaked through as a filter on a field that
+    does not exist: "arkime sessions from the last 24 hours" produced the
+    expression ``@timestamp == now-24h``, which is not valid Arkime syntax
+    and silently matched NOTHING (rehearsal 2026-07-20).
+
+    Normalises the filters first (the model emits list/str shapes that
+    :func:`lift_time_from_filters` cannot see into), then prefers an
+    explicit ``time_from``/``time_to`` over one lifted out of the filters.
+    Returns ``(from, to, cleaned_filters)`` with the time keys removed.
+    """
+    frm, to = times_of(params)
+    lifted_from, lifted_to, cleaned = lift_time_from_filters(
+        normalize_filters(_filters_of(params))
+    )
+    return frm or lifted_from, to or lifted_to, cleaned
 
 
 def arkime_open(params):
     """Translate arkime:open params to arkime:list_sessions params."""
-    frm, to = times_of(params)
+    frm, to, filters = resolve_time_and_filters(params)
     return {
-        "expression": ecs_filters_to_arkime_expression(_filters_of(params)),
+        "expression": ecs_filters_to_arkime_expression(filters),
         "start_time": frm,
         "end_time": to,
         "limit": 50,
@@ -92,16 +135,18 @@ def dashboard_open(params):
     Note: in navigate mode, _build_action handles dashboard resolution by topic.
     This translator is only used in execute mode where we query OpenSearch directly.
     """
+    _frm, _to, filters = resolve_time_and_filters(params)
     return {
-        "query": ecs_filters_to_lucene_query(_filters_of(params)),
+        "query": ecs_filters_to_lucene_query(filters),
         "limit": 50,
     }
 
 
 def dashboard_filter(params):
     """Translate opensearch_dashboards:filter params to opensearch:search params."""
+    _frm, _to, filters = resolve_time_and_filters(params)
     return {
-        "query": ecs_filters_to_lucene_query(_filters_of(params)),
+        "query": ecs_filters_to_lucene_query(filters),
         "limit": 50,
     }
 
@@ -127,10 +172,8 @@ def arkime_export(params):
     emits ECS ``filters`` here exactly as it does for every other command.
     The result was a constant empty expression, measured live on rlyeh.
     """
-    expression = params.get("expression") or ecs_filters_to_arkime_expression(
-        _filters_of(params)
-    )
-    frm, to = times_of(params)
+    frm, to, filters = resolve_time_and_filters(params)
+    expression = params.get("expression") or ecs_filters_to_arkime_expression(filters)
     return {
         "expression": expression,
         "start_time": frm,
@@ -140,8 +183,9 @@ def arkime_export(params):
 
 def strelka_open(params):
     """Translate strelka:open params to opensearch:search for file results."""
+    _frm, _to, filters = resolve_time_and_filters(params)
     return {
-        "query": ecs_filters_to_lucene_query(_filters_of(params)),
+        "query": ecs_filters_to_lucene_query(filters),
         "index": "arkime_sessions3-*",
         "limit": 50,
     }

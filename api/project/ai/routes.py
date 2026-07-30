@@ -29,11 +29,13 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from .agent.state import AgentState, WorkflowContext
 from .agent.telemetry_drain import DrainContext, drain_audit_trail, hash_query
 from .connections import AI_EXECUTE_ENABLED
-from .config.tools.translators import _filters_of, lift_time_from_filters, times_of
+from .config.tools.translators import resolve_time_and_filters
 from .field_mappings import (
     ecs_filters_to_arkime_expression,
+    ecs_filters_to_lucene_query,
     build_arkime_url,
     build_netbox_url,
+    relative_time_to_arkime_date,
 )
 
 logger = logging.getLogger(__name__)
@@ -1501,8 +1503,13 @@ def _build_action(tool, params):
     from .config.dashboards import DashboardCatalog
 
     if tool == "arkime:open":
-        expression = ecs_filters_to_arkime_expression(_filters_of(params))
-        url = build_arkime_url(expression)
+        # resolve_time_and_filters, not _filters_of: a range the model packed
+        # into `filters` used to survive into the expression as
+        # `@timestamp == now-24h` — not an Arkime field, so it matched
+        # nothing — and the range itself never reached the URL at all.
+        frm, to, filters = resolve_time_and_filters(params)
+        expression = ecs_filters_to_arkime_expression(filters)
+        url = build_arkime_url(expression, date=relative_time_to_arkime_date(frm, to))
         return {"type": "url", "url": url, "description": f"Arkime: {expression}"}
 
     elif tool == "opensearch_dashboards:open":
@@ -1511,9 +1518,9 @@ def _build_action(tool, params):
         results = dc.search(topic)
         if results:
             uuid = results[0]["id"]
-            frm, to = times_of(params)
+            frm, to, filters = resolve_time_and_filters(params)
             url = dc.dashboard_url_with_filters(
-                uuid, filters=_filters_of(params) or None,
+                uuid, filters=filters or None,
                 from_time=frm or "now-1d",
                 to_time=to or "now",
             )
@@ -1529,17 +1536,15 @@ def _build_action(tool, params):
         # The model emits the time range as time_range_from/time_range_to
         # (matching the widget's context-scrape), NOT time_from/time_to —
         # reading only the latter silently dropped "filter to the last N years"
-        # (observed live 2026-07-20). times_of() accepts both.
+        # (observed live 2026-07-20). times_of() accepts both. The model also
+        # packs the range into a filter field sometimes (observed:
+        # {"time_range": "now-2y, now"}); resolve_time_and_filters lifts it
+        # out so it drives the time picker instead of becoming a match_phrase
+        # filter on a field that does not exist.
         dc = DashboardCatalog()
         dashboard_id = params.get("_dashboard_id")  # injected by ask_route from context
         if dashboard_id and dc.exists(dashboard_id):
-            frm, to = times_of(params)
-            # The model also packs the range into a filter field sometimes
-            # (observed: {"time_range": "now-2y, now"}); lift it out so it
-            # drives the time picker instead of becoming a match_phrase filter.
-            lf, lt, new_filters = lift_time_from_filters(_filters_of(params))
-            frm = frm or lf
-            to = to or lt
+            frm, to, new_filters = resolve_time_and_filters(params)
             url = dc.dashboard_url_with_filters(
                 dashboard_id, filters=new_filters or None,
                 from_time=frm or None,
@@ -1548,6 +1553,27 @@ def _build_action(tool, params):
             return {"type": "url", "url": url, "description": "Apply filter"}
         return {"type": "filter", "params": params, "description": "Apply filter"}
 
+    elif tool == "strelka:open":
+        # strelka:open had NO branch here at all, so every file-scanning
+        # request fell through to the "no navigation available" info action
+        # (measured 3/3 in the 2026-07-20 rehearsal) even though the tool is
+        # in the router vocabulary and its dashboard exists. Strelka results
+        # render in the File Scanning dashboard; route there with the filters.
+        dc = DashboardCatalog()
+        results = dc.search("strelka")
+        if results:
+            frm, to, filters = resolve_time_and_filters(params)
+            url = dc.dashboard_url_with_filters(
+                results[0]["id"], filters=filters or None,
+                from_time=frm or "now-1d",
+                to_time=to or "now",
+            )
+            return {
+                "type": "url",
+                "url": url,
+                "description": f"File Scanning: {ecs_filters_to_lucene_query(filters)}",
+            }
+
     elif tool == "arkime:export":
         # Same shape rule as the arkime:open branch above: the model emits
         # ECS ``filters``, not a literal ``expression``. Reading only
@@ -1555,10 +1581,9 @@ def _build_action(tool, params):
         # "Arkime export: " description on every export intent — the
         # user-visible twin of the translator defect fixed in
         # config/tools/translators.py:arkime_export.
-        expression = params.get("expression") or ecs_filters_to_arkime_expression(
-            _filters_of(params)
-        )
-        url = build_arkime_url(expression)
+        frm, to, filters = resolve_time_and_filters(params)
+        expression = params.get("expression") or ecs_filters_to_arkime_expression(filters)
+        url = build_arkime_url(expression, date=relative_time_to_arkime_date(frm, to))
         return {"type": "url", "url": url, "description": f"Arkime export: {expression}"}
 
     logger.warning("No navigation action for tool '%s' — use execute mode or API", tool)
