@@ -57,6 +57,46 @@ def test_the_range_is_lifted_from_whichever_key_the_model_chose(key):
     assert cleaned == {}
 
 
+# ------------------------------------------------- value-based detection
+
+# Three consecutive live runs of "show me arkime sessions from the last 24
+# hours" against rlyeh on 2026-07-30, AFTER the key-allowlist fix shipped.
+# The model put the range under a different key every time — which is why
+# detection keys off the VALUE being date-math, not off the key's name.
+@pytest.mark.parametrize("filters", [
+    {"timestamp": "now-24h..now"},          # run 3 — in the allowlist
+    {"time_range_from": "now-24h"},         # run 1 — NOT in the allowlist
+    {"session.start_time": "now-24h"},      # run 2 — NOT in the allowlist
+])
+def test_a_range_is_found_under_whatever_key_the_model_invented(filters):
+    action = _build_action("arkime:open", {"filters": filters})
+
+    assert action["description"] == "Arkime: *", "a time value leaked in as a filter"
+    assert "date=24" in action["url"], "the 24h window was dropped"
+
+
+def test_a_range_split_across_two_keys_is_reassembled():
+    action = _build_action(
+        "arkime:open", {"filters": {"start_time": "now-7d", "end_time": "now"}}
+    )
+    assert action["description"] == "Arkime: *"
+    assert "date=168" in action["url"]
+
+
+@pytest.mark.parametrize("filters", [
+    {"source.ip": "10.0.0.1"},
+    {"host.name": "nowhere"},                  # starts with "now"
+    {"dns.question.name": "now.example.com"},  # starts with "now"
+    {"http.request.method": "now"},            # bare "now" IS date-math but
+                                               # carries no range on its own
+])
+def test_real_data_that_merely_looks_time_ish_is_not_lifted(filters):
+    """The value rule must not eat genuine filters — a false positive here
+    silently drops the operator's actual search term."""
+    _frm, _to, cleaned = lift_time_from_filters(filters)
+    assert cleaned == filters
+
+
 def test_a_real_filter_is_untouched_by_the_lift():
     frm, to, cleaned = lift_time_from_filters(
         {"source.ip": "10.0.0.1", "timestamp": "now-24h..now"}

@@ -5,6 +5,8 @@ a params dict suitable for the service-level tool (MCP server or direct-HTTP
 ``@tool`` function from :mod:`project.ai.agent.tools`).
 """
 
+import re
+
 from ...field_mappings import (
     ecs_filters_to_arkime_expression,
     ecs_filters_to_lucene_query,
@@ -70,28 +72,92 @@ def _split_range(value):
     return (text, "") if text else ("", "")
 
 
+# Date-math, the only vocabulary the model uses for a relative range.
+# Matching on the VALUE is what makes the lift robust: three consecutive live
+# runs of one query put the range under three different keys
+# (``timestamp``, ``time_range_from``, ``session.start_time``), so any
+# allowlist of key names is guaranteed to be one sampling roll behind. No
+# real Arkime or ECS field ever holds a ``now-24h`` value, so the value form
+# identifies a range with no false positives.
+_DATE_MATH_RE = re.compile(r"^now(?:[-+]\d+[smhdwMy])?(?:/[smhdwMy])?$")
+
+# Key fragments that say WHICH endpoint a lone value is, when the model
+# splits the range across two filter keys rather than packing it into one.
+_END_HINTS = ("_to", "to_", "end", "stop", "until", "before", "latest")
+
+# Key fragments that make a key time-ish enough to trust a bare "now" in it.
+_TIME_KEY_HINTS = ("time", "date", "stamp", "period", "range")
+
+
+def _is_date_math(value, key=""):
+    """True when a filter value is a relative-time expression, not data.
+
+    A bare ``"now"`` is ambiguous: it is the natural end of a split range
+    (``{"start_time": "now-7d", "end_time": "now"}``) but also a perfectly
+    ordinary data value (a hostname, an HTTP method, a DNS label). It counts
+    as a range endpoint only when the KEY is itself time-ish; anything with
+    an actual offset (``now-24h``) or two endpoints needs no such help.
+    """
+    if not isinstance(value, str):
+        return False
+    start, end = _split_range(value)
+    parts = [p for p in (start, end) if p]
+    if not parts or not all(_DATE_MATH_RE.match(p) for p in parts):
+        return False
+    if len(parts) == 1 and parts[0] == "now":
+        return _looks_time_ish(key)
+    return True
+
+
+def _looks_time_ish(key):
+    lowered = str(key).lower()
+    return any(h in lowered for h in _TIME_KEY_HINTS + _END_HINTS)
+
+
+def _names_an_endpoint(key):
+    """True when the key says this value is the END of the range."""
+    lowered = str(key).lower()
+    return any(hint in lowered for hint in _END_HINTS)
+
+
 def lift_time_from_filters(filters):
     """Pop a time range that the model packed INTO a filters dict.
 
-    Besides time_range_from/time_range_to, the model sometimes packs the whole
-    range into a single filter field — observed live as
-    ``{"time_range": "now-2y, now"}`` (2026-07-20) and
-    ``{"timestamp": "now-24h..now"}`` (2026-07-30). Left in the filters it
-    renders as a bogus ``match_phrase`` on a non-existent field (and the
-    dashboard time picker never changes); lifted out it feeds the time picker
-    instead. Returns ``(from, to, cleaned_filters)``. Value may carry both
-    endpoints or just the start. Non-dict input passes through untouched.
+    Besides time_range_from/time_range_to, the model packs the range into the
+    filters themselves — observed live as ``{"time_range": "now-2y, now"}``
+    (2026-07-20), ``{"timestamp": "now-24h..now"}``,
+    ``{"time_range_from": "now-24h"}`` and ``{"session.start_time":
+    "now-24h"}`` (all three on 2026-07-30, from three consecutive runs of the
+    SAME query). Left in the filters it renders as a bogus ``match_phrase``
+    on a field that does not exist — in Arkime, an expression that matches
+    nothing — and the time picker never moves.
+
+    Recognises a range two ways: under a known time key, or by any value that
+    is date-math. The second rule is the load-bearing one; see
+    :data:`_DATE_MATH_RE`. Returns ``(from, to, cleaned_filters)``; a value
+    may carry both endpoints or just one. Non-dict input passes through.
     """
     if not isinstance(filters, dict):
         return "", "", filters
     frm = to = ""
     cleaned = dict(filters)
+
     for k in _TIME_FILTER_KEYS:
         if k not in cleaned:
             continue
         val = cleaned.pop(k)
         if not frm:
             frm, to = _split_range(val)
+
+    for k in [k for k, v in cleaned.items() if _is_date_math(v, k)]:
+        start, end = _split_range(cleaned.pop(k))
+        if end:                       # one key carrying the whole range
+            frm, to = frm or start, to or end
+        elif _names_an_endpoint(k):
+            to = to or start
+        else:
+            frm = frm or start
+
     return frm, to, cleaned
 
 
