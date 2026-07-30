@@ -42,6 +42,7 @@ never imports ``project`` — it is safe to import from anywhere on ``PYTHONPATH
 
 from __future__ import annotations
 
+import functools
 import math
 from pathlib import Path
 
@@ -216,6 +217,33 @@ def load_merged_tier0(
     for entries in areas.values():
         entries.sort(key=lambda e: (str(e.get("title", "")), str(e.get("uuid") or "")))
     return {"areas": {area: areas[area] for area in sorted(areas)}}
+
+
+@functools.lru_cache(maxsize=1)
+def fields_by_uuid() -> dict:
+    """Map every dashboard UUID to its ``fields_of_interest``.
+
+    The same merged Tier-0 data the routing prompt renders, keyed for the
+    filter path: given the dashboard a request resolved to, what are its real
+    field names? Used to snap (or drop) LLM-authored filter fields — see
+    :func:`project.ai.field_mappings.canonicalize_filters`.
+
+    Local and synchronous on purpose. The equivalent list is also reachable
+    through Tier-1 retrieval, but validating an already-built filter must not
+    depend on a network hop being available; the retrieval hop's job is to
+    tell the model the fields BEFORE it writes them, not to police them after.
+
+    Cached like :func:`render_tier0_block` — the merged YAML is static per
+    process.
+    """
+    merged = load_merged_tier0()
+    out: dict[str, list[str]] = {}
+    for entries in merged.get("areas", {}).values():
+        for entry in entries:
+            uuid = entry.get("uuid")
+            if uuid:
+                out[str(uuid)] = list(entry.get("fields_of_interest") or [])
+    return out
 
 
 # --- Tier-0 nav-block rendering + token budget (M1-I1-05) --------------------

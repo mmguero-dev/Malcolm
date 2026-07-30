@@ -187,6 +187,97 @@ def normalize_filters(filters):
     return out
 
 
+def _field_tokens(name: str) -> frozenset:
+    """Lowercase alphanumeric tokens of a field name, separators discarded."""
+    return frozenset(t for t in re.split(r"[^0-9a-zA-Z]+", str(name).lower()) if t)
+
+
+def canonicalize_field(name, known_fields):
+    """Resolve an LLM-authored field name to a real one, or ``None``.
+
+    The model names the field it wants to filter on, and frequently invents
+    one: asked for PDFs on 2026-07-30 it produced ``file type``,
+    ``mime_type`` and ``filetype`` across three runs, where the real field is
+    ``file.mime_type``. OpenSearch does not reject an unknown field — the
+    match_phrase just returns zero documents — so the operator sees a correct
+    dashboard, a correct time window, and no results.
+
+    Resolves only when the answer is UNAMBIGUOUS; a wrong snap silently
+    searches for something the operator never asked for, which is exactly the
+    class of bug being fixed. Returns ``None`` when nothing matches or when
+    several candidates tie, leaving the caller to drop it visibly.
+    """
+    if not known_fields:
+        return None
+    name_str = str(name).strip()
+    if not name_str:
+        return None
+
+    known = list(known_fields)
+    if name_str in known:
+        return name_str
+
+    lowered = name_str.lower()
+    ci = [f for f in known if f.lower() == lowered]
+    if len(ci) == 1:
+        return ci[0]
+
+    # `mime_type` -> `file.mime_type`: a trailing dotted segment.
+    suffix = [f for f in known if f.lower().endswith("." + lowered)]
+    if len(suffix) == 1:
+        return suffix[0]
+
+    # `file type` -> `file.mime_type`: every token the model wrote appears in
+    # exactly one real field. Requires a token match, so `filetype` (one
+    # opaque token) correctly does NOT resolve.
+    tokens = _field_tokens(name_str)
+    if tokens:
+        subset = [f for f in known if tokens <= _field_tokens(f)]
+        if len(subset) == 1:
+            return subset[0]
+    return None
+
+
+def canonicalize_filters(filters: dict, known_fields) -> tuple:
+    """Snap LLM-authored filter fields to real ones; flag what could not be.
+
+    Returns ``(filters, unverified)``.
+
+    Unresolved fields are **passed through, not dropped.** The corpus's
+    ``fields_of_interest`` is a curated highlight list, NOT a schema: the DNS
+    dashboard lists 8 fields and the whole corpus only 320, so ``source.ip``
+    — the single most common filter in this deployment — is absent from it.
+    Dropping on that basis would discard the operator's real search term,
+    which is a worse bug than the one being fixed, and precisely the
+    false-positive trap that killed the key-allowlist approach to time ranges
+    (see ``translators._DATE_MATH_RE``).
+
+    So the defect being fixed here is the SILENCE, not the filter. An unknown
+    field yields zero documents with no error, which on screen is
+    indistinguishable from an honest empty result; callers surface
+    ``unverified`` so the operator can tell those two apart.
+    """
+    filters = normalize_filters(filters)
+    if not filters or not known_fields:
+        return filters, []
+
+    out, unverified = {}, []
+    for field, value in filters.items():
+        canonical = canonicalize_field(field, known_fields)
+        if canonical:
+            out[canonical] = value
+            continue
+        out[str(field)] = value
+        # Second opinion before flagging: ECS_TO_ARKIME is an independent
+        # register of real field names, and it carries the common ones the
+        # per-dashboard highlight lists omit (`source.ip` is in no dashboard's
+        # fields_of_interest yet is this deployment's most-used filter).
+        # Flagging it would cry wolf on the demo's strongest query.
+        if str(field) not in ECS_TO_ARKIME:
+            unverified.append(str(field))
+    return out, unverified
+
+
 def ecs_filters_to_arkime_expression(filters: dict) -> str:
     """Translate ECS field:value filters to an Arkime expression string.
 

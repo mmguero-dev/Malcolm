@@ -29,8 +29,10 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from .agent.state import AgentState, WorkflowContext
 from .agent.telemetry_drain import DrainContext, drain_audit_trail, hash_query
 from .connections import AI_EXECUTE_ENABLED
+from .rag import dashboard_field_hints
 from .config.tools.translators import resolve_time_and_filters
 from .field_mappings import (
+    canonicalize_filters,
     ecs_filters_to_arkime_expression,
     ecs_filters_to_lucene_query,
     build_arkime_url,
@@ -317,6 +319,23 @@ def ask_route():
     )
     if safety_mode not in ("single", "two_step", "disabled"):
         safety_mode = "single"
+
+    # Tier-1 retrieval hop: resolve the dashboards this query is about and
+    # pull their real ECS field names into the context, so the routing prompt
+    # can tell the model what it may filter on. Without this the model names
+    # the field from memory and invents one — `mime_type` / `file type` /
+    # `filetype` for `file.mime_type` across three runs (2026-07-30) — and an
+    # unknown field returns zero documents with no error.
+    #
+    # Runs here rather than inside the graph because the safety nodes are
+    # sync; this is the nearest point that already has an async escape hatch.
+    # Best-effort by construction: `dashboard_field_hints` swallows every
+    # retrieval failure and returns [], leaving the prompt exactly as before.
+    if query:
+        hints = _run_async(dashboard_field_hints(query))
+        if hints:
+            ctx = dict(ctx or {})
+            ctx["field_hints"] = hints
 
     # Compose the initial AgentState. The HumanMessage carries the user
     # query (possibly with a slash-command hint preserved in
@@ -1498,6 +1517,46 @@ def _serialise_state(state) -> dict:
     return {"value": str(state)}
 
 
+def _canonicalize_for(uuid, filters):
+    """Snap LLM-authored filter fields to the dashboard's real field names.
+
+    The grounding corpus knows every dashboard's fields; the model does not,
+    and invents them (``mime_type`` / ``file type`` for ``file.mime_type``,
+    measured 2026-07-30). Unresolved fields are passed through and flagged,
+    never dropped — see :func:`canonicalize_filters` for why.
+
+    Never raises: a dashboard outside the corpus (or a corpus that fails to
+    load) yields no known fields, and the filters pass through unchanged.
+    """
+    try:
+        from .config.grounding.tier0 import fields_by_uuid
+
+        known = fields_by_uuid().get(str(uuid)) or []
+    except Exception as exc:
+        logger.warning("Tier-0 field list unavailable for %s (%s)", uuid, exc)
+        return filters, []
+
+    canonical, unverified = canonicalize_filters(filters, known)
+    if unverified:
+        logger.info(
+            "Filter field(s) %s not in the Tier-0 list for dashboard %s; "
+            "passing through unverified. Known fields: %s",
+            unverified, uuid, known,
+        )
+    return canonical, unverified
+
+
+def _dropped_note(unverified):
+    """Surface unverified filter fields in the operator-visible description.
+
+    Without this the operator cannot distinguish "this field does not exist,
+    so nothing matched" from "this field exists and genuinely has no hits".
+    """
+    if not unverified:
+        return ""
+    return f" (unverified field: {', '.join(unverified)})"
+
+
 def _build_action(tool, params):
     """Build a navigation action from a tool selection."""
     from .config.dashboards import DashboardCatalog
@@ -1519,12 +1578,17 @@ def _build_action(tool, params):
         if results:
             uuid = results[0]["id"]
             frm, to, filters = resolve_time_and_filters(params)
+            filters, dropped = _canonicalize_for(uuid, filters)
             url = dc.dashboard_url_with_filters(
                 uuid, filters=filters or None,
                 from_time=frm or None,
                 to_time=to or None,
             )
-            return {"type": "url", "url": url, "description": f"Dashboard: {topic}"}
+            return {
+                "type": "url",
+                "url": url,
+                "description": f"Dashboard: {topic}{_dropped_note(dropped)}",
+            }
 
     elif tool == "netbox:search":
         query = params.get("query", "")
@@ -1545,12 +1609,17 @@ def _build_action(tool, params):
         dashboard_id = params.get("_dashboard_id")  # injected by ask_route from context
         if dashboard_id and dc.exists(dashboard_id):
             frm, to, new_filters = resolve_time_and_filters(params)
+            new_filters, dropped = _canonicalize_for(dashboard_id, new_filters)
             url = dc.dashboard_url_with_filters(
                 dashboard_id, filters=new_filters or None,
                 from_time=frm or None,
                 to_time=to or None,
             )
-            return {"type": "url", "url": url, "description": "Apply filter"}
+            return {
+                "type": "url",
+                "url": url,
+                "description": f"Apply filter{_dropped_note(dropped)}",
+            }
         return {"type": "filter", "params": params, "description": "Apply filter"}
 
     elif tool == "strelka:open":
@@ -1562,16 +1631,19 @@ def _build_action(tool, params):
         dc = DashboardCatalog()
         results = dc.search("strelka")
         if results:
+            uuid = results[0]["id"]
             frm, to, filters = resolve_time_and_filters(params)
+            filters, dropped = _canonicalize_for(uuid, filters)
             url = dc.dashboard_url_with_filters(
-                results[0]["id"], filters=filters or None,
+                uuid, filters=filters or None,
                 from_time=frm or None,
                 to_time=to or None,
             )
+            query = ecs_filters_to_lucene_query(filters)
             return {
                 "type": "url",
                 "url": url,
-                "description": f"File Scanning: {ecs_filters_to_lucene_query(filters)}",
+                "description": f"File Scanning: {query}{_dropped_note(dropped)}",
             }
 
     elif tool == "arkime:export":

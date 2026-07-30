@@ -549,6 +549,49 @@ def _surface_from_state(state: AgentState) -> str | None:
     return None
 
 
+def _field_hints_from_state(state: AgentState) -> list:
+    """Read the Tier-1 field hints off the request's ``current_context``.
+
+    Injected by ``/ask`` (``routes.ask_route``) from the grounding retrieval
+    hop. Rides the same ``additional_kwargs["current_context"]`` channel as
+    ``surface`` — see :func:`_surface_from_state`.
+    """
+    msgs = list(getattr(state, "messages", None) or [])
+    for msg in msgs:
+        if isinstance(msg, HumanMessage):
+            kwargs = getattr(msg, "additional_kwargs", None) or {}
+            ctx = kwargs.get("current_context") or {}
+            hints = ctx.get("field_hints") if isinstance(ctx, dict) else None
+            return hints if isinstance(hints, list) else []
+    return []
+
+
+def _render_field_hint_block(hints: list) -> str:
+    """Render retrieved dashboard field names into a prompt block.
+
+    Answers the question the model was previously guessing at: for the
+    dashboards this query is about, which field names actually exist. Kept
+    terse — this rides on top of the ~2000-token Tier-0 block, so it lists
+    only the retrieved dashboards (default 3), not all 51.
+    """
+    lines = []
+    for hint in hints:
+        fields = [str(f) for f in (hint.get("fields") or []) if f]
+        title = str(hint.get("title") or "").strip()
+        if fields and title:
+            lines.append(f"- {title}: {', '.join(fields)}")
+    if not lines:
+        return ""
+    return (
+        "\n\nREAL FIELD NAMES for the dashboards matching this request. When "
+        "you emit `filters`, the field MUST be copied exactly from this list "
+        "— do not invent, abbreviate, or reformat one (e.g. write "
+        "`file.mime_type`, never `mime_type` or `file type`). If nothing here "
+        "fits what the analyst asked for, emit no filter at all.\n"
+        + "\n".join(lines)
+    )
+
+
 def _render_safety_system_prompt(state: AgentState) -> str:
     """Build the safety-branch system prompt via legacy routing catalog.
 
@@ -575,7 +618,7 @@ def _render_safety_system_prompt(state: AgentState) -> str:
         surface_tools=surface_tools,
         all_tools=all_tools,
     )
-    return body + _SAFETY_SUFFIX
+    return body + _render_field_hint_block(_field_hints_from_state(state)) + _SAFETY_SUFFIX
 
 
 def _ts_unparseable(reason: str) -> ToolSelection:

@@ -491,6 +491,31 @@ async def ingest_grounding_corpus(corpus_path=None, include_tier2_embeddings=Fal
     }
 
 
+def fields_of(source):
+    """Read a Tier-1 doc's dashboard fields out of its stored ``keywords``.
+
+    The corpus already knows every dashboard's real ECS field names —
+    ``config/grounding/tier0.index.yml`` carries ``fields_of_interest`` per
+    UUID, and :func:`ingest_grounding_corpus` joins that list into the Tier-1
+    doc's ``keywords`` so BM25 can match on it. But ``keywords`` was never
+    projected back out, so retrieval could say *which* dashboard answered and
+    never *what you can filter on* — and the model, given no field list,
+    invented one. Measured live 2026-07-30: asked for PDFs it emitted
+    ``file type``, ``mime_type`` and ``filetype`` across three runs; the real
+    field is ``file.mime_type``, and it is right there in the File Scanning
+    entry. An unknown field is not an error in OpenSearch — the match_phrase
+    simply returns zero documents, so this failed silently.
+
+    Split rather than re-ingested: field names never contain whitespace (they
+    are dotted paths), so the join is losslessly reversible and the 6546-doc
+    grounding index does not need rebuilding to expose this.
+    """
+    keywords = (source or {}).get("keywords") or ""
+    if isinstance(keywords, list):
+        return [str(f) for f in keywords if f]
+    return [f for f in str(keywords).split() if f]
+
+
 async def search_knowledge(query, k=5, method="text", tier=None):
     """Search the knowledge base using text matching or semantic search.
 
@@ -510,7 +535,12 @@ async def search_knowledge(query, k=5, method="text", tier=None):
     """
     # tier/uuid/title added (M1-I2-03) so callers (search_fields today; the
     # M1-I2-04 lazy Tier-2 `term uuid:X` retrieval next) can read them.
-    _source = ["text", "field_name", "category", "source", "tier", "uuid", "title"]
+    _source = [
+        "text", "field_name", "category", "source", "tier", "uuid", "title",
+        # `keywords` holds the dashboard's fields_of_interest (see
+        # :func:`fields_of` for why it is returned as a list).
+        "keywords",
+    ]
 
     if method == "vector":
         embedding = await get_embedding(query)
@@ -563,6 +593,7 @@ async def search_knowledge(query, k=5, method="text", tier=None):
             "tier": hit["_source"].get("tier"),
             "uuid": hit["_source"].get("uuid"),
             "title": hit["_source"].get("title"),
+            "fields": fields_of(hit["_source"]),
             "score": hit["_score"],
         }
         for hit in data.get("hits", {}).get("hits", [])
@@ -596,6 +627,7 @@ async def _bm25_grounding_fallback(query, k):
             "title": r.get("title"),
             "text": r.get("text", ""),
             "tier": r.get("tier") or "1",
+            "fields": r.get("fields") or [],
             "score": r.get("score"),
             "retrieval_mode": "bm25_fallback",
         }
@@ -658,7 +690,7 @@ async def search_grounding_dashboards(query, k=5, use_vector=None):
     body = {
         "size": k,
         "query": {"hybrid": {"queries": [bm25_sub, knn_sub]}},
-        "_source": ["uuid", "title", "text", "tier"],
+        "_source": ["uuid", "title", "text", "tier", "keywords"],
     }
 
     async with httpx.AsyncClient(verify=_OS_VERIFY, auth=_OS_AUTH, timeout=15.0) as client:
@@ -679,10 +711,47 @@ async def search_grounding_dashboards(query, k=5, use_vector=None):
             "title": hit["_source"].get("title"),
             "text": hit["_source"].get("text", ""),
             "tier": hit["_source"].get("tier") or "1",
+            "fields": fields_of(hit["_source"]),
             "score": hit["_score"],
             "retrieval_mode": "hybrid",
         }
         for hit in data.get("hits", {}).get("hits", [])
+    ]
+
+
+async def dashboard_field_hints(query, k=3):
+    """Tier-1 retrieval hop: which dashboards fit, and what are their fields.
+
+    The filter half of grounding. Tier-1 retrieval already ranks dashboards
+    by relevance to a natural-language query; this returns the winners
+    together with their real ECS field names so the model can be told what it
+    is allowed to filter on BEFORE it writes a filter, instead of inventing a
+    name and silently matching zero documents.
+
+    Deliberately a separate hop rather than more always-loaded prompt: the
+    Tier-0 nav block is already a fixed ~2000-token tax, and there are 51
+    dashboards with up to ~15 fields each — far too much to carry on every
+    request. Retrieval is what makes the field list affordable, and the
+    operator accepted the extra hop on that basis (2026-07-30).
+
+    Never raises: every failure mode of retrieval (no index, no embedder, no
+    OpenSearch) degrades to an empty list, and the caller simply prompts
+    without field hints exactly as before.
+    """
+    try:
+        results = await search_grounding_dashboards(query, k=k)
+    except Exception as exc:
+        logger.warning("Field-hint retrieval failed (%s); prompting without it", exc)
+        return []
+
+    return [
+        {
+            "title": r.get("title") or "",
+            "uuid": r.get("uuid") or "",
+            "fields": r.get("fields") or [],
+        }
+        for r in results
+        if r.get("fields")
     ]
 
 
