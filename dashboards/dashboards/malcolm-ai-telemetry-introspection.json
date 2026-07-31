@@ -3,7 +3,7 @@
     {
       "id": "malcolm-ai-telemetry-introspection-dashboard",
       "type": "dashboard",
-      "updated_at": "2026-07-17T00:00:00.000Z",
+      "updated_at": "2026-07-31T20:40:00.000Z",
       "version": "1",
       "attributes": {
         "title": "Malcolm AI \u2014 Telemetry (Agent Introspection)",
@@ -54,7 +54,7 @@
     {
       "id": "malcolm-ai-telemetry-nav-introspection",
       "type": "visualization",
-      "updated_at": "2026-07-17T00:00:00.000Z",
+      "updated_at": "2026-07-31T20:40:00.000Z",
       "version": "1",
       "attributes": {
         "title": "Malcolm AI \u2014 Telemetry Nav (Introspection)",
@@ -71,7 +71,7 @@
     {
       "id": "malcolm-ai-telemetry-repeat-queries",
       "type": "visualization",
-      "updated_at": "2026-07-17T00:00:00.000Z",
+      "updated_at": "2026-07-31T20:40:00.000Z",
       "version": "1",
       "attributes": {
         "title": "Repeat queries (top query_hash by volume)",
@@ -94,7 +94,7 @@
     {
       "id": "malcolm-ai-telemetry-tier-hit",
       "type": "visualization",
-      "updated_at": "2026-07-17T00:00:00.000Z",
+      "updated_at": "2026-07-31T20:40:00.000Z",
       "version": "1",
       "attributes": {
         "title": "Which tier answered (tier_hit)",
@@ -117,7 +117,7 @@
     {
       "id": "malcolm-ai-telemetry-tier-correctness",
       "type": "visualization",
-      "updated_at": "2026-07-17T00:00:00.000Z",
+      "updated_at": "2026-07-31T20:40:00.000Z",
       "version": "1",
       "attributes": {
         "title": "Tier correctness (tier_correct, where labeled)",
@@ -140,7 +140,7 @@
     {
       "id": "malcolm-ai-telemetry-query-volume-timeline",
       "type": "visualization",
-      "updated_at": "2026-07-17T00:00:00.000Z",
+      "updated_at": "2026-07-31T20:40:00.000Z",
       "version": "1",
       "attributes": {
         "title": "Query volume over time (unique query_hash, split by tier_hit)",
@@ -163,7 +163,7 @@
     {
       "id": "malcolm-ai-telemetry-index-pattern",
       "type": "index-pattern",
-      "updated_at": "2026-07-17T00:00:00.000Z",
+      "updated_at": "2026-07-31T20:40:00.000Z",
       "version": "1",
       "attributes": {
         "title": "malcolm_ai_telemetry-*",
