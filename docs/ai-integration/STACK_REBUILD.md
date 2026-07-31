@@ -154,11 +154,89 @@ curl -s -K "$R"/.opensearch.primary.curlrc \
   -d '{"aggs":{"p":{"terms":{"field":"event.provider"}}}}'
 ```
 
-Reference figures for the 6-PCAP set: **zeek 263,136 · arkime 10,058 ·
-suricata 5,953** (total 279,147). Both zeek and arkime reproduce exactly, so a
-mismatch localises the failure to one analyzer.
+Reference figures for the 6-PCAP set, **corrected 2026-07-31**: **zeek 263,136 ·
+suricata 106,616 · arkime 10,058 · filescan 93** (total 379,903). Zeek and
+arkime reproduce byte-exactly across runs, so any mismatch localises the
+failure to one analyzer.
+
+> The previously-quoted suricata figure of **5,953 was never correct** — it was
+> a crippled run (see below). A healthy suricata emits ~18× that.
+
+### 🔴 Suricata: `SURICATA_AUTO_ANALYZE_PCAP_THREADS=0` kills the engine on a big host
+
+`0` means "default", i.e. **one worker thread per core**. On rlyeh (128 cores)
+suricata spawns 128 workers, each needing a stream session pool, and blows
+through `stream.memcap`:
+
+```
+Error: stream-tcp: failed to setup/expand stream session pool. Expand stream.memcap?
+Error: threads: thread "W#108" failed to initialize: flags 0144
+Error: threads: Engine unable to disable packet threads. Killing engine
+```
+
+The engine dies partway through, so suricata silently contributes a fraction of
+its alerts (or none at all) while the container stays **healthy** and the
+pipeline reports success. This is why the Suricata Alerts dashboard looked thin.
+
+**Fix — `config/suricata-offline.env`:**
+
+```ini
+SURICATA_AUTO_ANALYZE_PCAP_THREADS=8
+```
+
+then `docker compose --profile malcolm up -d suricata`. Verified 2026-07-31:
+0 → 106,616 docs, zero memcap/thread errors, `Threads created -> Engine started`.
+
+⚠️ `config/*.env` is **gitignored**, so this setting is host-local and is lost
+if `./scripts/configure` is ever re-run. It is in the backup tarball (§2).
+
+### Suricata must be READY before the PCAPs are published
+
+Suricata loads ~59k signatures on start, which takes a couple of minutes. The
+pipeline publishes over ZMQ, and **ZMQ drops messages when no subscriber is
+attached** — publish during rule loading and suricata never sees the files, with
+no error anywhere. Symptom: `docker logs …-suricata-1 | grep -c 'Added file'`
+returns 0 and no `suricata-logs/suricata-*` directories appear.
+
+Wait for `Notice: threads: Threads created -> Engine started.` in the suricata
+log before presenting PCAPs.
 
 ---
+
+## 3a. 🔴 Never start this stack with `./scripts/start`
+
+The control script takes a **single** `-f`, defaulting to `docker-compose.yml`
+(`scripts/wipe:2970`). It therefore **never merges `docker-compose.override.yml`**,
+and the override is where the entire AI integration lives: `AI_ENABLED`,
+`AI_DEFAULT_MODEL`, `AI_DEFAULT_TIME_FROM`, `OLLAMA_URL`,
+`ARKIME_FORWARDED_USER` — *and* the `api/project` bind mount.
+
+Started that way the stack comes up **28/28 healthy with the AI integration
+silently absent**: `docker exec …-api-1 printenv | grep AI_` returns nothing
+and `/malcolm/api/project` is not mounted. Nothing fails loudly.
+
+```bash
+cd "$R" && docker compose --profile malcolm up -d     # correct — merges the override
+cd "$R" && ./scripts/start                            # WRONG — drops the override
+```
+
+`--profile malcolm` is required (`MALCOLM_PROFILE` in `config/process.env`);
+without it compose says only "no service selected".
+
+**The one thing `./scripts/start` is still needed for:** `wipe` deletes
+`opensearch/opensearch.keystore`, and only the control script recreates it
+(`scripts/wipe:1416`). Without it every start fails with
+`bind source path does not exist: …/opensearch/opensearch.keystore`. So after
+a wipe: run `./scripts/start` once to mint the keystore, then
+`docker compose --profile malcolm down && … up -d` to get the real stack.
+
+The control script also needs **`ruamel.yaml` and `python-dotenv`** in the host
+python. Without them it prints nothing, changes nothing and **exits 0** — a
+silent no-op that looks exactly like success:
+
+```bash
+pip install --user --break-system-packages ruamel.yaml python-dotenv
+```
 
 ## 4. After the rebuild — re-provision checklist
 
@@ -169,8 +247,11 @@ mismatch localises the failure to one analyzer.
    product default is `now-1d`.
 2. Confirm both AI dashboards exist:
    `GET .kibana_1/_doc/dashboard:malcolm-ai-telemetry-operator-dashboard`
-   (and `…-introspection-dashboard`). If the helper did not import them,
-   import the two JSONs from `dashboards/dashboards/` out of band.
+   (and `…-introspection-dashboard`). **Verified 2026-07-31: the helper DOES
+   import them automatically on a fresh stack** — 111 dashboards, both AI ones
+   `found: true`, no out-of-band step needed. (The wipe resets the helper's
+   import marker, so it re-imports everything.) This only holds while the
+   locally-built helper image survives — see §1.
 3. Confirm `malcolm-ai-grounding` is populated (`_count` ≈ 6.6k). If empty,
    rebuild it — see §6. Retrieval degrades quietly without it (field hints go
    empty and the routing prompt loses the real field names), so nothing will
@@ -237,12 +318,35 @@ asyncio.run(create_grounding_index()); asyncio.run(ingest_grounding_corpus())"
 
 # tier:field docs, sourced from the LIVE Malcolm API field list.
 # NB the tool is build_knowledge_base — `build_knowledge_index` appears only
-# in a docstring and does not exist.
+# in a docstring and does not exist. Use the getattr fallback: whether the
+# name is the bare coroutine or a @tool wrapper needing `.fn` depends on MCP
+# registration state in that container.
 docker exec 31smart_malcolm-api-1 python -c "
 import asyncio
 from project.ai.mcp import malcolm_server as ms
-ms._init(); asyncio.run(ms.build_knowledge_base.fn())"
+ms._init()
+fn = getattr(ms.build_knowledge_base, 'fn', ms.build_knowledge_base)
+asyncio.run(fn())"
 ```
+
+⚠️ **Run the `tier:field` half AFTER ingest, not before.** It reads the live
+Malcolm API field list, which is derived from the current index mappings. On a
+freshly-wiped cluster with no data it yields ~3.9k docs; after a full ingest,
+~5.8k. Building it too early leaves the field grounding thin with nothing to
+indicate anything is wrong.
+
+⚠️ **It is additive, not idempotent.** Running it twice does not replace the
+`tier:field` docs, it duplicates them (3,868 + 5,820 = 9,688 observed). The
+non-destructive guarantee in its docstring is about not clobbering Tier-1/2 —
+it says nothing about `tier:field`. Clear them first when re-running:
+
+```bash
+curl -s -K "$R"/.opensearch.primary.curlrc -X POST \
+  'https://localhost:9200/malcolm-ai-grounding/_delete_by_query?refresh=true' \
+  -H 'Content-Type: application/json' -d '{"query":{"term":{"tier":"field"}}}'
+```
+
+Healthy end state: `{field: 5820, 2: 795, 1: 85}` = 6,700.
 
 **Verified 2026-07-31** by deleting both the index and the search pipeline
 (a real wipe destroys cluster state too, so testing the index alone would have
