@@ -101,12 +101,9 @@ zcat "$B"/netbox-db.sql.gz | grep -c 'COPY public'                   # non-zero
 * **The 2 AI telemetry dashboards** — `dashboards/dashboards/malcolm-ai-telemetry-{operator,introspection}.json`
   are **self-contained** export bundles (8 and 7 objects: both dashboards, all
   11 visualizations, the index-patterns). Also baked into the helper image.
-* **`malcolm-ai-grounding`** — Tier-1/Tier-2 from
-  `config/grounding/corpus/dashboards-reference.md` via
-  `rag.ingest_grounding_corpus`; the `tier:field` docs via the MCP
-  `build_knowledge_index` tool. Reproducible, but there is **no CLI** for the
-  first one and the path is unproven — restore from snapshot unless you are
-  deliberately testing it. The AI filter-field grounding depends on this index.
+* **`malcolm-ai-grounding`** — fully reproducible; **proven by destructive test
+  2026-07-31** (see §6). Takes ~7 s. Restoring it from the snapshot is still
+  the faster path, but rebuilding is safe.
 
 ### What to deliberately NOT restore
 
@@ -174,8 +171,10 @@ mismatch localises the failure to one analyzer.
    `GET .kibana_1/_doc/dashboard:malcolm-ai-telemetry-operator-dashboard`
    (and `…-introspection-dashboard`). If the helper did not import them,
    import the two JSONs from `dashboards/dashboards/` out of band.
-3. Confirm `malcolm-ai-grounding` is populated (`_count` ≈ 6546). The AI's
-   filter-field grounding silently degrades to no field hints without it.
+3. Confirm `malcolm-ai-grounding` is populated (`_count` ≈ 6.6k). If empty,
+   rebuild it — see §6. Retrieval degrades quietly without it (field hints go
+   empty and the routing prompt loses the real field names), so nothing will
+   fail loudly to tell you.
 4. Set Trace Analytics' span index to `malcolm_ai_traces-*`.
 5. Generate fresh telemetry with a handful of `/ask` calls, then re-check the
    dashboards render.
@@ -206,4 +205,70 @@ curl -s -K "$R"/.opensearch.primary.curlrc -X POST \
 ```
 
 `.kibana_1` will already exist on a fresh stack; close it or restore under a
-rename before overwriting it.
+rename before overwriting it. Restoring under a rename is also the clean way to
+**diff** a rebuilt index against its backup without touching the live one:
+
+```bash
+curl -s -K "$R"/.opensearch.primary.curlrc -X POST \
+  'https://localhost:9200/_snapshot/logs/prewipe-20260731/_restore?wait_for_completion=true' \
+  -H 'Content-Type: application/json' -d '{
+    "indices": "malcolm-ai-grounding", "include_global_state": false,
+    "rename_pattern": "malcolm-ai-grounding",
+    "rename_replacement": "grounding-baseline-check"
+  }'
+```
+
+---
+
+## 6. Rebuilding `malcolm-ai-grounding`
+
+There is **no CLI** — both halves are library calls, run inside the api
+container. The `@tool`-decorated MCP entry point needs `.fn` to reach the
+underlying coroutine, and `_init()` first.
+
+```bash
+# Tier-1 (85 nav docs, embedded) + Tier-2 (795 per-panel docs) from the
+# vendored corpus in git. Also (re)creates the index mapping AND the
+# cluster-level `grounding-hybrid-pipeline` search pipeline.
+docker exec 31smart_malcolm-api-1 python -c "
+import asyncio
+from project.ai.rag import create_grounding_index, ingest_grounding_corpus
+asyncio.run(create_grounding_index()); asyncio.run(ingest_grounding_corpus())"
+
+# tier:field docs, sourced from the LIVE Malcolm API field list.
+# NB the tool is build_knowledge_base — `build_knowledge_index` appears only
+# in a docstring and does not exist.
+docker exec 31smart_malcolm-api-1 python -c "
+import asyncio
+from project.ai.mcp import malcolm_server as ms
+ms._init(); asyncio.run(ms.build_knowledge_base.fn())"
+```
+
+**Verified 2026-07-31** by deleting both the index and the search pipeline
+(a real wipe destroys cluster state too, so testing the index alone would have
+been a weaker test) and rebuilding: Tier-1 **85** and Tier-2 **795** reproduced
+exactly, mapping identical (9 properties, `embedding` `knn_vector`/768),
+pipeline back, retrieval byte-identical (same top hit and the same 14 File
+Scanning fields in the same order; `dns tunneling` → Tunnels/DNS/DNP3), live
+`/ask` → `file.mime_type` 4/4. Whole rebuild: **~7 s**.
+
+`tier:field` came back **5771 vs 5666** — 105 added, none removed, all
+`.keyword` subfields and geo fields newly mapped by the preceding re-ingest.
+That is correct: the corpus halves are git-stable, but `tier:field` is derived
+from live cluster state and is *supposed* to track it. Do not treat a changed
+`tier:field` count as a regression; diff it against the snapshot (§5) first.
+
+### The defences are layered — verify them separately
+
+With the grounding index deleted entirely, `/ask` still emitted the correct
+`file.mime_type` 4/4. Field-name grounding has three independent layers and
+only the first depends on this index:
+
+1. **Retrieval** (`rag.dashboard_field_hints`) — needs `malcolm-ai-grounding`.
+   Degrades to `[]` with a logged warning; nothing fails loudly.
+2. **Canonicalisation** (`field_mappings.canonicalize_field`) — reads local
+   `config/grounding/tier0.index.yml`. Survives a total OpenSearch outage.
+3. **Flagging** — annotates whatever stays unresolved.
+
+So a green `/ask` does **not** prove retrieval is healthy. Check the index
+count directly.
