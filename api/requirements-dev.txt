@@ -10,7 +10,7 @@
 # single-machine. See docs/ai-integration/DEV_STACK.md ("Running the tests").
 #
 # These pins match the venv the suite is currently green on
-# (1594 passed / 18 skipped / 1 xfailed, 2026-07-20).
+# (1671 passed / 18 skipped / 1 xfailed, fresh clone 2026-10-05).
 #
 # ⚠️ The reference venv runs Python 3.12.x while the api container runs 3.14.x,
 # so a green suite here is NOT a production-interpreter result. Pair it with a

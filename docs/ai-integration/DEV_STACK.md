@@ -166,9 +166,9 @@ a data view over `malcolm_ai_traces-*`, not a waterfall.
 
 ## Running the tests
 
-**You cannot run the test suite in the api container.** `pytest` is not in
-`api/requirements.txt`, and there is no `requirements-dev.txt` anywhere in the
-repo. Verified live on rlyeh (2026-07-20):
+**You cannot run the test suite in the api container.** `pytest` is
+deliberately not in `api/requirements.txt` (the production image ships without
+it). Verified live on rlyeh (2026-07-20):
 
 ```
 $ docker exec 31smart_malcolm-api-1 python --version
@@ -177,35 +177,52 @@ $ docker exec 31smart_malcolm-api-1 python -m pytest --version
 /usr/local/bin/python: No module named pytest
 ```
 
-So the 61 `test_*.py` files under `api/project/ai/tests/` have **no shipped way
-to run**. This is the single biggest undocumented gap in the dev setup.
+Run the suite on the host instead, from a venv built from
+`api/requirements.txt` + `api/requirements-dev.txt`. No running stack is
+needed — the suite is hermetic (live tests auto-skip).
 
-### The working venv
+### Building the dev venv
 
-Use `.venv-phase3-fixes/` at the repo root:
+From the repo root (`.venv-*` is gitignored):
 
 ```bash
-cd /home/rcooley/_workspace/50.projects/31.SMART_malcolm
-.venv-phase3-fixes/bin/python -m pytest api/project/ai/tests/ -q
+uv venv --python 3.12 .venv-dev
+uv pip install --python .venv-dev/bin/python \
+    -r api/requirements.txt -r api/requirements-dev.txt
+.venv-dev/bin/python -m pytest api/project/ai/tests/ -q
 ```
 
-Current baseline (run 2026-07-20 on carcossa, ~45s):
+Current baseline (fresh clone of `langchain-poc`, 2026-10-05, ~25s):
 
 ```
-1594 passed, 18 skipped, 1 xfailed
+1671 passed, 18 skipped, 1 xfailed
 ```
 
 Treat any deviation as a regression.
 
-Two caveats about that venv, both load-bearing:
+**Caveat: the venv is Python 3.12, while the api container is Python 3.14.5.**
+The suite therefore does not run on the production interpreter.
+Version-sensitive behaviour can pass here and fail in the container — pair a
+green suite with a live run against the stack before trusting a behavioural
+claim.
 
-- **It is local-only and will not exist on a fresh clone.** It is hidden via
-  `.git/info/exclude:8`, not a committed `.gitignore` — so it is invisible to
-  everyone else and is not reproducible from the repo. Recreating it on a new
-  machine is undocumented work.
-- **It is Python 3.12.2, while the api container is Python 3.14.5.** The suite
-  therefore does not run on the production interpreter. Version-sensitive
-  behaviour can pass here and fail in the container.
+### Regenerating the telemetry dashboards
+
+The two telemetry dashboard bundles under `dashboards/dashboards/` are
+generated, and tests assert the committed JSON matches the generator
+byte-for-byte. Regenerate on the **host** (`dashboards/` is not mounted into
+the api container), with `scripts/` on `PYTHONPATH` so the `project` package
+bootstrap can import `malcolm_utils`:
+
+```bash
+cd api
+PYTHONPATH=../scripts ../.venv-dev/bin/python -m project.ai.tests.telemetry_operator_dashboards --write
+PYTHONPATH=../scripts ../.venv-dev/bin/python -m project.ai.tests.telemetry_introspection_dashboards --write
+```
+
+When changing a bundle, bump `UPDATED_AT` in the generator first — the
+dashboards helper only re-imports a dashboard whose `updated_at` is newer than
+the installed copy.
 
 ### There is no CI for this work
 

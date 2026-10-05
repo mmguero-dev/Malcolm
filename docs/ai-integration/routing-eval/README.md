@@ -407,9 +407,12 @@ docker exec 31smart_malcolm-api-1 python -m project.ai.tests.eval.baseline \
 | Live gates / calibration | ❌ | ✅ |
 | `python -m project.ai...` | ❌ | ✅ |
 
-- **Host can't run `python -m project.ai...`** — `api/project/__init__.py` imports
-  `dateparser` at line 1. The `api/conftest.py` stub bypasses it **only under
-  pytest**, which is why hermetic pytest works on the host and nothing else does.
+- **Host can't run `python -m project.ai...` out of the box** —
+  `api/project/__init__.py` imports Malcolm's runtime deps (`dateparser`,
+  `malcolm_utils`, ...). The `api/conftest.py` stub bypasses it **only under
+  pytest**. Host-only generators work from a venv with `api/requirements.txt`
+  installed plus `PYTHONPATH=../scripts` (see `docs/ai-integration/DEV_STACK.md`,
+  "Regenerating the telemetry dashboards"); the live gates still need the stack.
 - **The container can't run pytest** — it isn't installed, and it's a production
   runtime image.
 - **`./api/project` is bind-mounted** into the container, so files written

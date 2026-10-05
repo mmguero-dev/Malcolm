@@ -39,6 +39,7 @@ malcolm-config_2*.yaml
 .vagrant
 .fuse_*
 .venv
+.venv-*
 shared/bin/malcolm_constants.py
 shared/bin/malcolm_utils.py
 malcolm_*images.tar.gz

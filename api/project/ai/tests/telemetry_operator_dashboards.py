@@ -38,7 +38,7 @@ overwrites in place instead of accumulating duplicates.
 
 Regenerate the committed artifact with::
 
-    python -m project.ai.tests.telemetry_operator_dashboards --write
+    cd api && PYTHONPATH=../scripts python -m project.ai.tests.telemetry_operator_dashboards --write
 
 ``test_telemetry_operator_dashboards.py`` asserts the committed file matches
 this generator's output byte-for-byte, so the two cannot silently diverge.

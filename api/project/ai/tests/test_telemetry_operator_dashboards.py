@@ -208,5 +208,5 @@ def test_operator_goal_fields_are_covered(objects: list[dict]):
 def test_committed_bundle_matches_generator(bundle: dict):
     assert bundle == gen.build_bundle(), (
         "committed dashboards/dashboards/malcolm-ai-telemetry-operator.json is stale — "
-        "regenerate with: python -m project.ai.tests.telemetry_operator_dashboards --write"
+        "regenerate (from api/) with: PYTHONPATH=../scripts python -m project.ai.tests.telemetry_operator_dashboards --write"
     )

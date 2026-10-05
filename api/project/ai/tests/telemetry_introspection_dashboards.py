@@ -50,7 +50,7 @@ the two can never drift into a genuine conflict.
 
 Regenerate the committed artifact with::
 
-    python -m project.ai.tests.telemetry_introspection_dashboards --write
+    cd api && PYTHONPATH=../scripts python -m project.ai.tests.telemetry_introspection_dashboards --write
 """
 
 from __future__ import annotations
