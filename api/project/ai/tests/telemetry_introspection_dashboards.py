@@ -78,7 +78,7 @@ BUNDLE_PATH = _REPO_ROOT / "dashboards" / "dashboards" / BUNDLE_FILENAME
 # --- freshness gate --------------------------------------------------------
 # BUMP THIS (and regenerate) on every bundle change, or shared-object-creation.sh
 # will silently skip the re-import (:585 compares .updated_at, newer wins).
-UPDATED_AT = "2026-07-17T00:00:00.000Z"
+UPDATED_AT = "2026-07-31T20:40:00.000Z"
 
 # --- stable object ids (fixed => re-import overwrites in place) -------------
 DASH_ID = "malcolm-ai-telemetry-introspection-dashboard"
