@@ -1687,6 +1687,7 @@ LOG_IGNORE_REGEX = re.compile(
   | \bGET.+\b302\s+30\b
   | \d+\s+changes\s+in\s+\d+\s+seconds\.\s+Saving
   | _cat/indices
+  | API_TOKEN_PEPPERS\s+is\s+not\s+defined
   | Background\s+saving\s+started
   | Background\s+saving\s+terminated\s+with\s+success
   | branding.*config\s+is\s+not\s+found\s+or\s+invalid
@@ -1704,6 +1705,7 @@ LOG_IGNORE_REGEX = re.compile(
   | Error\s+during\s+file\s+comparison:.*no\s+such\s+file
   | Error\s+while\s+removing\s+state\s+from\s+statestore:\s+resource\s+.*\s+not\s+found
   | eshealth
+  | Test\s+run\s+complete.+failed:\s+0,\s+errored:\s+0
   | esindices/list
   | executing\s+attempt_(transition|set_replica_count)\s+for
   | failed\s+to\s+get\s+tcp6?\s+stats\s+from\s+/proc
@@ -1730,6 +1732,7 @@ LOG_IGNORE_REGEX = re.compile(
   | No\s+active\s+configuration\s+revision\s+found\s+-\s+falling\s+back\s+to\s+most\s+recent
   | Notice:\s+pcap:\s+read\s+(\d+)\s+file
   | opensearch.*has\s+insecure\s+file\s+permissions
+  | /opt/netbox.+Warning.+Unable\s+to\s+(resolve|guess)
   | points\s+to\s+an\s+already\s+known\s+ingest\s+target
   | (POST|PUT)\s+/(arkime_\w+)(/\w+)?/_(d?stat|doc|search).+HTTP/[\d\.].+\b20[01]\b
   | POST\s+/_bulk\s+HTTP/[\d\.].+\b20[01]\b

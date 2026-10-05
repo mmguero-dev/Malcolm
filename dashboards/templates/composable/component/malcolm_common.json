@@ -100,6 +100,12 @@
             },
             "entropy": {
               "type": "float"
+            },
+            "strings": {
+              "type": "wildcard",
+              "ignore_above": 16384,
+              "doc_values": false,
+              "normalizer": "lowercase"
             }
           }
         },

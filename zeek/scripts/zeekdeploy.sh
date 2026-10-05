@@ -35,20 +35,8 @@ if ! (type "$REALPATH" && type "$DIRNAME") > /dev/null; then
 fi
 export SCRIPT_PATH="$($DIRNAME $($REALPATH -e "${BASH_SOURCE[0]}"))"
 
-# control_vars.conf file must be specified as argument to script or be found in an expected place
-# source configuration variables file if found (precedence: pwd, script directory, /opt/sensor/sensor_ctl)
-if [[ -n "$1" ]]; then
-  source "$1"
-else
-  CONTROL_VARS_FILE="control_vars.conf"
-  if [[ -r ./"$CONTROL_VARS_FILE" ]]; then
-    source ./"$CONTROL_VARS_FILE"
-  elif [[ -r "$SCRIPT_PATH"/"$CONTROL_VARS_FILE" ]]; then
-    source "$SCRIPT_PATH"/"$CONTROL_VARS_FILE"
-  elif [[ -r /opt/sensor/sensor_ctl/"$CONTROL_VARS_FILE" ]]; then
-    source /opt/sensor/sensor_ctl/"$CONTROL_VARS_FILE"
-  fi
-fi
+# source configuration variables file if provided
+[[ -n "$1" ]] && source "$1"
 
 # capture interface(s) *must* be specified
 if [[ -z "$CAPTURE_INTERFACE" ]] && [[ -n "$PCAP_IFACE" ]]; then
@@ -223,6 +211,13 @@ if grep --quiet ^MetricsPort ./zeekctl.cfg; then
   sed -r -i "s/(MetricsPort)\s*=\s*.*/\1 = $ZEEK_METRICS_PORT/" ./zeekctl.cfg
 else
   echo "MetricsPort = $ZEEK_METRICS_PORT" >> ./zeekctl.cfg
+fi
+
+ZEEK_CLUSTER_BACKEND=${ZEEK_CLUSTER_BACKEND:-ZeroMQ}
+if grep --quiet ^ClusterBackend ./zeekctl.cfg; then
+  sed -r -i "s/(ClusterBackend)\s*=\s*.*/\1 = $ZEEK_CLUSTER_BACKEND/" ./zeekctl.cfg
+else
+  echo "ClusterBackend = $ZEEK_CLUSTER_BACKEND" >> ./zeekctl.cfg
 fi
 
 # Increase CommandTimeout for systems where broker crypto handshakes exceed the
