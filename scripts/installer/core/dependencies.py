@@ -13,16 +13,12 @@ functional area and specify both visibility and value relationships.
 from typing import Dict, Any, Callable, List, Optional, Union
 from dataclasses import dataclass
 from enum import Enum
-from scripts.malcolm_constants import PROFILE_HEDGEHOG, PROFILE_MALCOLM, OrchestrationFramework
+from scripts.malcolm_constants import PROFILE_HEDGEHOG, PROFILE_MALCOLM
 from scripts.malcolm_common import SYSTEM_INFO
 from scripts.malcolm_utils import isipaddress
 from scripts.installer.configs.constants.constants import (
-    LOGSTASH_WORKERS_KUBERNETES,
-    OPENSEARCH_MEMORY_KUBERNETES,
-    LOGSTASH_MEMORY_KUBERNETES,
     SERVICE_PORT_LOGSTASH,
     SERVICE_PORT_OSMALCOLM,
-    SYSLOG_DEFAULT_PORT,
     LOCAL_LOGSTASH_HOST,
     LOCAL_DASHBOARDS_URL,
     LOCAL_OPENSEARCH_URL,
@@ -263,15 +259,15 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     ),
     KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            condition=lambda orch: orch != OrchestrationFramework.KUBERNETES,
+            depends_on=KEY_CONFIG_ITEM_RUNTIME_BIN,
+            condition=lambda _runtime: True,
             ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
         )
     ),
     KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            condition=lambda orch: orch == OrchestrationFramework.DOCKER_COMPOSE,
+            depends_on=KEY_CONFIG_ITEM_RUNTIME_BIN,
+            condition=lambda _runtime: True,
             ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
         )
     ),
@@ -299,23 +295,16 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     ),
     KEY_CONFIG_ITEM_USE_DEFAULT_STORAGE_LOCATIONS: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            condition=lambda orch: orch != OrchestrationFramework.KUBERNETES,
-            ui_parent=KEY_MENU_ITEM_STORAGE,
+            depends_on=None,
+            condition=True,
+            is_top_level=True,
         )
     ),
     KEY_CONFIG_ITEM_TRAEFIK_LABELS: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[
-                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            ],
-            condition=lambda profile, orch: (
-                profile == PROFILE_MALCOLM
-                and orch == OrchestrationFramework.DOCKER_COMPOSE
-                and (not SYSTEM_INFO["malcolm_iso_install"])
-            ),
-            ui_parent=KEY_MENU_ITEM_NETWORK,
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: (profile == PROFILE_MALCOLM) and (not SYSTEM_INFO["malcolm_iso_install"]),
+            is_top_level=True,
         )
     ),
     KEY_CONFIG_ITEM_REVERSE_DNS: DependencySpec(
@@ -351,12 +340,6 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
             ui_parent=KEY_MENU_ITEM_NETWORK,
-        ),
-        value=ValueRule(
-            kind=RuleKind.CASCADE,
-            depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-            default_value=OpenPortsChoices.CUSTOMIZE,
         ),
     ),
     KEY_CONFIG_ITEM_NETBOX_MODE: DependencySpec(
@@ -627,24 +610,12 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             condition=lambda profile: profile == PROFILE_MALCOLM,
             ui_parent=KEY_MENU_ITEM_RUNTIME_RESOURCES,
         ),
-        value=ValueRule(
-            kind=RuleKind.CASCADE,
-            depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-            default_value=LOGSTASH_MEMORY_KUBERNETES,
-        ),
     ),
     KEY_CONFIG_ITEM_LS_WORKERS: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
             ui_parent=KEY_MENU_ITEM_RUNTIME_RESOURCES,
-        ),
-        value=ValueRule(
-            kind=RuleKind.CASCADE,
-            depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-            default_value=LOGSTASH_WORKERS_KUBERNETES,
         ),
     ),
     # -------------------------------------------------------------------------
@@ -679,12 +650,6 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 (profile == PROFILE_MALCOLM) and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value)
             ),
             ui_parent=KEY_MENU_ITEM_RUNTIME_RESOURCES,
-        ),
-        value=ValueRule(
-            kind=RuleKind.CASCADE,
-            depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-            default_value=OPENSEARCH_MEMORY_KUBERNETES,
         ),
     ),
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL: DependencySpec(
@@ -1208,9 +1173,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 KEY_CONFIG_ITEM_LIVE_ZEEK,
                 KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             ],
-            condition=lambda auto, live, profile: (
-                (bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)
-            ),
+            condition=lambda auto, live, profile: ((bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)),
             ui_parent=KEY_MENU_ITEM_ANALYSIS_ZEEK,
         )
     ),
@@ -1319,154 +1282,78 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             depends_on=[
                 KEY_CONFIG_ITEM_OPEN_PORTS,
                 KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
             ],
-            condition=lambda expose_selection, mode, orch_mode: (
-                (orch_mode != OrchestrationFramework.KUBERNETES)
-                and (expose_selection == OpenPortsChoices.CUSTOMIZE.value)
+            condition=lambda expose_selection, mode: (
+                (expose_selection == OpenPortsChoices.CUSTOMIZE.value)
                 and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value)
             ),
             ui_parent=KEY_CONFIG_ITEM_OPEN_PORTS,
         ),
-        value=[
-            # Kubernetes always exposes it
-            ValueRule(
-                kind=RuleKind.INVARIANT,
-                depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-                default_value=True,
-                only_if_unmodified=False,
+        # with local OpenSearch, the "Yes"/"No" open ports choice turns it on or off
+        value=ValueRule(
+            kind=RuleKind.CASCADE,
+            depends_on=[
+                KEY_CONFIG_ITEM_OPEN_PORTS,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+            ],
+            condition=lambda expose_selection, mode: (
+                (mode == SearchEngineMode.OPENSEARCH_LOCAL.value)
+                and expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
             ),
-            # with local OpenSearch, the "Yes"/"No" open ports choice turns it on or off
-            ValueRule(
-                kind=RuleKind.CASCADE,
-                depends_on=[
-                    KEY_CONFIG_ITEM_OPEN_PORTS,
-                    KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
-                    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                ],
-                condition=lambda expose_selection, mode, orch_mode: (
-                    (orch_mode != OrchestrationFramework.KUBERNETES)
-                    and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value)
-                    and expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
-                ),
-                default_value=lambda expose_selection, _mode, _orch_mode: (
-                    expose_selection == OpenPortsChoices.YES.value
-                ),
-                only_if_unmodified=False,
-            ),
-        ],
+            default_value=lambda expose_selection, _mode: expose_selection == OpenPortsChoices.YES.value,
+            only_if_unmodified=False,
+        ),
     ),
     KEY_CONFIG_ITEM_EXPOSE_LOGSTASH: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[
-                KEY_CONFIG_ITEM_OPEN_PORTS,
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            ],
-            condition=lambda expose_selection, orch_mode: (
-                (orch_mode != OrchestrationFramework.KUBERNETES)
-                and (expose_selection == OpenPortsChoices.CUSTOMIZE.value)
-            ),
+            depends_on=KEY_CONFIG_ITEM_OPEN_PORTS,
+            condition=lambda expose_selection: expose_selection == OpenPortsChoices.CUSTOMIZE.value,
             ui_parent=KEY_CONFIG_ITEM_OPEN_PORTS,
         ),
-        value=[
-            # Kubernetes always exposes it
-            ValueRule(
-                kind=RuleKind.INVARIANT,
-                depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-                default_value=True,
-                only_if_unmodified=False,
+        # the "Yes"/"No" open ports choice turns it on or off
+        value=ValueRule(
+            kind=RuleKind.CASCADE,
+            depends_on=KEY_CONFIG_ITEM_OPEN_PORTS,
+            condition=lambda expose_selection: (
+                expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
             ),
-            # the "Yes"/"No" open ports choice turns it on or off
-            ValueRule(
-                kind=RuleKind.CASCADE,
-                depends_on=[
-                    KEY_CONFIG_ITEM_OPEN_PORTS,
-                    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                ],
-                condition=lambda expose_selection, orch_mode: (
-                    (orch_mode != OrchestrationFramework.KUBERNETES)
-                    and expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
-                ),
-                default_value=lambda expose_selection, _orch_mode: expose_selection == OpenPortsChoices.YES.value,
-                only_if_unmodified=False,
-            ),
-        ],
+            default_value=lambda expose_selection: expose_selection == OpenPortsChoices.YES.value,
+            only_if_unmodified=False,
+        ),
     ),
     KEY_CONFIG_ITEM_EXPOSE_FILEBEAT_TCP: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[
-                KEY_CONFIG_ITEM_OPEN_PORTS,
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            ],
-            condition=lambda expose_selection, orch_mode: (
-                (orch_mode == OrchestrationFramework.KUBERNETES)
-                or (expose_selection == OpenPortsChoices.CUSTOMIZE.value)
-            ),
+            depends_on=KEY_CONFIG_ITEM_OPEN_PORTS,
+            condition=lambda expose_selection: expose_selection == OpenPortsChoices.CUSTOMIZE.value,
             ui_parent=KEY_CONFIG_ITEM_OPEN_PORTS,
         ),
-        value=[
-            # Kubernetes always exposes it
-            ValueRule(
-                kind=RuleKind.INVARIANT,
-                depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-                default_value=True,
-                only_if_unmodified=False,
+        # the "Yes"/"No" open ports choice turns it on or off
+        value=ValueRule(
+            kind=RuleKind.CASCADE,
+            depends_on=KEY_CONFIG_ITEM_OPEN_PORTS,
+            condition=lambda expose_selection: (
+                expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
             ),
-            # the "Yes"/"No" open ports choice turns it on or off
-            ValueRule(
-                kind=RuleKind.CASCADE,
-                depends_on=[
-                    KEY_CONFIG_ITEM_OPEN_PORTS,
-                    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                ],
-                condition=lambda expose_selection, orch_mode: (
-                    (orch_mode != OrchestrationFramework.KUBERNETES)
-                    and expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
-                ),
-                default_value=lambda expose_selection, _orch_mode: expose_selection == OpenPortsChoices.YES.value,
-                only_if_unmodified=False,
-            ),
-        ],
+            default_value=lambda expose_selection: expose_selection == OpenPortsChoices.YES.value,
+            only_if_unmodified=False,
+        ),
     ),
     KEY_CONFIG_ITEM_EXPOSE_SFTP: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[
-                KEY_CONFIG_ITEM_OPEN_PORTS,
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-            ],
-            condition=lambda expose_selection, orch_mode: (
-                (orch_mode != OrchestrationFramework.KUBERNETES)
-                and (expose_selection == OpenPortsChoices.CUSTOMIZE.value)
-            ),
+            depends_on=KEY_CONFIG_ITEM_OPEN_PORTS,
+            condition=lambda expose_selection: expose_selection == OpenPortsChoices.CUSTOMIZE.value,
             ui_parent=KEY_CONFIG_ITEM_OPEN_PORTS,
         ),
-        value=[
-            # Kubernetes always exposes it
-            ValueRule(
-                kind=RuleKind.INVARIANT,
-                depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-                default_value=True,
-                only_if_unmodified=False,
+        # the "Yes"/"No" open ports choice turns it off (it's only on if they choose "Customize")
+        value=ValueRule(
+            kind=RuleKind.CASCADE,
+            depends_on=KEY_CONFIG_ITEM_OPEN_PORTS,
+            condition=lambda expose_selection: (
+                expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
             ),
-            # the "Yes"/"No" open ports choice turns it off (it's only on if they choose "Customize")
-            ValueRule(
-                kind=RuleKind.CASCADE,
-                depends_on=[
-                    KEY_CONFIG_ITEM_OPEN_PORTS,
-                    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                ],
-                condition=lambda expose_selection, orch_mode: (
-                    (orch_mode != OrchestrationFramework.KUBERNETES)
-                    and expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
-                ),
-                default_value=False,
-                only_if_unmodified=False,
-            ),
-        ],
+            default_value=False,
+            only_if_unmodified=False,
+        ),
     ),
     KEY_CONFIG_ITEM_SYSLOG_TCP_PORT: DependencySpec(
         visibility=VisibilityRule(
@@ -1474,30 +1361,16 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             condition=lambda expose_selection: expose_selection == OpenPortsChoices.CUSTOMIZE.value,
             ui_parent=KEY_CONFIG_ITEM_OPEN_PORTS,
         ),
-        value=[
-            # Kubernetes always listens on the default syslog port
-            ValueRule(
-                kind=RuleKind.INVARIANT,
-                depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-                default_value=SYSLOG_DEFAULT_PORT,
-                only_if_unmodified=False,
+        # the "Yes"/"No" open ports choice turns it off (it's only on if they choose "Customize")
+        value=ValueRule(
+            kind=RuleKind.CASCADE,
+            depends_on=KEY_CONFIG_ITEM_OPEN_PORTS,
+            condition=lambda expose_selection: (
+                expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
             ),
-            # the "Yes"/"No" open ports choice turns it off (it's only on if they choose "Customize")
-            ValueRule(
-                kind=RuleKind.CASCADE,
-                depends_on=[
-                    KEY_CONFIG_ITEM_OPEN_PORTS,
-                    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                ],
-                condition=lambda expose_selection, orch_mode: (
-                    (orch_mode != OrchestrationFramework.KUBERNETES)
-                    and expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
-                ),
-                default_value=0,
-                only_if_unmodified=False,
-            ),
-        ],
+            default_value=0,
+            only_if_unmodified=False,
+        ),
     ),
     KEY_CONFIG_ITEM_SYSLOG_UDP_PORT: DependencySpec(
         visibility=VisibilityRule(
@@ -1505,30 +1378,16 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             condition=lambda expose_selection: expose_selection == OpenPortsChoices.CUSTOMIZE.value,
             ui_parent=KEY_CONFIG_ITEM_OPEN_PORTS,
         ),
-        value=[
-            # Kubernetes always listens on the default syslog port
-            ValueRule(
-                kind=RuleKind.INVARIANT,
-                depends_on=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                condition=lambda orch_mode: orch_mode == OrchestrationFramework.KUBERNETES,
-                default_value=SYSLOG_DEFAULT_PORT,
-                only_if_unmodified=False,
+        # the "Yes"/"No" open ports choice turns it off (it's only on if they choose "Customize")
+        value=ValueRule(
+            kind=RuleKind.CASCADE,
+            depends_on=KEY_CONFIG_ITEM_OPEN_PORTS,
+            condition=lambda expose_selection: (
+                expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
             ),
-            # the "Yes"/"No" open ports choice turns it off (it's only on if they choose "Customize")
-            ValueRule(
-                kind=RuleKind.CASCADE,
-                depends_on=[
-                    KEY_CONFIG_ITEM_OPEN_PORTS,
-                    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                ],
-                condition=lambda expose_selection, orch_mode: (
-                    (orch_mode != OrchestrationFramework.KUBERNETES)
-                    and expose_selection in (OpenPortsChoices.YES.value, OpenPortsChoices.NO.value)
-                ),
-                default_value=0,
-                only_if_unmodified=False,
-            ),
-        ],
+            default_value=0,
+            only_if_unmodified=False,
+        ),
     ),
     KEY_CONFIG_ITEM_FILEBEAT_TCP_DEFAULTS: DependencySpec(
         visibility=VisibilityRule(
@@ -1753,9 +1612,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 KEY_CONFIG_ITEM_LIVE_SURICATA,
                 KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             ],
-            condition=lambda auto, live, profile: (
-                (bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)
-            ),
+            condition=lambda auto, live, profile: ((bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)),
             ui_parent=KEY_MENU_ITEM_ANALYSIS_SURICATA,
         ),
     ),
@@ -1766,9 +1623,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 KEY_CONFIG_ITEM_LIVE_ZEEK,
                 KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             ],
-            condition=lambda auto, live, profile: (
-                (bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)
-            ),
+            condition=lambda auto, live, profile: ((bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)),
             ui_parent=KEY_MENU_ITEM_ANALYSIS_ZEEK,
         )
     ),
@@ -1789,9 +1644,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 KEY_CONFIG_ITEM_LIVE_ZEEK,
                 KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             ],
-            condition=lambda auto, live, profile: (
-                (bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)
-            ),
+            condition=lambda auto, live, profile: ((bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)),
             ui_parent=KEY_MENU_ITEM_ANALYSIS_ZEEK,
         ),
         value=ValueRule(

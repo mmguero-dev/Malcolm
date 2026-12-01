@@ -19,7 +19,6 @@ class _Gating:
     so recursive ancestor checks don't re-resolve them on every call.
     """
 
-    orchestration_mode: object
     runtime_bin: str
     image_archive_path: Optional[str]
     get_value: Optional[Callable[[str], object]]
@@ -31,7 +30,6 @@ class _Gating:
 def _resolve_gating(
     ctx,
     *,
-    orchestration_mode,
     runtime_bin: Optional[str],
     image_archive_path: Optional[str],
     get_value: Optional[Callable[[str], object]],
@@ -41,7 +39,6 @@ def _resolve_gating(
 ) -> _Gating:
     """Merge explicit overrides with ctx defaults into a frozen _Gating struct."""
     return _Gating(
-        orchestration_mode=orchestration_mode or getattr(ctx, "_orchestration_mode", None),
         runtime_bin=(runtime_bin or getattr(ctx, "_runtime_bin", None) or "").lower(),
         image_archive_path=image_archive_path or getattr(ctx, "image_archive_path", None),
         get_value=get_value if get_value is not None else getattr(ctx, "get_item_value", None),
@@ -62,7 +59,6 @@ def install_item_is_visible(
     key: str,
     item=None,
     *,
-    orchestration_mode=None,
     runtime_bin: Optional[str] = None,
     image_archive_path: Optional[str] = None,
     get_value: Optional[Callable[[str], object]] = None,
@@ -76,7 +72,6 @@ def install_item_is_visible(
     """
     gating = _resolve_gating(
         ctx,
-        orchestration_mode=orchestration_mode,
         runtime_bin=runtime_bin,
         image_archive_path=image_archive_path,
         get_value=get_value,
@@ -84,6 +79,8 @@ def install_item_is_visible(
         compose_available=compose_available,
         has_system_tweaks=has_system_tweaks,
     )
+
+    # Acquire item
     item = item or (ctx.items.get(key) if hasattr(ctx, "items") else None)
     if item is None:
         return False
@@ -93,17 +90,6 @@ def install_item_is_visible(
 def _is_visible(ctx, key: str, item, gating: _Gating) -> bool:
     """Pure visibility check using pre-resolved gating. Recurses on ui_parent."""
     meta = item.metadata or {}
-
-    # Kubernetes hides docker/podman-gated items
-    try:
-        from scripts.malcolm_constants import OrchestrationFramework
-
-        if gating.orchestration_mode == OrchestrationFramework.KUBERNETES:
-            rt = meta.get("visible_when_runtime")
-            if rt in ("docker", "podman"):
-                return False
-    except Exception:
-        pass
 
     # hide when parent enabled (e.g., auto tweaks)
     vwp = meta.get("visible_when_parent_disabled")

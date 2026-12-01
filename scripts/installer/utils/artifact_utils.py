@@ -17,19 +17,27 @@ from scripts.installer.utils.file_utils import (
     validate_image_archive,
     validate_malcolm_tarball,
 )
-from scripts.installer.configs.constants.configuration_item_keys import (
-    KEY_CONFIG_ITEM_RUNTIME_BIN,
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-)
-from scripts.malcolm_constants import OrchestrationFramework
+from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_RUNTIME_BIN
 from scripts.installer.configs.constants.enums import InstallerResult
 
 
-def _orchestration_mode(malcolm_config):
+def _ask_yes_no(ui_impl, question: str, default: bool) -> bool:
     try:
-        return malcolm_config.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE)
+        if ui_impl is None:
+            return default
+        return bool(ui_impl.ask_yes_no(question, default=default))
     except Exception:
-        return None
+        return default
+
+
+def _ask_string(ui_impl, prompt: str, default: str) -> str:
+    try:
+        if ui_impl is None:
+            return default
+        value = ui_impl.ask_string(prompt, default)
+        return value or default
+    except Exception:
+        return default
 
 
 def _default_install_path(orig_path: str) -> str:
@@ -132,13 +140,6 @@ def decide_and_handle_artifacts(
     ):
         cli_i = ""
 
-    # Kubernetes orchestration fast-exit: when Kubernetes mode is active and the user
-    # did not explicitly supply artifact paths via CLI, skip tarball/images handling entirely.
-    # This prevents unintended auto-detection from interfering with kubeconfig-driven flows.
-    orch_mode = _orchestration_mode(malcolm_config)
-    if (orch_mode == OrchestrationFramework.KUBERNETES) and (not cli_m) and (not cli_i):
-        InstallerLogger.info("Kubernetes mode: skipping packaged artifact handling")
-        return False, None, None, None, None
     # Split flows by whether CLI values were provided
     if cli_m or cli_i:
         return _handle_cli_artifacts(parsed_args, ui_impl, malcolm_config, control_flow, orig_path, cli_m, cli_i)
