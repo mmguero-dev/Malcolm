@@ -39,6 +39,7 @@ malcolm-config_2*.yaml
 .vagrant
 .fuse_*
 .venv
+.venv-*
 shared/bin/malcolm_constants.py
 shared/bin/malcolm_utils.py
 malcolm_*images.tar.gz
@@ -50,6 +51,9 @@ malcolm_netbox_backup_*.gz
 Gemfile.lock
 _site
 
+# proposal-pdf build artifacts (rendered PDFs + Quarto staging)
+docs/ai-integration/proposals/*/_book/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 __pypackages__/
@@ -57,3 +61,9 @@ __pypackages__/
 *$py.class
 .DS_Store
 filescan/python-filescan/filescan/strelka/proto/strelka_pb2*
+
+# Test coverage artifacts (see api/requirements-dev.txt)
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml

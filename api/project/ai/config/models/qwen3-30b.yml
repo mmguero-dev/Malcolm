@@ -1,0 +1,10 @@
+name: qwen3-30b
+description: Qwen3-30B-A3B (MoE) — workstation-class routing model (size-spectrum ceiling); pair with --no-think
+provider: ollama
+langchain_provider: langchain_ollama
+connection:
+  url: ${OLLAMA_URL:-http://ollama:11434}
+  timeout: 30
+model: qwen3:30b
+max_tokens: 512
+structured_output: json

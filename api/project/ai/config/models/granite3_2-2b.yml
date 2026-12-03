@@ -1,0 +1,10 @@
+name: granite3_2-2b
+description: IBM Granite 3.2 2B latest low-latency tool calling
+provider: ollama
+langchain_provider: langchain_ollama
+connection:
+  url: ${OLLAMA_URL:-http://ollama:11434}
+  timeout: 30
+model: granite3.2:2b
+max_tokens: 512
+structured_output: json

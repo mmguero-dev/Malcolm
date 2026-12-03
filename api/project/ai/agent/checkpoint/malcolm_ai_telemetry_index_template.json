@@ -1,0 +1,58 @@
+{
+  "index_patterns": ["malcolm_ai_telemetry-*"],
+  "priority": 200,
+  "_meta": {
+    "description": "Malcolm AI runtime telemetry fact table (prop-grounding-0709/P5.1, issue M3-I1-01). A NET-NEW third index alongside malcolm_ai_checkpoints-* and malcolm_ai_traces-*: it deliberately does NOT extend either. traces is dynamic:true and OTel/Data-Prepper-locked; checkpoints is dynamic:strict over opaque disabled blobs. Registered with a rollover write-alias at checkpoint-bootstrap time by M3-I1-02; drained from the in-memory audit trail by M3-I1-03; retained by the M3-I2-02 ISM policy."
+  },
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s"
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "_meta": {
+        "mapping_version": 1,
+        "schema": "telemetry/1.0",
+        "owner": "prop-grounding-0709/P5.1 (M3-I1-01)",
+        "mirrors": {
+          "tier_hit/tier_expected/tier_correct": "project.ai.tests.eval.corpus_fitness_tier_emit.TierAttributionDoc — the OQ-007 shared-definition guarantee (resolved 2026-07-13, rcooley). Identical names, types and allowed values on both sides, so an offline corpus-fitness row and a runtime telemetry row are apples-to-apples. The guarantee covers exactly these THREE fields. See api/project/ai/tests/eval/corpus_fitness/TIER_TELEMETRY_CONTRACT.md."
+        },
+        "unpopulated_fields": {
+          "route_confidence": "NO PRODUCER EXISTS. As of mapping_version 1 this field is written by nothing: repo-wide grep over *.py/*.json/*.yml returns zero hits, and there is NO offline mirror for it either — corpus_fitness_tier_emit.TierAttributionDoc (extra='forbid') implements the tier TRIPLE, not a quartet. The proposal (L378-L382) groups route_confidence with the tier fields as though M2 mirrors all four; it does not. This column is therefore mapped-and-nullable so the strict mapping has a home for it when prop-dspy-route-0709/T6 (event_type:route) or a later producer starts emitting it — it is explicitly NOT part of the OQ-007 mirror claim. Per the initiative's standing rule, an unmeasured value stays absent/None and is disclosed; it is never backfilled with 0.0."
+        },
+        "notes": {
+          "dynamic_strict": "strict REJECTS a document carrying an unmapped field — the intended loud failure. NB this only holds if the producer sends the field: a drain that projects to mapped-keys-only before the bulk request (as tests/eval/matrix_runner.py:446-459 cell_to_doc does) silently drops unmapped columns and strict never fires. M3-I1-03 must not reproduce that projection without a field-contract pinning test; test_telemetry_index_template.py pins this contract from the consumer side.",
+          "nullable_columns": "route_confidence, tier_hit, tier_expected, tier_correct and query_hash are all legitimately null/absent on a given row (an unlabeled live query has no tier_expected; a non-route event has no route_confidence). A producer must emit them as null or omit them — never as a sentinel 0.0/false/'' , which would read as a measurement.",
+          "tier_none": "The tier enum is '1' | '2' | 'none', mirrored from the eval side. The runtime grounding tools can only ever emit '1' (agent/tools.py:659) or '2' (:678); 'none' is an eval-side COMPUTED value (the gold was unreachable). The enum is mirrored for apples-to-apples comparison, not because the runtime path emits every member."
+        }
+      },
+      "properties": {
+        "@timestamp": {"type": "date"},
+
+        "traceId": {"type": "keyword"},
+        "thread_id": {"type": "keyword"},
+
+        "event_type": {"type": "keyword"},
+        "node_name": {"type": "keyword"},
+        "tool_name": {"type": "keyword"},
+        "params_redacted": {"type": "keyword", "ignore_above": 1024},
+        "outcome": {"type": "keyword"},
+        "size": {"type": "long"},
+        "user_decision": {"type": "keyword"},
+        "destructive": {"type": "boolean"},
+        "duration_ms": {"type": "long"},
+        "model_id": {"type": "keyword"},
+        "surface": {"type": "keyword"},
+
+        "query_hash": {"type": "keyword"},
+
+        "tier_hit": {"type": "keyword"},
+        "tier_expected": {"type": "keyword"},
+        "tier_correct": {"type": "boolean"},
+        "route_confidence": {"type": "float"}
+      }
+    }
+  }
+}

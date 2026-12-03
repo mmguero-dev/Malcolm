@@ -1,0 +1,29 @@
+{
+  "index_patterns": ["malcolm_ai_checkpoints-*"],
+  "priority": 200,
+  "_meta": {
+    "description": "Malcolm AI LangGraph checkpoint store (prop-langgraph-0513/P2.2)"
+  },
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "200ms"
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "thread_id": {"type": "keyword"},
+        "checkpoint_ns": {"type": "keyword"},
+        "checkpoint_id": {"type": "keyword"},
+        "parent_checkpoint_id": {"type": "keyword"},
+        "ts": {"type": "date"},
+        "version": {"type": "long"},
+        "checkpoint": {"type": "object", "enabled": false},
+        "metadata": {"type": "object", "enabled": false},
+        "channel_versions": {"type": "object", "enabled": false},
+        "pending_writes": {"type": "object", "enabled": false}
+      }
+    }
+  }
+}

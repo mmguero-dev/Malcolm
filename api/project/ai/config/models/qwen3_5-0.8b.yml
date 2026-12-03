@@ -1,0 +1,10 @@
+name: qwen3_5-0.8b
+description: qwen3.5-0.8b for fast tool selection testing
+provider: ollama
+langchain_provider: langchain_ollama
+connection:
+  url: ${OLLAMA_URL:-http://ollama:11434}
+  timeout: 30
+model: qwen3.5:0.8b
+max_tokens: 512
+structured_output: json

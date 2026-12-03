@@ -1,0 +1,12 @@
+# Corpus-fitness format variant (M2-I1-02). See formats/README.md.
+#
+# no_fields: baseline with the fields-of-interest axis flipped OFF — keywords
+# is empty. Ablation: how much of retrieval leans on the field-name vocabulary.
+id: no_fields
+description: >-
+  Baseline with fields_of_interest=false: Tier-1 keywords is empty (no
+  #### Fields vocabulary). Ablation isolating the fields axis.
+verbosity: terse
+fields_of_interest: false
+viz_panels_in_keywords: false
+tier_scope: t1

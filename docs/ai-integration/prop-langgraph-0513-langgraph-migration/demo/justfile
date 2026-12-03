@@ -1,0 +1,111 @@
+# Malcolm AI demo — driven by demo.yaml + orchestrator/render.py.
+#
+# `just`             list recipes
+# `just all`         render every clip + stitch the final mp4
+# `just render`      render every clip, skip the ffmpeg stitch
+# `just stitch`      assume clips already rendered, re-run ffmpeg stitch only
+# `just only act2`   render only clips whose id starts with "act2"
+# `just clean`       wipe output/
+
+set dotenv-load := true
+set positional-arguments
+
+default:
+    @just --list
+
+# Render every clip + stitch the final mp4
+all: check
+    python -m orchestrator.render
+
+# Render every clip, skip the ffmpeg stitch
+render: check
+    python -m orchestrator.render --no-stitch
+
+# Re-run the ffmpeg stitch only (clips assumed pre-rendered)
+stitch:
+    python -m orchestrator.render --skip-render
+
+# Render only clips whose id starts with PREFIX (e.g. `just only act2`).
+# Skips clips whose mp4 already exists — append `--force` via `just force-only`.
+only PREFIX: check
+    python -m orchestrator.render --only {{PREFIX}} --no-stitch
+
+# Force-re-render only clips whose id starts with PREFIX (ignores cached mp4s).
+force-only PREFIX: check
+    python -m orchestrator.render --only {{PREFIX}} --no-stitch --force
+
+# Force-re-render every clip from scratch, then stitch.
+force-all: check
+    python -m orchestrator.render --force
+
+# Interactive one-time SSO login to Langfuse — saves auth/langfuse.json (re-run when session expires).
+auth-langfuse:
+    npx playwright test scripts/setup-auth-langfuse.spec.ts --headed --workers=1
+
+# Pre-render sanity checks — stack up, endpoints reachable, tools installed
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v vhs >/dev/null    || { echo "vhs not installed";    exit 1; }
+    command -v npx >/dev/null    || { echo "npx not installed";    exit 1; }
+    command -v ffmpeg >/dev/null || { echo "ffmpeg not installed"; exit 1; }
+    command -v bat >/dev/null    || { echo "bat not on PATH — \`just install\`";  exit 1; }
+    command -v rg >/dev/null     || { echo "rg not on PATH — \`just install\`";   exit 1; }
+    command -v tree >/dev/null   || { echo "tree not on PATH — \`just install\`"; exit 1; }
+    python -c "import yaml" 2>/dev/null \
+      || { echo "pyyaml missing — run \`just install\`"; exit 1; }
+    docker ps --format '{{{{.Names}}}}' | grep -q 31smart_malcolm-nginx-proxy-1 \
+      || { echo "Malcolm stack not running"; exit 1; }
+    MALCOLM_URL="${MALCOLM_URL:-https://localhost}"
+    : "${MALCOLM_USER:?MALCOLM_USER not set — see .env}"
+    : "${MALCOLM_PASSWORD:?MALCOLM_PASSWORD not set — see .env}"
+    code=$(curl -sk -o /dev/null -w "%{http_code}" \
+              -u "$MALCOLM_USER:$MALCOLM_PASSWORD" \
+              "$MALCOLM_URL/mapi/ai/v1/status")
+    if [ "$code" = "401" ]; then
+      echo "AI status returned 401 — check MALCOLM_USER/MALCOLM_PASSWORD in .env"; exit 1
+    fi
+    [ "$code" = "200" ] || { echo "AI status endpoint returned $code at $MALCOLM_URL"; exit 1; }
+    OLLAMA_RELAY="${OLLAMA_RELAY:-172.17.0.1:11434}"
+    curl -sf -m 3 "http://$OLLAMA_RELAY/api/tags" >/dev/null \
+      || { echo "Ollama relay unreachable at $OLLAMA_RELAY — start socat:"; \
+           echo "  socat TCP-LISTEN:11434,bind=${OLLAMA_RELAY%:*},reuseaddr,fork TCP:127.0.0.1:11434 &"; \
+           exit 1; }
+    echo "Pre-render checks passed."
+
+# One-time install (system deps → node → python). VHS still needs `go install` — see README.
+install: install-system install-node install-python
+    @echo
+    @echo "Now install VHS:  go install github.com/charmbracelet/vhs@latest"
+    @echo "Then copy .env.example to .env and adjust values."
+
+install-system:
+    sudo apt-get update
+    sudo apt-get install -y bat ripgrep tree ffmpeg ttyd
+    # Ubuntu ships `bat` as `batcat` due to naming conflict — symlink if needed.
+    @command -v bat >/dev/null || sudo ln -sf "$(command -v batcat)" /usr/local/bin/bat
+
+install-node:
+    npm install
+    npx playwright install chromium
+
+install-python:
+    pip install -r requirements.txt
+
+# Wipe rendered artefacts + npm install state (use after a failed `just install`)
+clean:
+    rm -rf output/ .pw-results/ node_modules/ package-lock.json \
+           playwright-report/ test-results/ \
+           orchestrator/__pycache__/ auth/
+
+# Quick smoke — does demo.yaml parse + orchestrator imports?
+smoke:
+    @python -c "import yaml; yaml.safe_load(open('demo.yaml')); print('demo.yaml OK')"
+    @python -m orchestrator.render --help >/dev/null && echo "orchestrator OK"
+
+# Useful during first-render config: dump resolved env vars without secrets
+env:
+    @python -c "import os; \
+      [print(f'{k}={v}') for k,v in sorted(os.environ.items()) \
+       if k.startswith(('MALCOLM_','LANGFUSE_','WIDGET_','DEMO_','OLLAMA_')) \
+       and 'PASSWORD' not in k]"

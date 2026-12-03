@@ -1,0 +1,42 @@
+{
+  "policy": {
+    "description": "Malcolm AI runtime telemetry retention (prop-grounding-0709/P5.3, issue M3-I2-02). Rollover -> delete for the malcolm_ai_telemetry-* fact table stood up by M3-I1-01/02. NET-NEW: no ISM policy exists for any AI index today (the Arkime ISM path in arkime/scripts/initarkime.sh:66-73 governs SESSION data on its own INDEX_MANAGEMENT_* budget and is deliberately NOT reused here). The `hot` state rolls the write alias when the current index reaches ~1d old OR ~10gb (whichever first); the index is deleted `min_index_age` after CREATION. That retention window is env-tunable per deployment (AI_TELEMETRY_RETENTION_DAYS, default 90d, ~30-90d band, aligning with Arkime's INDEX_MANAGEMENT_RETENTION_TIME=90d) and is rendered onto the `delete` transition at bootstrap by bootstrap._put_telemetry_ism_policy; the 90d baked below is the standalone-readable default. `ism_template.index_patterns` is likewise rewritten from AI_TELEMETRY_INDEX_PREFIX at apply time so a smoke/test prefix does not attach to production indices. The rollover ACTION requires index.plugins.index_state_management.rollover_alias, injected into the M3-I1-01 index template's settings by bootstrap._put_telemetry_template so every index in the series (including rolled ones) carries it.",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [
+          {
+            "rollover": {
+              "min_index_age": "1d",
+              "min_size": "10gb"
+            }
+          }
+        ],
+        "transitions": [
+          {
+            "state_name": "delete",
+            "conditions": {
+              "min_index_age": "90d"
+            }
+          }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [
+          {
+            "delete": {}
+          }
+        ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      {
+        "index_patterns": ["malcolm_ai_telemetry-*"],
+        "priority": 200
+      }
+    ]
+  }
+}

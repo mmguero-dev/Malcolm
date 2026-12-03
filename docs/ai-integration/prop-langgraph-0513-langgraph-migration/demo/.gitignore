@@ -1,0 +1,8 @@
+node_modules/
+output/
+.pw-results/
+playwright-report/
+test-results/
+.env
+auth/
+*.log

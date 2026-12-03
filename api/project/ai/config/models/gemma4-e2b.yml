@@ -1,0 +1,10 @@
+name: gemma4-e2b
+description: gemma4-e2b for fast tool selection testing
+provider: ollama
+langchain_provider: langchain_ollama
+connection:
+  url: ${OLLAMA_URL:-http://ollama:11434}
+  timeout: 30
+model: gemma4:e2b
+max_tokens: 512
+structured_output: json

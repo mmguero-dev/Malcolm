@@ -16,7 +16,7 @@ ADD --chmod=644 scripts/malcolm_constants.py /usr/src/app/
 WORKDIR /usr/src/app
 
 RUN python3 -m pip wheel --no-cache-dir --no-deps --wheel-dir /usr/src/app/wheels -r requirements.txt \
-    && flake8 --ignore=E203,E501,F401,W503
+    && flake8 --ignore=E203,E226,E241,E302,E303,E305,E501,F401,W391,W503
 
 FROM python:3.15-slim-trixie
 

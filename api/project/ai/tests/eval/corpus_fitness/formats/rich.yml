@@ -1,0 +1,14 @@
+# Corpus-fitness format variant (M2-I1-02). See formats/README.md.
+#
+# rich: the combined "everything on" corner — verbose text + fields + viz folded
+# into keywords + Tier-1+Tier-2. The maximal doc shape; the sweep contrasts it
+# against baseline and the single-axis variants to see if the axes compound.
+id: rich
+description: >-
+  All axes maxed: verbose lead-paragraph text, fields-of-interest keywords with
+  the Visualizations panels folded in, and Tier-1+Tier-2 docs. The combined
+  upper-corner of the swept cross-product.
+verbosity: verbose
+fields_of_interest: true
+viz_panels_in_keywords: true
+tier_scope: t1_t2

@@ -1,0 +1,15 @@
+# Anthropic Claude Haiku — fast, cheap cloud model for tool selection.
+# Good for: rapid tool routing, simple queries, high-volume use.
+# Requires: ANTHROPIC_API_KEY environment variable.
+
+name: anthropic-claude-haiku
+description: Claude Haiku 4.5 for fast tool selection
+provider: anthropic
+langchain_provider: langchain_anthropic
+
+connection:
+  api_key_env: ANTHROPIC_API_KEY
+
+model: claude-haiku-4-5-20251001
+max_tokens: 512
+structured_output: json

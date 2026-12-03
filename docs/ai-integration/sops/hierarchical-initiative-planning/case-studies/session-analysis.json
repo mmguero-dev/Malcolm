@@ -1,0 +1,228 @@
+{
+  "generated": "2026-04-17T16:53:24.402351+00:00",
+  "sessions": {
+    "b26cc242": {
+      "session_key": "b26cc242",
+      "session_id": "b26cc242-bff2-4c56-89a2-5f1e6b7ccdb7",
+      "milestones_covered": [
+        "M1",
+        "M3"
+      ],
+      "first_timestamp": "2026-04-03T16:44:11.413000+00:00",
+      "last_timestamp": "2026-04-05T17:37:09.984000+00:00",
+      "duration_seconds": 175978.571,
+      "duration_hours": 48.9,
+      "entry_type_counts": {
+        "permission-mode": 3,
+        "file-history-snapshot": 27,
+        "user": 141,
+        "attachment": 2,
+        "assistant": 178,
+        "system": 15,
+        "queue-operation": 32,
+        "custom-title": 1,
+        "agent-name": 1
+      },
+      "assistant_turns": 178,
+      "sidechain_entries": 0,
+      "compaction_events": [
+        {
+          "timestamp": "2026-04-05T17:06:43.595Z",
+          "type": "user_compact_command",
+          "turn": 66
+        }
+      ],
+      "compaction_count": 1,
+      "token_totals": {
+        "input": 346,
+        "output": 71816,
+        "cache_read": 15140253,
+        "cache_write": 1005778,
+        "total": 16218193
+      },
+      "tool_call_counts": {
+        "Read": 27,
+        "Write": 22,
+        "Agent": 18,
+        "TaskUpdate": 13,
+        "Edit": 12,
+        "TaskCreate": 6,
+        "Bash": 5,
+        "Glob": 4,
+        "Grep": 3,
+        "ToolSearch": 1
+      },
+      "total_tool_calls": 111,
+      "errors": []
+    },
+    "c74be6da": {
+      "session_key": "c74be6da",
+      "session_id": "c74be6da-6acd-4cd3-b605-8c07fb014c86",
+      "milestones_covered": [
+        "M2"
+      ],
+      "first_timestamp": "2026-04-05T17:38:10.167000+00:00",
+      "last_timestamp": "2026-04-06T16:25:52.110000+00:00",
+      "duration_seconds": 82061.943,
+      "duration_hours": 22.8,
+      "entry_type_counts": {
+        "file-history-snapshot": 14,
+        "user": 278,
+        "system": 36,
+        "custom-title": 3,
+        "agent-name": 3,
+        "attachment": 2,
+        "assistant": 331,
+        "queue-operation": 156,
+        "last-prompt": 2
+      },
+      "assistant_turns": 331,
+      "sidechain_entries": 0,
+      "compaction_events": [],
+      "compaction_count": 0,
+      "token_totals": {
+        "input": 24807,
+        "output": 88868,
+        "cache_read": 32600820,
+        "cache_write": 1648469,
+        "total": 34362964
+      },
+      "tool_call_counts": {
+        "Agent": 78,
+        "Read": 42,
+        "Edit": 31,
+        "Glob": 13,
+        "Grep": 10,
+        "Bash": 9,
+        "Write": 2,
+        "ToolSearch": 1,
+        "TaskList": 1
+      },
+      "total_tool_calls": 187,
+      "errors": []
+    },
+    "d5bbebcc": {
+      "session_key": "d5bbebcc",
+      "session_id": "d5bbebcc-baba-49e3-9142-562fe3fd1e9e",
+      "milestones_covered": [
+        "M1",
+        "M3"
+      ],
+      "first_timestamp": "2026-04-03T16:44:11.413000+00:00",
+      "last_timestamp": "2026-04-05T17:38:03.097000+00:00",
+      "duration_seconds": 176031.684,
+      "duration_hours": 48.9,
+      "entry_type_counts": {
+        "user": 141,
+        "attachment": 2,
+        "assistant": 179,
+        "system": 17,
+        "custom-title": 2
+      },
+      "assistant_turns": 179,
+      "sidechain_entries": 0,
+      "compaction_events": [
+        {
+          "timestamp": "2026-04-05T17:06:43.595Z",
+          "type": "user_compact_command",
+          "turn": 66
+        }
+      ],
+      "compaction_count": 1,
+      "token_totals": {
+        "input": 346,
+        "output": 71816,
+        "cache_read": 15140253,
+        "cache_write": 1005778,
+        "total": 16218193
+      },
+      "tool_call_counts": {
+        "Read": 27,
+        "Write": 22,
+        "Agent": 18,
+        "TaskUpdate": 13,
+        "Edit": 12,
+        "TaskCreate": 6,
+        "Bash": 5,
+        "Glob": 4,
+        "Grep": 3,
+        "ToolSearch": 1
+      },
+      "total_tool_calls": 111,
+      "errors": []
+    }
+  },
+  "metrics": {
+    "aggregate": {
+      "total_tokens": 66799350,
+      "total_output_tokens": 232500,
+      "total_assistant_turns": 688,
+      "total_tool_calls": 409,
+      "total_duration_hours": 120.6,
+      "total_compactions": 2,
+      "total_sessions": 3,
+      "milestones_covered_in_sessions": [
+        "M1",
+        "M2",
+        "M3"
+      ],
+      "tool_call_distribution": {
+        "Agent": 114,
+        "Read": 96,
+        "Edit": 55,
+        "Write": 46,
+        "TaskUpdate": 26,
+        "Glob": 21,
+        "Bash": 19,
+        "Grep": 16,
+        "TaskCreate": 12,
+        "ToolSearch": 3,
+        "TaskList": 1
+      }
+    },
+    "per_milestone_estimate": {
+      "M1": {
+        "primary_session": "b26cc242",
+        "tokens_session_total": 16218193,
+        "note": "Shared session with M3; ~50% attribution estimated"
+      },
+      "M2": {
+        "primary_session": "c74be6da",
+        "tokens_session_total": 34362964,
+        "note": "Dedicated session; full attribution"
+      },
+      "M3": {
+        "primary_session": "b26cc242",
+        "tokens_session_total": 16218193,
+        "note": "Shared session with M1; ~50% attribution estimated"
+      }
+    },
+    "efficiency": {
+      "avg_tokens_per_turn": 97092,
+      "avg_output_per_turn": 338,
+      "avg_tool_calls_per_turn": 0.6,
+      "cache_hit_rate": 94.1
+    },
+    "context_growth_b26cc242": {
+      "min_cache_read": 0,
+      "max_cache_read": 156239,
+      "median_cache_read": 79146,
+      "turns_with_zero_cache": 10,
+      "total_turns": 178
+    },
+    "context_growth_c74be6da": {
+      "min_cache_read": 0,
+      "max_cache_read": 174021,
+      "median_cache_read": 105029,
+      "turns_with_zero_cache": 7,
+      "total_turns": 331
+    },
+    "context_growth_d5bbebcc": {
+      "min_cache_read": 0,
+      "max_cache_read": 156239,
+      "median_cache_read": 79146,
+      "turns_with_zero_cache": 11,
+      "total_turns": 179
+    }
+  }
+}
