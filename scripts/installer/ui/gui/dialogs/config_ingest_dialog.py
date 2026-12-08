@@ -21,6 +21,7 @@ from tkinter import filedialog
 
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.ui.gui.components.dialog import show_message_dialog, show_confirmation_dialog
+from scripts.installer.ui.gui.window_placement import place_window
 
 # which version of the dialog to show (see settings_prompt_kind)
 PROMPT_FOUND = "found"
@@ -189,11 +190,8 @@ class LoadSettingsDialog:
             side="right", padx=(0, 8)
         )
 
-        # size to the content, then center on screen (the parent is withdrawn)
-        dialog.update_idletasks()
-        x = (dialog.winfo_screenwidth() - dialog.winfo_reqwidth()) // 2
-        y = (dialog.winfo_screenheight() - dialog.winfo_reqheight()) // 2
-        dialog.geometry(f"+{x}+{y}")
+        # size to the content, then center on the monitor with the pointer (the parent is hidden)
+        place_window(dialog, over=self.parent)
         dialog.deiconify()
         dialog.lift()
         dialog.attributes("-topmost", True)

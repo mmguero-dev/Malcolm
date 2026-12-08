@@ -26,6 +26,7 @@ from scripts.installer.configs.constants.configuration_item_keys import KEY_CONF
 from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_RUNTIME_SETTINGS
 from scripts.installer.ui.gui.model_binding import widget_alive
 from scripts.installer.ui.gui.value_format import format_entry_text
+from scripts.installer.ui.gui.window_placement import place_window
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -573,11 +574,7 @@ class MainWindow:
         dialog.transient(self.root)
         dialog.grab_set()
 
-        # Center on parent
-        dialog.update_idletasks()
-        x = self.root.winfo_x() + (self.root.winfo_width() // 2) - (dialog.winfo_width() // 2)
-        y = self.root.winfo_y() + (self.root.winfo_height() // 2) - (dialog.winfo_height() // 2)
-        dialog.geometry(f"+{x}+{y}")
+        place_window(dialog, 650, 450, over=self.root)
 
         # Header
         header = customtkinter.CTkLabel(

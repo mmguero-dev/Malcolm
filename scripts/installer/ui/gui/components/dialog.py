@@ -10,6 +10,8 @@ Custom dialog components for the Malcolm installer GUI.
 
 import customtkinter
 
+from scripts.installer.ui.gui.window_placement import place_window
+
 
 def show_message_dialog(parent, message, title="Message", message_type="info", width=400, height=200):
     """
@@ -27,6 +29,7 @@ def show_message_dialog(parent, message, title="Message", message_type="info", w
     dialog.title(title)
     dialog.geometry(f"{width}x{height}")
     dialog.transient(parent)
+    place_window(dialog, width, height, over=parent)
 
     dialog.update_idletasks()
 
@@ -91,6 +94,7 @@ def show_confirmation_dialog(
     dialog.title(title)
     dialog.geometry(f"{width}x{height}")
     dialog.transient(parent)
+    place_window(dialog, width, height, over=parent)
 
     dialog.update_idletasks()
 

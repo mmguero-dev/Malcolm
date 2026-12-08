@@ -12,6 +12,7 @@ from scripts.malcolm_common import UserInterfaceMode
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.ui.shared.installer_ui import InstallerUI
 from scripts.installer.ui.gui.components.dialog import show_error_dialog, show_confirmation_dialog
+from scripts.installer.ui.gui.window_placement import place_window
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -87,6 +88,7 @@ class GUIInstallerUI(InstallerUI):
         dialog = customtkinter.CTkToplevel(self._root)
         dialog.title("Input Required")
         dialog.geometry("400x200")
+        place_window(dialog, 400, 200, over=self._root)
         dialog.grab_set()
 
         label = customtkinter.CTkLabel(dialog, text=prompt, wraplength=350)
@@ -137,6 +139,7 @@ class GUIInstallerUI(InstallerUI):
         dialog = customtkinter.CTkToplevel(self._root)
         dialog.title("Password Required")
         dialog.geometry("400x200")
+        place_window(dialog, 400, 200, over=self._root)
         dialog.grab_set()
 
         label = customtkinter.CTkLabel(dialog, text=prompt, wraplength=350)
@@ -180,6 +183,7 @@ class GUIInstallerUI(InstallerUI):
         dialog = customtkinter.CTkToplevel(self._root)
         dialog.title("Information")
         dialog.geometry("400x200")
+        place_window(dialog, 400, 200, over=self._root)
         dialog.grab_set()
 
         label = customtkinter.CTkLabel(dialog, text=message, wraplength=350)
@@ -248,10 +252,11 @@ class GUIInstallerUI(InstallerUI):
                 ),
                 None,
             )
-            self._root.update_idletasks()
+            place_window(self._root, 900, 700)
             self._root.deiconify()
 
         else:
+            place_window(self._root, 900, 700)
             self._root.deiconify()
             # State to track splash completion and pre-built main window
             splash_result = {"profile": None, "header_image": None, "complete": False}
