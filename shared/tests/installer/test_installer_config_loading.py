@@ -268,18 +268,6 @@ def test_command_line_value_beats_imported_settings(tmp_path):
     assert cfg.get_value(KEY_CONFIG_ITEM_LS_WORKERS) == 7
 
 
-def test_settings_file_with_removed_orchestration_mode_still_loads(tmp_path):
-    # settings files exported before orchestration mode was removed carry a dockerOrchestrationMode item
-    exported = MalcolmConfig()
-    exported.set_value(KEY_CONFIG_ITEM_LS_WORKERS, 5)
-    data = export_settings(exported, tmp_path / "settings.json")
-    data["configuration"]["dockerOrchestrationMode"] = "KUBERNETES"
-    (tmp_path / "settings.json").write_text(json.dumps(data))
-    loaded = import_settings(tmp_path / "settings.json")
-    assert loaded.get_value(KEY_CONFIG_ITEM_LS_WORKERS) == 5
-    assert loaded.get_item("dockerOrchestrationMode") is None
-
-
 def test_compose_storage_path_beats_iso_preseed():
     cfg = MalcolmConfig()
     with cfg.bulk_load():

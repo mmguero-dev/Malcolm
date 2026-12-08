@@ -297,14 +297,14 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=None,
             condition=True,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_STORAGE,
         )
     ),
     KEY_CONFIG_ITEM_TRAEFIK_LABELS: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: (profile == PROFILE_MALCOLM) and (not SYSTEM_INFO["malcolm_iso_install"]),
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_NETWORK,
         )
     ),
     KEY_CONFIG_ITEM_REVERSE_DNS: DependencySpec(
@@ -1746,13 +1746,6 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     ),
     # Runtime Settings - Containers (always visible, mapped to menu)
     KEY_CONFIG_ITEM_RUNTIME_BIN: DependencySpec(
-        visibility=VisibilityRule(
-            depends_on=None,
-            condition=True,
-            ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
-        )
-    ),
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE: DependencySpec(
         visibility=VisibilityRule(
             depends_on=None,
             condition=True,
