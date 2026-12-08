@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+
+"""The Malcolm and Hedgehog logos, for the splash screen and the main window header."""
+
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+import customtkinter
+from PIL import Image
+
+from scripts.malcolm_constants import PROFILE_HEDGEHOG
+from scripts.malcolm_utils import get_main_script_dir
+from scripts.installer.utils.logger_utils import InstallerLogger
+from scripts.installer.ui.gui.splash import HEADER_IMAGE_SIZE
+
+
+def _malcolm_dir() -> Path:
+    base_dir = get_main_script_dir()
+    if base_dir:
+        return Path(base_dir).resolve().parent
+    return Path(__file__).resolve().parent.parent.parent.parent.parent.parent
+
+
+def _load_first_available(paths: List[Path]) -> Image.Image:
+    for path in paths:
+        if path.exists():
+            try:
+                return Image.open(path)
+            except Exception as e:
+                InstallerLogger.debug(f"Could not load image from {path}: {e}")
+    InstallerLogger.warning(f"No image found in {paths}, using placeholder")
+    return Image.new("RGBA", (200, 200), (128, 128, 128, 255))
+
+
+def load_profile_images() -> Tuple[Image.Image, Image.Image]:
+    """(Malcolm logo, Hedgehog logo) as PIL images."""
+    malcolm_dir = _malcolm_dir()
+    malcolm_image = _load_first_available(
+        [
+            malcolm_dir / "docs/images/icon/icon.png",
+            malcolm_dir / "docs/images/icon/icon_dark.png",
+        ]
+    )
+    hedgehog_image = _load_first_available(
+        [
+            malcolm_dir / "docs/images/hedgehog/logo/hedgehog-color-large.png",
+            malcolm_dir / "docs/images/hedgehog/logo/hedgehog-color.png",
+        ]
+    )
+    return malcolm_image, hedgehog_image
+
+
+def profile_header_image(profile: str) -> Optional[customtkinter.CTkImage]:
+    """The small header logo for profile (what the splash animation ends on), or None if it can't be made."""
+    from scripts.installer.ui.gui.splash.image_animator import ImageAnimator
+
+    try:
+        malcolm_image, hedgehog_image = load_profile_images()
+        source = hedgehog_image if profile == PROFILE_HEDGEHOG else malcolm_image
+        return ImageAnimator(source, display_size=HEADER_IMAGE_SIZE).create_ctk_image(
+            opacity=1.0, preserve_transparency=True
+        )
+    except Exception as e:
+        InstallerLogger.debug(f"Could not create header image for {profile}: {e}")
+        return None

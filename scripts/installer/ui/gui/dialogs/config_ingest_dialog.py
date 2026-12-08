@@ -152,6 +152,7 @@ class LoadSettingsDialog:
 
     def run(self) -> Tuple[bool, Optional[str]]:
         dialog = customtkinter.CTkToplevel(self.parent)
+        dialog.withdraw()  # shown once its contents are built, not as an empty window first
         self.dialog = dialog
         dialog.title("Malcolm Settings")
         dialog.transient(self.parent)

@@ -55,6 +55,7 @@ from scripts.malcolm_common import (
     OPENSEARCH_DATA_CONTAINER_PATH,
     PCAP_DATA_CONTAINER_PATH,
     SURICATA_LOG_CONTAINER_PATH,
+    LoadComposeYamlSafe,
     YAMLDynamic,
 )
 from scripts.malcolm_utils import deep_get, get_main_script_path, same_file_or_dir, touch, unwrap_method
@@ -639,6 +640,10 @@ class MalcolmConfig(ObservableStoreMixin):
         else:
             item.value = value
 
+    def loaded_from(self, key: str) -> Optional[Tuple[LoadSource, str]]:
+        """(source, detail) the item's current loaded value came from, or None if no source supplied one."""
+        return self._loaded_from.get(key)
+
     def loggable_value(self, key: str, value: Any) -> Any:
         """The value as it may appear in a log or message (masked for password items)."""
         item = self.get_item(key)
@@ -916,7 +921,9 @@ class MalcolmConfig(ObservableStoreMixin):
                 if not os.path.exists(filepath):
                     continue
                 try:
-                    env_values.update(dotenv_lib.dotenv_values(filepath))
+                    # read values exactly as written: with interpolation, a ${VAR} in a value
+                    #   would be expanded from the installer's own environment and saved that way
+                    env_values.update(dotenv_lib.dotenv_values(filepath, interpolate=False))
                 except Exception as e:
                     InstallerLogger.warning(f"Could not read {filepath}: {e}")
                     # Continue to try and load from other files
@@ -1040,10 +1047,11 @@ class MalcolmConfig(ObservableStoreMixin):
         if not compose_file_name or not os.path.isfile(compose_file_name):
             return None  # Nothing to load
 
-        if yamlImported := YAMLDynamic():
+        if YAMLDynamic():
             try:
-                with open(compose_file_name, 'r') as f, self.bulk_load():
-                    if compose_data := yamlImported.YAML(typ='safe', pure=True).load(f):
+                with self.bulk_load():
+                    # cached: install.py may have parsed this file already (IsDockerComposeFile)
+                    if compose_data := LoadComposeYamlSafe(compose_file_name):
                         # seed settings from compose file; invalid values fall through to defaults
 
                         # container runtime docker vs. podman

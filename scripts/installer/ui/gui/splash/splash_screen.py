@@ -5,12 +5,10 @@
 
 """Animated splash screen for Malcolm GUI installer profile selection."""
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional, Tuple
 from PIL import Image
 import customtkinter
 
-from scripts.malcolm_utils import get_main_script_dir
 from scripts.malcolm_constants import PROFILE_MALCOLM, PROFILE_HEDGEHOG
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.ui.gui.splash import (
@@ -31,6 +29,7 @@ from scripts.installer.ui.gui.splash.animation_controller import (
 )
 from scripts.installer.ui.gui.splash.profile_card import ProfileCard
 from scripts.installer.ui.gui.splash.loading_dots import LoadingDots
+from scripts.installer.ui.gui.splash.profile_images import load_profile_images
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -162,42 +161,7 @@ class SplashScreen:
 
     def _load_images(self) -> Tuple[Image.Image, Image.Image]:
         """Load Malcolm and Hedgehog logo images."""
-        base_dir = get_main_script_dir()
-        if base_dir:
-            script_dir = Path(base_dir).resolve().parent
-        else:
-            script_dir = Path(__file__).resolve().parent.parent.parent.parent.parent
-
-        # Malcolm icon
-        malcolm_paths = [
-            script_dir / "docs/images/icon/icon.png",
-            script_dir / "docs/images/icon/icon_dark.png",
-        ]
-        malcolm_image = self._load_first_available(malcolm_paths)
-
-        # Hedgehog logo
-        hedgehog_paths = [
-            script_dir / "docs/images/hedgehog/logo/hedgehog-color-large.png",
-            script_dir / "docs/images/hedgehog/logo/hedgehog-color.png",
-        ]
-        hedgehog_image = self._load_first_available(hedgehog_paths)
-
-        return malcolm_image, hedgehog_image
-
-    def _load_first_available(self, paths: list[Path]) -> Image.Image:
-        """Load the first available image from a list of paths."""
-        for path in paths:
-            if path.exists():
-                try:
-                    return Image.open(path)
-                except Exception as e:
-                    InstallerLogger.debug(f"Could not load image from {path}: {e}")
-                    continue
-
-        # Fallback: create a placeholder image
-        InstallerLogger.warning(f"No image found in {paths}, using placeholder")
-        placeholder = Image.new("RGBA", (200, 200), (128, 128, 128, 255))
-        return placeholder
+        return load_profile_images()
 
     def _update_layout(self) -> None:
         """Compute and update card positions based on container size."""

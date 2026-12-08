@@ -376,7 +376,11 @@ class EnvMapper:
                         filepath = os.path.join(dirpath, example_filename)
                         if os.path.isfile(filepath):
                             try:
-                                for env_var_name_from_file in dotenv_lib.dotenv_values(filepath).keys():
+                                # only the variable names are used, so skip interpolation, which
+                                #   walks the whole environment for every value
+                                for env_var_name_from_file in dotenv_lib.dotenv_values(
+                                    filepath, interpolate=False
+                                ).keys():
                                     map_key_constant_value = None
 
                                     # Do an exact dictionary lookup

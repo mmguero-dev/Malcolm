@@ -78,6 +78,11 @@ TAB_BG_FALLBACK = ("gray95", "gray12")
 CONTAINER_CORNER_RADIUS = 8
 PANEL_CORNER_RADIUS = 6
 TOGGLE_CORNER_RADIUS = 4
+# a frame that's only for layout: transparent, so square corners look the same as round ones,
+# and CustomTkinter skips drawing the four anti-aliased corner circles (the most expensive part of
+# building the window: hundreds of these frames, each drawn more than once)
+LAYOUT_FRAME = {"fg_color": "transparent", "corner_radius": 0, "border_width": 0}
+
 TOOLTIP_CORNER_RADIUS = 4
 # tooltips wrap at this width (pixels) so long help text stays readable
 TOOLTIP_WRAP_LENGTH = 420

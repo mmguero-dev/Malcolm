@@ -15,14 +15,6 @@ import customtkinter  # noqa: E402  (only importable once require_gui() has pass
 from scripts.installer.core.malcolm_config import MalcolmConfig
 
 
-@pytest.fixture
-def root():
-    window = customtkinter.CTk()
-    window.withdraw()
-    yield window
-    window.destroy()
-
-
 def _widget(root, cfg, key):
     from scripts.installer.ui.gui.widgets.config_item_widget import create_config_item_widget
 

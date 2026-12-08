@@ -469,7 +469,7 @@ def GetUidGidFromEnv(configDir=None):
         configDirToCheck = configDir if configDir and os.path.isdir(configDir) else os.path.join(MalcolmPath, 'config')
         envFileName = os.path.join(configDirToCheck, 'process.env')
         if os.path.isfile(envFileName):
-            envValues = dotEnvImported.dotenv_values(envFileName)
+            envValues = dotEnvImported.dotenv_values(envFileName, interpolate=False)
             if 'PUID' in envValues:
                 uidGidDict['PUID'] = envValues['PUID']
             if 'PGID' in envValues:
@@ -1469,27 +1469,63 @@ def get_malcolm_version():
 
     result = MALCOLM_VERSION
 
-    if yamlImported := YAMLDynamic():
+    try:
         try:
-            try:
-                compose_file_name = os.path.join(get_malcolm_dir(), "docker-compose.yml")
-            except FileNotFoundError:
-                compose_file_name = os.path.join(os.getcwd(), "docker-compose.yml")
-            if os.path.isfile(compose_file_name):
-                with open(compose_file_name, 'r') as f:
-                    compose_data = yamlImported.YAML(typ='safe', pure=True).load(f)
-                    image_tags = []
-                    for service_def in compose_data.get("services", {}).values():
-                        image = service_def.get("image")
-                        if image and "/malcolm/" in image:
-                            image = image.split("@", 1)[0]
-                            if ":" in image:
-                                image_tags.append(image.rsplit(":", 1)[1])
-                    result = get_highest_calver(image_tags) or MALCOLM_VERSION
-        except Exception as e:
-            eprint(f'Error deciphering docker-compose.yml: {e}')
+            compose_file_name = os.path.join(get_malcolm_dir(), "docker-compose.yml")
+        except FileNotFoundError:
+            compose_file_name = os.path.join(os.getcwd(), "docker-compose.yml")
+        if os.path.isfile(compose_file_name):
+            # only the image tags are needed, so scan for them rather than parsing the whole file
+            #   with the (slow) pure-Python YAML parser
+            with open(compose_file_name, 'r') as f:
+                images = ComposeImageReferences(f.read())
+            image_tags = []
+            for image in images:
+                if "/malcolm/" in image:
+                    image = image.split("@", 1)[0]
+                    if ":" in image:
+                        image_tags.append(image.rsplit(":", 1)[1])
+            result = get_highest_calver(image_tags) or MALCOLM_VERSION
+    except Exception as e:
+        eprint(f'Error deciphering docker-compose.yml: {e}')
 
     return result
+
+
+# a service's image line in a compose file: "image: ref", optionally quoted, optionally commented
+_COMPOSE_IMAGE_LINE_RE = re.compile(r"""^\s*image\s*:\s*(?P<q>["']?)(?P<ref>[^\s"'#]+)(?P=q)\s*(?:#.*)?$""")
+
+
+def ComposeImageReferences(compose_text: str) -> List[str]:
+    """The image references from the "image:" lines of a compose file's text."""
+    return [m.group("ref") for line in compose_text.splitlines() if (m := _COMPOSE_IMAGE_LINE_RE.match(line))]
+
+
+# parsed YAML files: absolute path -> ((mtime_ns, size), data)
+_SAFE_YAML_CACHE = {}
+
+
+def LoadComposeYamlSafe(file_name):
+    """Parse a compose (or other) YAML file with ruamel's safe, pure-Python loader.
+
+    The result is cached by path, modification time and size, since the installer reads the same
+    compose file more than once at startup and each parse takes most of a second. Callers get
+    their own copy. Returns None if ruamel.yaml isn't available; parse errors are raised.
+    """
+    import copy
+
+    yamlImported = YAMLDynamic()
+    if not yamlImported:
+        return None
+    path = os.path.abspath(file_name)
+    stat = os.stat(path)
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    cached = _SAFE_YAML_CACHE.get(path)
+    if (cached is None) or (cached[0] != stamp):
+        with open(path, 'r') as f:
+            data = yamlImported.YAML(typ='safe', pure=True).load(f)
+        _SAFE_YAML_CACHE[path] = cached = (stamp, data)
+    return copy.deepcopy(cached[1])
 
 
 ###################################################################################################
@@ -1538,14 +1574,12 @@ def MalcolmAuthFilesExist(configDir=None, run_profile=PROFILE_MALCOLM, auth_meth
 def IsDockerComposeFile(inputFileName):
     result = False
 
-    if yamlImported := YAMLDynamic():
-        try:
-            with open(inputFileName, 'r') as cf:
-                composeYaml = yamlImported.YAML(typ='safe', pure=True).load(cf)
-            result = isinstance(composeYaml, dict) and ('services' in composeYaml)
+    try:
+        composeYaml = LoadComposeYamlSafe(inputFileName)
+        result = isinstance(composeYaml, dict) and ('services' in composeYaml)
 
-        except Exception as e:
-            eprint(f'Error deciphering {inputFileName}: {e}')
+    except Exception as e:
+        eprint(f'Error deciphering {inputFileName}: {e}')
 
     return result
 

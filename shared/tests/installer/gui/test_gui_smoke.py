@@ -31,14 +31,6 @@ def test_every_gui_module_imports():
     assert failed == {}
 
 
-@pytest.fixture
-def root():
-    window = customtkinter.CTk()
-    window.withdraw()
-    yield window
-    window.destroy()
-
-
 @pytest.mark.parametrize("profile", [PROFILE_MALCOLM, PROFILE_HEDGEHOG])
 def test_every_config_item_builds_a_widget(root, profile):
     from scripts.installer.ui.gui.widgets.config_item_widget import create_config_item_widget

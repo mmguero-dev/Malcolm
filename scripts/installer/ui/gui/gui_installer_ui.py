@@ -38,9 +38,16 @@ class GUIInstallerUI(InstallerUI):
     def _ensure_root(self):
         """Ensure a root window exists for dialogs."""
         if self._root is None:
-            self._root = customtkinter.CTk()
-            self._root.withdraw()
+            from scripts.installer.ui.gui.tk_root import new_root
+
+            self._root = new_root()
             self._root.update_idletasks()
+
+    def root(self):
+        """The (hidden until the main window shows) root window, created if needed; the startup
+        dialogs use it too, so the installer only initializes Tk and CustomTkinter once."""
+        self._ensure_root()
+        return self._root
 
     def ask_yes_no(self, message: str, default: bool = True, force_interaction: bool = False) -> bool:
         """Ask the user a yes/no question using a GUI dialog.
@@ -202,8 +209,9 @@ class GUIInstallerUI(InstallerUI):
     ) -> bool:
         """Run the GUI configuration menu with tabs.
 
-        Shows animated splash screen for profile selection, then displays
-        the configuration tabs filtered by the selected profile.
+        When no configuration source supplied the Run Profile (a first install, or starting fresh
+        from defaults), the animated splash screen asks for it first. Otherwise the main window
+        opens directly with the loaded profile; it can still be changed at the top of the Runtime tab.
 
         Args:
             malcolm_config: MalcolmConfig instance containing all configuration
@@ -214,62 +222,79 @@ class GUIInstallerUI(InstallerUI):
         Returns:
             True if user selected to save and continue, False if user cancelled
         """
+        from scripts.installer.core.profile_scope import profile_was_chosen
         from scripts.installer.ui.gui.main_window import MainWindow
         from scripts.installer.ui.gui.splash.splash_screen import SplashScreen
 
         self._ensure_root()
-        self._root.deiconify()
         self._root.geometry("900x700")
 
-        # State to track splash completion and pre-built main window
-        splash_result = {"profile": None, "header_image": None, "complete": False}
-        main_window_holder = {"window": None}
-
-        def on_loading_start(profile: str):
-            """Called when loading phase starts - build MainWindow in background."""
-            main_window_holder["window"] = MainWindow(
-                malcolm_config,
-                install_context,
-                main_menu_keys,
-                debug_mode,
-                root=self._root,
-                selected_profile=profile,
-                header_image=None,  # Set later when animation completes
-                build_only=True,  # Don't display yet
-            )
-
-        def on_splash_complete(profile: str, header_image):
-            """Called when splash screen animation completes."""
-            splash_result["profile"] = profile
-            splash_result["header_image"] = header_image
-            splash_result["complete"] = True
-
-        # Show splash screen for profile selection
-        splash = SplashScreen(
-            self._root,
-            malcolm_config,
-            on_splash_complete,
-            on_loading_start=on_loading_start,
-        )
-        splash.show()
-
-        # Wait for splash to complete using polling
-        def check_splash_complete():
-            if splash_result["complete"]:
-                # Splash complete - transition to main window
-                splash.destroy()
-                self._show_main_window(
-                    main_window_holder["window"],
-                    splash_result["header_image"],
-                )
-            else:
-                # Still waiting, check again
-                self._root.after(50, check_splash_complete)
-
-        if self._main_window is None:
-            check_splash_complete()
-        else:
+        if self._main_window is not None:
+            # re-entry (e.g., after validation): back to the configuration tabs
+            self._root.deiconify()
             self._main_window.load_config_phase(main_menu_keys)
+
+        elif profile_was_chosen(malcolm_config):
+            # build while the root is still hidden, then show it ready to draw, rather than
+            # showing an empty window that can't repaint until the build is done
+            self._show_main_window(
+                MainWindow(
+                    malcolm_config,
+                    install_context,
+                    main_menu_keys,
+                    debug_mode,
+                    root=self._root,
+                    build_only=True,
+                ),
+                None,
+            )
+            self._root.update_idletasks()
+            self._root.deiconify()
+
+        else:
+            self._root.deiconify()
+            # State to track splash completion and pre-built main window
+            splash_result = {"profile": None, "header_image": None, "complete": False}
+            main_window_holder = {"window": None}
+
+            def on_loading_start(profile: str):
+                """Called when loading phase starts - build MainWindow in background."""
+                main_window_holder["window"] = MainWindow(
+                    malcolm_config,
+                    install_context,
+                    main_menu_keys,
+                    debug_mode,
+                    root=self._root,
+                    selected_profile=profile,
+                    build_only=True,  # Don't display yet
+                )
+
+            def on_splash_complete(profile: str, header_image):
+                """Called when splash screen animation completes."""
+                splash_result["profile"] = profile
+                splash_result["header_image"] = header_image
+                splash_result["complete"] = True
+
+            splash = SplashScreen(
+                self._root,
+                malcolm_config,
+                on_splash_complete,
+                on_loading_start=on_loading_start,
+            )
+            splash.show()
+
+            # Wait for splash to complete using polling
+            def check_splash_complete():
+                if splash_result["complete"]:
+                    splash.destroy()
+                    self._show_main_window(
+                        main_window_holder["window"],
+                        splash_result["header_image"],
+                    )
+                else:
+                    self._root.after(50, check_splash_complete)
+
+            check_splash_complete()
 
         self._root.mainloop()
         return self._main_window.result if self._main_window else False

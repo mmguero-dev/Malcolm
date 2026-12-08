@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+
+"""Creating the GUI installer's Tk root.
+
+Input methods are turned off. With an input method like ibus, Tk creates an input context for
+the windows it makes, and the main window has hundreds of widgets: building it kept ibus-daemon
+busy and made the window several times slower to appear and to switch tabs. The installer's
+fields (hostnames, paths, numbers, passwords) don't need an IME; the trade-off is that typing
+through one (e.g., CJK input) won't work in them.
+"""
+
+import os
+
+
+def new_root():
+    """A hidden CTk root with input methods off."""
+    # must be set before Tk opens the display, so it never connects to the input method
+    os.environ["XMODIFIERS"] = "@im=none"
+
+    import customtkinter
+
+    root = customtkinter.CTk()
+    root.withdraw()
+    try:
+        root.tk.call("tk", "useinputmethods", "-displayof", root._w, 0)
+    except Exception:
+        pass  # not an X11 Tk
+    return root

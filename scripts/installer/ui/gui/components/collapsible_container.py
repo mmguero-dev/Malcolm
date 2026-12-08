@@ -15,6 +15,7 @@ from typing import Callable, Optional, Tuple
 import customtkinter
 
 from scripts.installer.ui.gui.components.styles import (
+    LAYOUT_FRAME,
     CONTAINER_COLORS_BY_DEPTH,
     CONTAINER_CORNER_RADIUS,
     PANEL_BORDER_WIDTH,
@@ -82,18 +83,12 @@ class CollapsibleContainer:
         )
 
         # Header frame (holds parent widget + toggle)
-        self._header_frame = customtkinter.CTkFrame(
-            self.outer_frame,
-            fg_color="transparent",
-        )
+        self._header_frame = customtkinter.CTkFrame(self.outer_frame, **LAYOUT_FRAME)
         self._header_frame.pack(fill="x", padx=8, pady=(6, 0))
         self._header_frame.grid_columnconfigure(0, weight=1)
 
         # Widget container (where the parent ConfigItem widget goes)
-        self._widget_container = customtkinter.CTkFrame(
-            self._header_frame,
-            fg_color="transparent",
-        )
+        self._widget_container = customtkinter.CTkFrame(self._header_frame, **LAYOUT_FRAME)
         self._widget_container.grid(row=0, column=0, sticky="ew")
 
         # Toggle button
@@ -115,6 +110,7 @@ class CollapsibleContainer:
             self.outer_frame,
             fg_color=colors["bg"],
             bg_color=colors["bg"],
+            corner_radius=0,  # same color inside and out, so corners wouldn't show anyway
         )
         if not collapsed:
             self._content_frame.pack(fill="x", padx=8, pady=(4, 6))

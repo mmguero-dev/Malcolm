@@ -3,7 +3,7 @@
 
 # Copyright (c) 2025 Battelle Energy Alliance, LLC.  All rights reserved.
 
-from typing import Any, Dict, List, Optional, Set, Tuple, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TYPE_CHECKING
 import customtkinter
 
 from scripts.installer.ui.gui.components.styles import (
@@ -16,6 +16,7 @@ from scripts.installer.ui.gui.components.styles import (
 
 from scripts.installer.ui.gui.widgets.config_item_widget import create_config_item_widget
 from scripts.installer.ui.gui.components.collapsible_container import CollapsibleContainer
+from scripts.installer.ui.gui.model_binding import observe_visibility_while_alive, observe_while_alive
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.core.profile_scope import item_allowed_for_profile
 
@@ -37,12 +38,26 @@ class BaseTab:
         menu_item_key: str,
         accent_colors: Optional[Dict[str, str]] = None,
         hide_invisible: bool = False,
+        leading_keys: Optional[List[str]] = None,
+        confirm_changes: Optional[Dict[str, Callable[[Any, Any], bool]]] = None,
+        incremental: bool = False,
     ):
+        """
+        Args:
+            leading_keys: settings to render at the top of the tab, before the menu's own items
+                          (e.g., Run Profile at the top of Runtime, though it's not under that menu)
+            confirm_changes: key -> callback(old, new) -> bool, asked before a dropdown change is set
+            incremental: don't render the settings yet; the caller renders them a slice at a time
+                         with render_some() (so the window stays responsive) or all at once with
+                         finish_rendering()
+        """
         self.parent_frame = parent_frame
         self.malcolm_config = malcolm_config
         self.menu_item_key = menu_item_key
         self.accent_colors = accent_colors
         self.hide_invisible = hide_invisible
+        self.leading_keys = list(leading_keys or [])
+        self.confirm_changes = dict(confirm_changes or {})
         self.widget_map: Dict[str, customtkinter.CTkBaseClass] = {}
         self.panel_map: Dict[str, customtkinter.CTkFrame] = {}
         self.depth_map: Dict[str, int] = {}
@@ -56,8 +71,35 @@ class BaseTab:
         self._children_map: Dict[str, List[str]] = {}  # parent_key -> [child_keys]
         self._items_with_children: Set[str] = set()
         self._scrollable_frame: Optional[customtkinter.CTkScrollableFrame] = None
+        self._render_steps = None  # generator: each step renders one setting
 
         self._build_ui()
+        if not incremental:
+            self.finish_rendering()
+
+    @property
+    def is_rendered(self) -> bool:
+        """True once every setting in the tab has been rendered."""
+        return self._render_steps is None
+
+    def render_some(self, budget_seconds: float) -> bool:
+        """Render settings until budget_seconds have passed (at least one). Returns is_rendered."""
+        import time
+
+        if self._render_steps is not None:
+            deadline = time.monotonic() + budget_seconds
+            for _ in self._render_steps:
+                if time.monotonic() >= deadline:
+                    return False
+            self._render_steps = None
+        return True
+
+    def finish_rendering(self) -> None:
+        """Render whatever settings are left."""
+        if self._render_steps is not None:
+            for _ in self._render_steps:
+                pass
+            self._render_steps = None
 
     @property
     def widgets(self) -> Dict[str, customtkinter.CTkBaseClass]:
@@ -151,17 +193,21 @@ class BaseTab:
                     self._setup_item_visibility(key, widget_container)
 
                     # Setup observer for auto-collapse/expand
-                    self.malcolm_config.observe(
+                    observe_while_alive(
+                        self.malcolm_config,
                         key,
-                        lambda _value, k=key: self._on_parent_value_changed(k)
+                        widget_container,
+                        lambda _value, k=key: self._on_parent_value_changed(k),
                     )
+
+                yield  # one setting rendered
 
                 # Render children inside the container's content frame
                 content_frame = container.get_content_frame()
                 for child_key in child_keys:
                     child_item = item_by_key.get(child_key)
                     if child_item:
-                        render_item(child_key, child_item, depth + 1, content_frame, in_container=True)
+                        yield from render_item(child_key, child_item, depth + 1, content_frame, in_container=True)
             else:
                 # Simple item without children - render in a panel
                 if depth > 0:
@@ -198,11 +244,19 @@ class BaseTab:
                     self.depth_map[key] = depth
                     self.rendered_items.add(key)
                     self._setup_item_visibility(key, widget_container)
+                yield  # one setting rendered
 
-        # Render top-level items
-        for key, item, depth in items:
-            if depth == 0:
-                render_item(key, item, depth, scrollable_frame)
+        def render_all():
+            # Render any leading items, then top-level items
+            for key in self.leading_keys:
+                if key in item_by_key:
+                    yield from render_item(key, item_by_key[key], 0, scrollable_frame)
+            for key, item, depth in items:
+                if depth == 0:
+                    yield from render_item(key, item, depth, scrollable_frame)
+
+        # rendered by finish_rendering() or render_some()
+        self._render_steps = render_all()
 
     def _setup_item_visibility(self, key: str, widget_container: customtkinter.CTkFrame):
         """Setup visibility state and observers for an item."""
@@ -222,9 +276,11 @@ class BaseTab:
                     target.pack_forget()
 
         # Observe visibility changes to update enabled/disabled state
-        self.malcolm_config.observe_visibility(
+        observe_visibility_while_alive(
+            self.malcolm_config,
             key,
-            lambda _visible, k=key: self._update_widget_visibility(k)
+            widget_container,
+            lambda _visible, k=key: self._update_widget_visibility(k),
         )
 
     def _compute_initial_collapse_state(self, key: str) -> bool:
@@ -382,7 +438,12 @@ class BaseTab:
     ) -> Optional[customtkinter.CTkFrame]:
         """Create widget for a ConfigItem using the factory."""
         return create_config_item_widget(
-            parent, key, item, self.malcolm_config, accent_colors=self.accent_colors
+            parent,
+            key,
+            item,
+            self.malcolm_config,
+            accent_colors=self.accent_colors,
+            confirm_change=self.confirm_changes.get(key),
         )
 
     def _should_omit_item_for_profile(self, key: str) -> bool:

@@ -53,3 +53,26 @@ def test_settings_file_with_a_non_object_root_is_a_clean_error(tmp_path):
     settings.write_text("[1, 2, 3]")
     with pytest.raises(FileOperationError):
         SettingsFileHandler(MalcolmConfig()).load_from_file(str(settings))
+
+
+def test_env_values_are_read_without_interpolation(tmp_path, monkeypatch):
+    """A ${VAR} in a .env value is kept as written, not expanded from the installer's environment."""
+    monkeypatch.setenv("INSTALLER_TEST_SECRET_PART", "expanded")
+    cfg = MalcolmConfig()
+    file_name = sorted(cfg._env_mapper.get_all_file_names())[0]
+    (tmp_path / file_name).write_text(
+        "INSTALLER_TEST_LITERAL=p@ss${INSTALLER_TEST_SECRET_PART}\nINSTALLER_TEST_DEFAULT=${NOPE:-fallback}\n"
+    )
+    values = cfg._collect_env_values(str(tmp_path))
+    assert values["INSTALLER_TEST_LITERAL"] == "p@ss${INSTALLER_TEST_SECRET_PART}"
+    assert values["INSTALLER_TEST_DEFAULT"] == "${NOPE:-fallback}"
+
+
+def test_uid_gid_from_process_env_is_read_without_interpolation(tmp_path, monkeypatch):
+    from scripts.malcolm_common import GetUidGidFromEnv
+
+    monkeypatch.setenv("INSTALLER_TEST_UID", "4242")
+    (tmp_path / "process.env").write_text("PUID=${INSTALLER_TEST_UID}\nPGID=1000\n")
+    ids = GetUidGidFromEnv(str(tmp_path))
+    assert ids["PUID"] == "${INSTALLER_TEST_UID}"
+    assert ids["PGID"] == "1000"

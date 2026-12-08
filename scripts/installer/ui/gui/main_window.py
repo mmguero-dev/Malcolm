@@ -11,6 +11,7 @@ import customtkinter
 from scripts.malcolm_constants import PROFILE_MALCOLM, PROFILE_HEDGEHOG
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.ui.gui.components.styles import (
+    LAYOUT_FRAME,
     DEFAULT_BORDER_COLOR,
     DEFAULT_BORDER_WIDTH,
     ERROR_BORDER_COLOR,
@@ -22,6 +23,9 @@ from scripts.installer.ui.gui.components.styles import (
 from scripts.installer.ui.gui.tabs.base_tab import BaseTab
 from scripts.installer.ui.gui.components.search_panel import SearchPanel
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
+from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_RUNTIME_SETTINGS
+from scripts.installer.ui.gui.model_binding import widget_alive
+from scripts.installer.ui.gui.value_format import format_entry_text
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -41,6 +45,25 @@ ACCENT_COLORS = {
         "text": "#1a1a1a",         # Dark text for contrast
     },
 }
+
+
+# what each run profile is, for the switch confirmation (from the Run Profile question)
+PROFILE_DESCRIPTIONS = {
+    PROFILE_MALCOLM: "the full Malcolm suite",
+    PROFILE_HEDGEHOG: "capture-only",
+}
+
+
+def profile_display_name(profile: Optional[str]) -> str:
+    return "Hedgehog" if profile == PROFILE_HEDGEHOG else "Malcolm"
+
+
+def describe_value(value) -> str:
+    """A setting's value for the "changed by the switch" list."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    text = format_entry_text(value)
+    return text if text else "(blank)"
 
 
 class MainWindow:
@@ -65,8 +88,9 @@ class MainWindow:
             main_menu_keys: List of main menu configuration keys to display as tabs
             debug_mode: Whether to enable debug menu options
             root: Optional existing CTk root window
-            selected_profile: Profile selected in splash screen (malcolm or hedgehog)
-            header_image: CTkImage for header display from splash screen
+            selected_profile: Profile selected in the splash screen (malcolm or hedgehog); defaults
+                              to the configuration's current Run Profile
+            header_image: CTkImage for the header; defaults to the profile's logo
             build_only: If True, build UI widgets but don't display them yet.
                         Call display() later to make them visible.
         """
@@ -81,19 +105,31 @@ class MainWindow:
         self.tabs = {}  # menu_key -> BaseTab
         self.tab_labels = {}  # menu_key -> tab_label (for switching tabs)
         self.key_to_tab = {}  # config_key -> menu_key (for finding which tab has a field)
+        # tabs are built when first needed (see _ensure_tab_built): menu_key -> (tab frame, BaseTab
+        # options, "Loading…" placeholder) for each tab not started yet, and menu_key -> BaseTab for
+        # tabs started but not finished (rendered a slice at a time by _build_tabs_step)
+        self._pending_tabs: dict = {}
+        self._partial_tabs: dict = {}
+        self._background_build_id: Optional[str] = None
 
-        self.selected_profile = selected_profile or PROFILE_MALCOLM
+        self.selected_profile = (
+            selected_profile or malcolm_config.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE) or PROFILE_MALCOLM
+        )
         self.accent_colors = ACCENT_COLORS.get(self.selected_profile, ACCENT_COLORS[PROFILE_MALCOLM])
+        if header_image is None:
+            from scripts.installer.ui.gui.splash.profile_images import profile_header_image
+
+            header_image = profile_header_image(self.selected_profile)
         self.header_image = header_image
         self._build_only = build_only
+        self._values_before_profile_switch: Optional[dict] = None
         self._main_frame: Optional[customtkinter.CTkFrame] = None
         self._logo_label: Optional[customtkinter.CTkLabel] = None
         self._button_bar: Optional[customtkinter.CTkFrame] = None
         self._search_panel: Optional[SearchPanel] = None
 
         self.root = root or customtkinter.CTk()
-        profile_display = "Malcolm" if self.selected_profile == PROFILE_MALCOLM else "Hedgehog"
-        self.root.title(f"{profile_display} Installer Configuration")
+        self.root.title(f"{profile_display_name(self.selected_profile)} Installer Configuration")
         self.root.geometry("900x700")
         self.root.minsize(720, 600)
 
@@ -113,6 +149,7 @@ class MainWindow:
             segmented_button_selected_color=self.accent_colors["primary"],
             segmented_button_selected_hover_color=self.accent_colors["hover"],
             text_color=(self.accent_colors["text"], "#ffffff"),
+            command=self._on_tab_selected,
         )
         self.tab_view.pack(fill="both", expand=True, padx=10, pady=10)
 
@@ -120,15 +157,19 @@ class MainWindow:
         self._create_button_bar(self._main_frame)
         self._create_search_panel(self._main_frame)
         self.root.bind_all("<Control-f>", lambda _e: self._focus_search_entry())
+        if not self._build_only:
+            self._schedule_background_tab_build()
 
     def display(self) -> None:
         """Make the pre-built window visible.
 
-        Call this after building with build_only=True to show the UI.
+        Call this after building with build_only=True to show the UI. The tabs not built yet start
+        building in the background.
         """
         if self._build_only and self._main_frame:
             self._main_frame.pack(fill="both", expand=True, padx=10, pady=10)
             self._build_only = False
+            self._schedule_background_tab_build()
 
     def set_header_image(self, header_image: customtkinter.CTkImage) -> None:
         """Set or update the header image after construction.
@@ -146,7 +187,7 @@ class MainWindow:
         Args:
             parent: The parent frame to attach the header to
         """
-        header_frame = customtkinter.CTkFrame(parent, height=80, fg_color="transparent")
+        header_frame = customtkinter.CTkFrame(parent, height=80, **LAYOUT_FRAME)
         header_frame.pack(fill="x", padx=10, pady=(5, 0))
         header_frame.pack_propagate(False)
 
@@ -159,13 +200,12 @@ class MainWindow:
         self._logo_label.pack(side="left", padx=(10, 15))
 
         # Profile name and subtitle
-        text_frame = customtkinter.CTkFrame(header_frame, fg_color="transparent")
+        text_frame = customtkinter.CTkFrame(header_frame, **LAYOUT_FRAME)
         text_frame.pack(side="left", fill="y", padx=5)
 
-        profile_display = "Malcolm" if self.selected_profile == PROFILE_MALCOLM else "Hedgehog"
         title_label = customtkinter.CTkLabel(
             text_frame,
-            text=f"{profile_display} Configuration",
+            text=f"{profile_display_name(self.selected_profile)} Configuration",
             font=("Helvetica", 18, "bold"),
             anchor="w",
         )
@@ -181,7 +221,7 @@ class MainWindow:
         subtitle_label.pack(anchor="w")
 
         # Appearance toggle on right
-        appearance_frame = customtkinter.CTkFrame(header_frame, fg_color="transparent")
+        appearance_frame = customtkinter.CTkFrame(header_frame, **LAYOUT_FRAME)
         appearance_frame.pack(side="right", padx=10)
 
         appearance_label = customtkinter.CTkLabel(
@@ -222,12 +262,12 @@ class MainWindow:
     def _create_tabs(self):
         """Create tabs for all MenuItems in main_menu_keys.
 
-        Skips the profile selection tab (profile already chosen in splash screen)
-        and skips tabs that are not visible for the selected profile.
+        Run Profile isn't a tab of its own: it's shown at the top of the Runtime tab, and changing
+        it asks first and then rebuilds the window (see _confirm_profile_change). Tabs that aren't
+        visible for the selected profile are skipped.
         """
         # Add configuration tabs (no Welcome tab - replaced by header)
         for menu_key in self.main_menu_keys:
-            # Skip the profile selection tab - profile was already selected in splash
             if menu_key == KEY_CONFIG_ITEM_MALCOLM_PROFILE:
                 continue
 
@@ -247,14 +287,215 @@ class MainWindow:
                 continue
 
             tab_frame = self.tab_view.add(tab_label)
-
-            base_tab = BaseTab(tab_frame, self.malcolm_config, menu_key, accent_colors=self.accent_colors)
-            self.tabs[menu_key] = base_tab
             self.tab_labels[menu_key] = tab_label
 
-            # Build reverse mapping: config_key -> menu_key for jump-to-field
-            for config_key in base_tab.rendered_items:
-                self.key_to_tab[config_key] = menu_key
+            tab_options = {}
+            if menu_key == KEY_MENU_ITEM_RUNTIME_SETTINGS:
+                tab_options = {
+                    "leading_keys": [KEY_CONFIG_ITEM_MALCOLM_PROFILE],
+                    "confirm_changes": {KEY_CONFIG_ITEM_MALCOLM_PROFILE: self._confirm_profile_change},
+                }
+            placeholder = customtkinter.CTkLabel(tab_frame, text="Loading…", text_color="gray")
+            placeholder.pack(pady=40)
+            self._pending_tabs[menu_key] = (tab_frame, tab_options, placeholder)
+
+        # which tab each setting is on, from the menu tree, so search and validation can find a
+        # setting's tab before that tab is built
+        self.key_to_tab.update(self._map_settings_to_tabs(list(self.tab_labels)))
+
+        # build the tab that's showing now; the rest build in the background or when opened
+        first_tab = next(iter(self._pending_tabs), None)
+        if first_tab:
+            self._ensure_tab_built(first_tab)
+
+    def _map_settings_to_tabs(self, tab_keys: list) -> dict:
+        """config_key -> the menu_key of the tab it's under (Run Profile is on the Runtime tab)."""
+        mapping = {}
+        if KEY_MENU_ITEM_RUNTIME_SETTINGS in tab_keys:
+            mapping[KEY_CONFIG_ITEM_MALCOLM_PROFILE] = KEY_MENU_ITEM_RUNTIME_SETTINGS
+        for key in self.malcolm_config.get_all_config_items():
+            current, seen = key, set()
+            while current and current not in seen:
+                if current in tab_keys:
+                    mapping.setdefault(key, current)
+                    break
+                seen.add(current)
+                node = self.malcolm_config.get_item(current) or self.malcolm_config.get_menu_item(current)
+                current = getattr(node, "ui_parent", None)
+        return mapping
+
+    def _start_tab(self, menu_key: str) -> Optional[BaseTab]:
+        """Create a pending tab's BaseTab without rendering its settings yet."""
+        pending = self._pending_tabs.pop(menu_key, None)
+        if pending is None:
+            return self._partial_tabs.get(menu_key) or self.tabs.get(menu_key)
+        tab_frame, tab_options, placeholder = pending
+        if not widget_alive(tab_frame):
+            return None
+        try:
+            placeholder.destroy()
+        except Exception:
+            pass
+        base_tab = BaseTab(
+            tab_frame, self.malcolm_config, menu_key, accent_colors=self.accent_colors, incremental=True, **tab_options
+        )
+        self._partial_tabs[menu_key] = base_tab
+        return base_tab
+
+    def _finish_tab(self, menu_key: str, base_tab: BaseTab) -> None:
+        self._partial_tabs.pop(menu_key, None)
+        self.tabs[menu_key] = base_tab
+        for config_key in base_tab.rendered_items:
+            self.key_to_tab[config_key] = menu_key
+
+    def _ensure_tab_built(self, menu_key: str) -> Optional[BaseTab]:
+        """Build a configuration tab's contents now, all at once, if they aren't already. Returns the tab."""
+        if menu_key in self.tabs:
+            return self.tabs[menu_key]
+        base_tab = self._start_tab(menu_key)
+        if base_tab is None:
+            return None
+        base_tab.finish_rendering()
+        self._finish_tab(menu_key, base_tab)
+        return base_tab
+
+    def _selected_menu_key(self) -> Optional[str]:
+        try:
+            label = self.tab_view.get()
+        except Exception:
+            return None
+        return next((key for key, tab_label in self.tab_labels.items() if tab_label == label), None)
+
+    def _on_tab_selected(self) -> None:
+        """A tab was clicked: if it isn't built, it goes first, rendering in slices so it fills in
+        while the window stays responsive."""
+        if self._selected_menu_key() in self._pending_tabs or self._selected_menu_key() in self._partial_tabs:
+            self._schedule_background_tab_build(delay_ms=1)
+
+    def _schedule_background_tab_build(self, delay_ms: int = 300) -> None:
+        """Keep building unfinished tabs a time slice at a time, handling events in between."""
+        if self._background_build_id is not None:
+            try:
+                self.root.after_cancel(self._background_build_id)
+            except Exception:
+                pass
+            self._background_build_id = None
+        if self._pending_tabs or self._partial_tabs:
+            self._background_build_id = self.root.after(delay_ms, self._build_tabs_step)
+
+    # how long each slice of background tab building may run before the window handles events
+    _BUILD_SLICE_SECONDS = 0.04
+
+    def _build_tabs_step(self) -> None:
+        """Render one time slice of the tab that's showing, if it's unfinished, else of the next one."""
+        self._background_build_id = None
+        if (self.phase != "config") or not widget_alive(self._main_frame):
+            return
+        selected = self._selected_menu_key()
+        if selected in self._partial_tabs or selected in self._pending_tabs:
+            menu_key = selected
+        elif self._partial_tabs:
+            menu_key = next(iter(self._partial_tabs))
+        elif self._pending_tabs:
+            menu_key = next(iter(self._pending_tabs))
+        else:
+            return
+        base_tab = self._start_tab(menu_key)
+        if base_tab is not None and base_tab.render_some(self._BUILD_SLICE_SECONDS):
+            self._finish_tab(menu_key, base_tab)
+        self._schedule_background_tab_build(delay_ms=1)
+
+    def _confirm_profile_change(self, old_profile, new_profile) -> bool:
+        """Asked by the Run Profile dropdown before it changes the profile.
+
+        On yes, the dropdown sets the new profile (the dependency rules adjust what depends on it)
+        and the window rebuilds once that's done, since tabs omit the other profile's settings.
+        """
+        from scripts.installer.ui.gui.components.dialog import show_confirmation_dialog
+
+        old_name, new_name = profile_display_name(old_profile), profile_display_name(new_profile)
+        confirmed = show_confirmation_dialog(
+            self.root,
+            (
+                f"Switch the run profile from {old_name} to {new_name}?\n\n"
+                f"{new_name} is {PROFILE_DESCRIPTIONS.get(new_profile, new_profile)}. The settings shown will "
+                f"change, and some settings may be adjusted to suit {new_name}. You'll see a list of "
+                "anything that changes."
+            ),
+            title="Change Run Profile",
+            width=520,
+            height=240,
+            ok_text=f"Switch to {new_name}",
+            cancel_text="Cancel",
+            accent_colors=self.accent_colors,
+        )
+        if confirmed:
+            self._values_before_profile_switch = {
+                key: self.malcolm_config.get_value(key) for key in self.malcolm_config.get_all_config_items()
+            }
+            # after the dropdown has set the value and the dependency rules have run; rebuilding
+            # sooner would destroy the dropdown mid-callback. A timer, not after_idle: widgets
+            # flush idle tasks (update_idletasks) while the new value cascades, which would run
+            # an idle callback in the middle of set_value
+            self.root.after(1, self._apply_profile_change)
+        return confirmed
+
+    def profile_switch_changes(self) -> list:
+        """(label, old, new) for each setting the last profile switch changed, other than Run Profile."""
+        before = self._values_before_profile_switch or {}
+        changes = []
+        for key, old_value in before.items():
+            if key == KEY_CONFIG_ITEM_MALCOLM_PROFILE:
+                continue
+            new_value = self.malcolm_config.get_value(key)
+            if new_value != old_value:
+                item = self.malcolm_config.get_item(key)
+                changes.append(
+                    (
+                        item.label if item else key,
+                        self.malcolm_config.loggable_value(key, old_value),
+                        self.malcolm_config.loggable_value(key, new_value),
+                    )
+                )
+        return sorted(changes, key=lambda change: change[0].lower())
+
+    def _apply_profile_change(self) -> None:
+        """Rebuild the window for the profile now set, then say what the switch changed."""
+        from scripts.installer.ui.gui.components.dialog import show_message_dialog
+        from scripts.installer.ui.gui.splash.profile_images import profile_header_image
+
+        profile = self.malcolm_config.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE)
+        changes = self.profile_switch_changes()
+        self._values_before_profile_switch = None
+
+        self.selected_profile = profile
+        self.accent_colors = ACCENT_COLORS.get(profile, ACCENT_COLORS[PROFILE_MALCOLM])
+        self.header_image = profile_header_image(profile)
+        self.root.title(f"{profile_display_name(profile)} Installer Configuration")
+
+        try:
+            self._main_frame.destroy()
+        except Exception:
+            pass
+        self.tabs.clear()
+        self.tab_labels.clear()
+        self.key_to_tab.clear()
+        self._pending_tabs.clear()
+        self._partial_tabs.clear()
+        self._build_only = False
+        self._build_ui()
+        self._switch_to_tab(KEY_MENU_ITEM_RUNTIME_SETTINGS)
+        InstallerLogger.info(f"Run profile changed to {profile}")
+
+        if changes:
+            lines = "\n".join(f"{label}: {describe_value(old)} → {describe_value(new)}" for label, old, new in changes)
+            show_message_dialog(
+                self.root,
+                f"Switching to {profile_display_name(profile)} changed:\n\n{lines}",
+                title="Settings Changed",
+                width=520,
+                height=min(160 + 24 * len(changes), 560),
+            )
 
     def _create_button_bar(self, parent):
         """Create bottom bar: [Exit] [-- Search Entry --] [Save & Continue].
@@ -262,7 +503,7 @@ class MainWindow:
         Args:
             parent: The parent frame to attach the button bar to
         """
-        button_frame = customtkinter.CTkFrame(parent, fg_color="transparent")
+        button_frame = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
         button_frame.pack(side="bottom", fill="x", padx=10, pady=10)
         self._button_bar = button_frame
 
@@ -360,7 +601,7 @@ class MainWindow:
             row.pack(fill="x", pady=4, padx=5)
 
             # Left side: issue details
-            details_frame = customtkinter.CTkFrame(row, fg_color="transparent")
+            details_frame = customtkinter.CTkFrame(row, **LAYOUT_FRAME)
             details_frame.pack(side="left", fill="both", expand=True, padx=10, pady=8)
 
             # Issue label (bold)
@@ -430,8 +671,8 @@ class MainWindow:
             InstallerLogger.warning(f"Could not find tab label for menu_key: {menu_key}")
             return
 
-        # Switch to that tab
-        self.tab_view.set(tab_label)
+        # Switch to that tab (building it if needed)
+        self._switch_to_tab(menu_key)
 
         # Find the widget container
         tab = self.tabs.get(menu_key)
@@ -509,7 +750,7 @@ class MainWindow:
             if not menu_key:
                 continue
 
-            tab = self.tabs.get(menu_key)
+            tab = self._ensure_tab_built(menu_key)
             if not tab:
                 continue
 
@@ -663,6 +904,7 @@ class MainWindow:
     def _switch_to_tab(self, menu_key: str) -> None:
         tab_label = self.tab_labels.get(menu_key)
         if tab_label:
+            self._ensure_tab_built(menu_key)
             self.tab_view.set(tab_label)
 
     def _on_exit(self):
@@ -697,11 +939,15 @@ class MainWindow:
         self.tabs.clear()
         self.tab_labels.clear()
         self.key_to_tab.clear()
+        self._pending_tabs.clear()
+        self._partial_tabs.clear()
+        self._background_build_id = None  # cancelled with the other after callbacks above
         self.tab_view = customtkinter.CTkTabview(
             self._main_frame,
             segmented_button_selected_color=self.accent_colors["primary"],
             segmented_button_selected_hover_color=self.accent_colors["hover"],
             text_color=(self.accent_colors["text"], "#ffffff"),
+            command=self._on_tab_selected,
         )
         self.tab_view.pack(fill="both", expand=True, padx=10, pady=10, before=self._button_bar)
 
@@ -735,6 +981,7 @@ class MainWindow:
         self.result = False
         self._rebuild_tab_view()
         self._create_tabs()
+        self._schedule_background_tab_build()
         self._set_search_visible(True)
         self._set_save_text("Save & Continue")
 
@@ -804,7 +1051,7 @@ class MainWindow:
         self._set_save_text(save_text)
         tab_frame = self.tab_view.add("Review")
         self.tab_labels["__summary__"] = "Review"
-        content = customtkinter.CTkFrame(tab_frame, fg_color="transparent")
+        content = customtkinter.CTkFrame(tab_frame, **LAYOUT_FRAME)
         content.pack(fill="both", expand=True, padx=10, pady=10)
         build_summary_content(content, malcolm_config, config_dir, install_context, is_dry_run)
         try:

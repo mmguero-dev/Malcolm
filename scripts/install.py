@@ -394,7 +394,9 @@ def load_configuration_sources(
     return missing_items
 
 
-def handle_config_directories_gui_mode(dirs: InstallerDirs, no_write: bool = False) -> Tuple[bool, Optional[str]]:
+def handle_config_directories_gui_mode(
+    dirs: InstallerDirs, no_write: bool = False, root=None
+) -> Tuple[bool, Optional[str]]:
     """Handle config directory setup for GUI mode (the GUI's version of handle_config_directories_tui_mode).
 
     Settings are read from dirs.input_dir and saved to dirs.output_dir, which come from
@@ -406,6 +408,8 @@ def handle_config_directories_gui_mode(dirs: InstallerDirs, no_write: bool = Fal
     Args:
         dirs: input/output config directories
         no_write: dry run (don't create the output directory)
+        root: the GUI's hidden root window, if it has one (GUIInstallerUI.root()); otherwise a
+              temporary one is made for the dialogs
 
     Returns:
         (success, the directory of .env files to load or None); success is False if the user cancelled
@@ -427,9 +431,11 @@ def handle_config_directories_gui_mode(dirs: InstallerDirs, no_write: bool = Fal
     customtkinter.set_appearance_mode("system")
     customtkinter.set_default_color_theme("blue")
 
-    # temporary hidden root window for the dialogs
-    root = customtkinter.CTk()
-    root.withdraw()
+    own_root = root is None
+    if own_root:
+        from scripts.installer.ui.gui.tk_root import new_root
+
+        root = new_root()
 
     def signal_handler(sig, frame):
         InstallerLogger.info("Installation cancelled by user (Ctrl+C)")
@@ -473,11 +479,12 @@ def handle_config_directories_gui_mode(dirs: InstallerDirs, no_write: bool = Fal
         return success, env_dir_to_load
 
     finally:
-        try:
-            root.quit()
-        except Exception:
-            pass
-        root.destroy()
+        if own_root:
+            try:
+                root.quit()
+            except Exception:
+                pass
+            root.destroy()
 
 
 def handle_config_export(parsed_args, malcolm_config, install_context):
@@ -852,7 +859,11 @@ def main():
                 sys.exit(1)
         else:
             # GUI mode: ask with GUI dialogs (reads from dirs.input_dir, saves to dirs.output_dir)
-            success, env_dir_to_load = handle_config_directories_gui_mode(dirs, no_write=control_flow.is_dry_run())
+            success, env_dir_to_load = handle_config_directories_gui_mode(
+                dirs,
+                no_write=control_flow.is_dry_run(),
+                root=ui_impl.root() if hasattr(ui_impl, "root") else None,
+            )
             if not success:
                 InstallerLogger.error("Config directory setup cancelled by user.")
                 sys.exit(1)

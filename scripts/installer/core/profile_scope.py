@@ -47,3 +47,13 @@ def choice_allowed_for_profile(item: Any, raw_choice: Any, profile: Optional[str
 def filter_choices_for_profile(choices: Iterable[Any], item: Any, profile: Optional[str]) -> list[Any]:
     """Filter raw choices by profile scope metadata."""
     return [c for c in choices if choice_allowed_for_profile(item, c, profile)]
+
+
+def profile_was_chosen(malcolm_config: Any) -> bool:
+    """Whether a configuration source (settings file, .env files, the command line, ...) supplied
+    the Run Profile. When none did (a first install, or starting fresh from defaults), the GUI asks
+    for it up front."""
+    from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
+
+    loaded_from = getattr(malcolm_config, "loaded_from", None)
+    return bool(callable(loaded_from) and loaded_from(KEY_CONFIG_ITEM_MALCOLM_PROFILE))

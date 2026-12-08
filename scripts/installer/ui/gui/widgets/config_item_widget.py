@@ -3,7 +3,7 @@
 
 # Copyright (c) 2025 Battelle Energy Alliance, LLC.  All rights reserved.
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 import tkinter as tk
 import customtkinter
 
@@ -15,7 +15,13 @@ from scripts.installer.ui.gui.components.validation_state import (
     show_validation_error,
     clear_validation_error,
 )
+from scripts.installer.ui.gui.components.styles import LAYOUT_FRAME
 from scripts.installer.ui.gui.components.tooltip import add_tooltip, remove_tooltip
+from scripts.installer.ui.gui.model_binding import (
+    observe_visibility_while_alive,
+    observe_while_alive,
+    widget_alive,
+)
 from scripts.installer.ui.gui.value_format import (
     UNCHANGED,
     choice_pairs,
@@ -47,21 +53,26 @@ def _handle_set_value(widget, error_label, key, value, malcolm_config):
     """
     import traceback
 
+    # setting a value can rebuild the window (switching the run profile does), destroying this
+    # widget before set_value returns; only touch the error display if it's still there
     try:
         malcolm_config.set_value(key, value)
-        clear_validation_error(widget, error_label)
-        return True
     except (ConfigValueValidationError, ValueError, TypeError) as e:
         # Expected validation errors - show inline error
         InstallerLogger.debug(f"Rejected {key}={value!r}: {e}")
-        show_validation_error(widget, error_label, validation_message(e))
+        if widget_alive(widget):
+            show_validation_error(widget, error_label, validation_message(e))
         return False
     except Exception as e:
         # Unexpected error - log with traceback for debugging
         InstallerLogger.error(f"Unexpected error setting {key} to {value}: {e}")
         InstallerLogger.error(traceback.format_exc())
-        show_validation_error(widget, error_label, f"Error: {e}")
+        if widget_alive(widget):
+            show_validation_error(widget, error_label, f"Error: {e}")
         return False
+    if widget_alive(widget):
+        clear_validation_error(widget, error_label)
+    return True
 
 
 # how long typing has to pause before an entry's text is committed to the model
@@ -92,7 +103,8 @@ def _bind_entry_commit(entry, var, commit, updating):
 
     def on_pause():
         state["pending"] = None
-        run(False)
+        if widget_alive(entry):  # the tabs may have been rebuilt since the timer was set
+            run(False)
 
     def on_write(*_args):
         if updating[0]:
@@ -121,17 +133,15 @@ def _write_entry_text(var, text, updating):
         updating[0] = False
 
 
-def _bind_model_updates(malcolm_config, key, var, updating):
+def _bind_model_updates(malcolm_config, key, var, updating, widget):
     """Show model changes in the entry, unless its text already means the new value."""
-    if not hasattr(malcolm_config, "observe"):
-        return
 
     def update_from_model(_value):
         current = malcolm_config.get_value(key)
         if not entry_text_matches(var.get(), current):
             _write_entry_text(var, format_entry_text(current), updating)
 
-    malcolm_config.observe(key, update_from_model)
+    observe_while_alive(malcolm_config, key, widget, update_from_model)
 
 
 def _setup_visibility_observer(widget, key, malcolm_config):
@@ -173,7 +183,7 @@ def _setup_visibility_observer(widget, key, malcolm_config):
                     add_tooltip(widget, f"Disabled: depends on {depends_str}")
 
     if hasattr(malcolm_config, 'observe_visibility'):
-        malcolm_config.observe_visibility(key, on_visibility_change)
+        observe_visibility_while_alive(malcolm_config, key, widget, on_visibility_change)
         on_visibility_change(None)
 
 
@@ -184,6 +194,7 @@ def create_config_item_widget(
     malcolm_config: "MalcolmConfig",
     label_override: Optional[str] = None,
     accent_colors: Optional[dict] = None,
+    confirm_change: Optional[Callable[[Any, Any], bool]] = None,
 ) -> Optional[customtkinter.CTkFrame]:
     """Factory function to create appropriate widget for a ConfigItem.
 
@@ -197,6 +208,8 @@ def create_config_item_widget(
         malcolm_config: MalcolmConfig instance (or InstallContext for installation items)
         label_override: Optional label to use instead of item.label
         accent_colors: Optional dict with 'primary', 'hover', 'text' color keys
+        confirm_change: Optional callback(old_value, new_value) -> bool, asked before a dropdown
+                        choice is set; returning False puts the dropdown back (SELECT only)
 
     Returns:
         Container frame with label and widget, or None if widget type unsupported
@@ -204,7 +217,7 @@ def create_config_item_widget(
     if not item.widget_type:
         return None
 
-    container = customtkinter.CTkFrame(parent, fg_color="transparent")
+    container = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
     container.grid_columnconfigure(0, weight=0)
     container.grid_columnconfigure(1, weight=1)
 
@@ -222,7 +235,7 @@ def create_config_item_widget(
         add_tooltip(label, lambda: item.question)
     container._label = label
 
-    widget_frame = customtkinter.CTkFrame(container, fg_color="transparent")
+    widget_frame = customtkinter.CTkFrame(container, **LAYOUT_FRAME)
     widget_frame.grid(row=0, column=1, sticky="ew", pady=2)
 
     input_widget = None
@@ -233,7 +246,7 @@ def create_config_item_widget(
     elif item.widget_type == WidgetType.PASSWORD:
         input_widget = _create_entry(widget_frame, key, item, malcolm_config, is_password=True)
     elif item.widget_type == WidgetType.SELECT:
-        input_widget = _create_dropdown(widget_frame, key, item, malcolm_config, accent_colors)
+        input_widget = _create_dropdown(widget_frame, key, item, malcolm_config, accent_colors, confirm_change)
     elif item.widget_type == WidgetType.RADIO:
         input_widget = _create_radio_group(widget_frame, key, item, malcolm_config, accent_colors)
     elif item.widget_type == WidgetType.NUMBER:
@@ -258,7 +271,7 @@ def _create_checkbox(
     accent_colors: Optional[dict] = None,
 ):
     """Create checkbox widget with two-way binding and inline error display."""
-    container = customtkinter.CTkFrame(parent, fg_color="transparent")
+    container = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
 
     var = customtkinter.BooleanVar(value=bool(item.get_value()))
     _updating = [False]  # Guard flag to prevent observer loops
@@ -295,7 +308,7 @@ def _create_checkbox(
             var.set(bool(malcolm_config.get_value(key)))
             _updating[0] = False
 
-        malcolm_config.observe(key, update_from_model)
+        observe_while_alive(malcolm_config, key, checkbox, update_from_model)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(checkbox, key, malcolm_config)
@@ -313,7 +326,7 @@ def _create_entry(
     is_password: bool = False
 ):
     """Create text entry widget with two-way binding and inline error display."""
-    container = customtkinter.CTkFrame(parent, fg_color="transparent")
+    container = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
 
     var = customtkinter.StringVar(value=format_entry_text(item.get_value()))
     _updating = [False]  # Guard flag to prevent observer loops
@@ -343,7 +356,7 @@ def _create_entry(
         return _handle_set_value(entry, error_label, key, var.get(), malcolm_config)
 
     _bind_entry_commit(entry, var, commit, _updating)
-    _bind_model_updates(malcolm_config, key, var, _updating)
+    _bind_model_updates(malcolm_config, key, var, _updating, entry)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(entry, key, malcolm_config)
@@ -359,12 +372,17 @@ def _create_dropdown(
     item: "ConfigItem",
     malcolm_config: "MalcolmConfig",
     accent_colors: Optional[dict] = None,
+    confirm_change: Optional[Callable[[Any, Any], bool]] = None,
 ):
-    """Create dropdown widget with two-way binding and inline error display."""
+    """Create dropdown widget with two-way binding and inline error display.
+
+    With confirm_change, a new choice is only set once confirm_change(old, new) returns True;
+    otherwise the dropdown goes back to the current value.
+    """
     if not item.choices:
         return
 
-    container = customtkinter.CTkFrame(parent, fg_color="transparent")
+    container = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
 
     selected_profile = malcolm_config.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE)
     choices = filter_choices_for_profile(list(item.choices), item, selected_profile)
@@ -406,13 +424,27 @@ def _create_dropdown(
     error_label.grid(row=1, column=0, sticky="w", padx=(5, 0))
     error_label.grid_remove()  # Hidden by default
 
+    def show_model_value():
+        display = display_for_value(pairs, malcolm_config.get_value(key))
+        _updating[0] = True
+        try:
+            var.set(display)
+            dropdown.set(display)
+        finally:
+            _updating[0] = False
+
     def on_change(selected_display):
         if _updating[0]:
             return
         internal_value = value_map.get(selected_display)
+        current_value = malcolm_config.get_value(key)
+        if confirm_change and (internal_value != current_value) and not confirm_change(current_value, internal_value):
+            show_model_value()
+            return
         _handle_set_value(dropdown, error_label, key, internal_value, malcolm_config)
 
     dropdown.configure(command=on_change)
+    dropdown._installer_select = on_change  # for tests: choose an option as the user would
 
     # Only register observer if config object supports it
     if hasattr(malcolm_config, 'observe'):
@@ -427,7 +459,7 @@ def _create_dropdown(
             finally:
                 _updating[0] = False
 
-        malcolm_config.observe(key, update_from_model)
+        observe_while_alive(malcolm_config, key, dropdown, update_from_model)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(dropdown, key, malcolm_config)
@@ -452,14 +484,14 @@ def _create_radio_group(
     if not choices:
         return
 
-    container = customtkinter.CTkFrame(parent, fg_color="transparent")
+    container = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
 
     value_map = {}
     var = customtkinter.StringVar(value=str(item.get_value()))
     _updating = [False]  # Guard flag to prevent observer loops
 
     # Radio buttons container
-    radio_container = customtkinter.CTkFrame(container, fg_color="transparent")
+    radio_container = customtkinter.CTkFrame(container, **LAYOUT_FRAME)
     radio_container.grid(row=0, column=0, sticky="w")
 
     # Store all radio buttons for visibility control
@@ -510,7 +542,7 @@ def _create_radio_group(
             var.set(str(malcolm_config.get_value(key)))
             _updating[0] = False
 
-        malcolm_config.observe(key, update_from_model)
+        observe_while_alive(malcolm_config, key, container, update_from_model)
 
     # Set up visibility observer for entire radio group
     if radio_buttons:
@@ -544,7 +576,7 @@ def _create_radio_group(
                     add_tooltip(first_radio, tooltip_text)
 
         if hasattr(malcolm_config, 'observe_visibility'):
-            malcolm_config.observe_visibility(key, on_visibility_change)
+            observe_visibility_while_alive(malcolm_config, key, container, on_visibility_change)
             on_visibility_change(None)
 
     container.pack(anchor="w")
@@ -560,7 +592,7 @@ def _create_number_entry(
     malcolm_config: "MalcolmConfig"
 ):
     """Create number entry widget with validation and inline error display."""
-    container = customtkinter.CTkFrame(parent, fg_color="transparent")
+    container = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
 
     var = customtkinter.StringVar(value=format_entry_text(item.get_value()))
     _updating = [False]  # Guard flag to prevent observer loops
@@ -599,7 +631,7 @@ def _create_number_entry(
         return _handle_set_value(entry, error_label, key, value, malcolm_config)
 
     _bind_entry_commit(entry, var, commit, _updating)
-    _bind_model_updates(malcolm_config, key, var, _updating)
+    _bind_model_updates(malcolm_config, key, var, _updating, entry)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(entry, key, malcolm_config)
@@ -620,14 +652,14 @@ def _create_directory_entry(
     import os
     from tkinter import filedialog
 
-    container = customtkinter.CTkFrame(parent, fg_color="transparent")
+    container = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
     container.grid_columnconfigure(0, weight=1)
 
     var = customtkinter.StringVar(value=format_entry_text(item.get_value()))
     _updating = [False]  # Guard flag to prevent observer loops
 
     # Entry and browse button row
-    input_frame = customtkinter.CTkFrame(container, fg_color="transparent")
+    input_frame = customtkinter.CTkFrame(container, **LAYOUT_FRAME)
     input_frame.grid(row=0, column=0, sticky="ew")
     input_frame.grid_columnconfigure(0, weight=1)
 
@@ -672,7 +704,7 @@ def _create_directory_entry(
 
     browse_button.configure(command=browse_for_directory)
 
-    _bind_model_updates(malcolm_config, key, var, _updating)
+    _bind_model_updates(malcolm_config, key, var, _updating, entry)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(entry, key, malcolm_config)
