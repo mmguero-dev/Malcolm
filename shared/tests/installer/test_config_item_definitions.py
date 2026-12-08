@@ -22,3 +22,22 @@ def test_password_widgets_are_password_items():
 def test_preserved_file_password_is_masked_in_logs():
     cfg = MalcolmConfig()
     assert cfg.loggable_value(KEY_CONFIG_ITEM_FILE_CARVE_HTTP_SERVE_ENCRYPT_KEY, "hunter2") == "********"
+
+
+def test_syslog_ports_take_zero_for_disabled_or_a_port_number():
+    import pytest
+
+    from scripts.installer.configs.constants.configuration_item_keys import (
+        KEY_CONFIG_ITEM_SYSLOG_TCP_PORT,
+        KEY_CONFIG_ITEM_SYSLOG_UDP_PORT,
+    )
+    from scripts.installer.utils.exceptions import ConfigValueValidationError
+
+    cfg = MalcolmConfig()
+    for key in (KEY_CONFIG_ITEM_SYSLOG_TCP_PORT, KEY_CONFIG_ITEM_SYSLOG_UDP_PORT):
+        for good in (0, 514, 65535):
+            cfg.set_value(key, good)
+            assert cfg.get_value(key) == good
+        for bad in (-1, 65536, True, "514"):
+            with pytest.raises(ConfigValueValidationError):
+                cfg.set_value(key, bad)
