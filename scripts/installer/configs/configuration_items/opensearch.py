@@ -95,7 +95,7 @@ CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE = ConfigItem(
     validator=lambda x: x
     in [k for k in DATABASE_MODE_ENUMS.keys() if k != DATABASE_MODE_LABELS[DatabaseMode.OpenSearchLocal]],
     question="Secondary mode to forward Logstash logs to a remote document store",
-    widget_type=WidgetType.TEXT,
+    widget_type=WidgetType.SELECT,
 )
 
 CONFIG_ITEM_OPENSEARCH_SECONDARY_URL = ConfigItem(

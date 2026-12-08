@@ -17,6 +17,16 @@ from scripts.installer.ui.gui.components.validation_state import (
     clear_validation_error,
 )
 from scripts.installer.ui.gui.components.tooltip import add_tooltip, remove_tooltip
+from scripts.installer.ui.gui.value_format import (
+    UNCHANGED,
+    choice_pairs,
+    display_for_value,
+    entry_text_matches,
+    format_entry_text,
+    parse_number_text,
+    validation_message,
+)
+from scripts.installer.utils.exceptions import ConfigValueValidationError
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -42,9 +52,10 @@ def _handle_set_value(widget, error_label, key, value, malcolm_config):
         malcolm_config.set_value(key, value)
         clear_validation_error(widget, error_label)
         return True
-    except (ValueError, TypeError) as e:
+    except (ConfigValueValidationError, ValueError, TypeError) as e:
         # Expected validation errors - show inline error
-        show_validation_error(widget, error_label, str(e))
+        InstallerLogger.debug(f"Rejected {key}={value!r}: {e}")
+        show_validation_error(widget, error_label, validation_message(e))
         return False
     except Exception as e:
         # Unexpected error - log with traceback for debugging
@@ -52,6 +63,76 @@ def _handle_set_value(widget, error_label, key, value, malcolm_config):
         InstallerLogger.error(traceback.format_exc())
         show_validation_error(widget, error_label, f"Error: {e}")
         return False
+
+
+# how long typing has to pause before an entry's text is committed to the model
+_COMMIT_DELAY_MS = 800
+
+
+def _bind_entry_commit(entry, var, commit, updating):
+    """Commit an entry's text to the model when typing pauses, and right away on focus-out or Enter.
+
+    commit(final) does the work and returns True once the text is settled (set, or deliberately
+    left alone); final is True for focus-out/Enter. Text that hasn't changed since it was last
+    settled isn't committed again. Returns the immediate-commit function (also kept on the entry as
+    _installer_commit, for tests and for callers like the Browse button).
+    """
+    state = {"pending": None, "dirty": False}
+
+    def cancel_pending():
+        if state["pending"]:
+            try:
+                entry.after_cancel(state["pending"])
+            except tk.TclError:
+                pass
+            state["pending"] = None
+
+    def run(final):
+        if state["dirty"] and commit(final):
+            state["dirty"] = False
+
+    def on_pause():
+        state["pending"] = None
+        run(False)
+
+    def on_write(*_args):
+        if updating[0]:
+            return
+        state["dirty"] = True
+        cancel_pending()
+        state["pending"] = entry.after(_COMMIT_DELAY_MS, on_pause)
+
+    def commit_now(_event=None):
+        cancel_pending()
+        run(True)
+
+    var.trace_add("write", on_write)
+    entry.bind("<FocusOut>", commit_now)
+    entry.bind("<Return>", commit_now)
+    entry._installer_commit = commit_now
+    return commit_now
+
+
+def _write_entry_text(var, text, updating):
+    """Set an entry's text from the model without it counting as user typing."""
+    updating[0] = True
+    try:
+        var.set(text)
+    finally:
+        updating[0] = False
+
+
+def _bind_model_updates(malcolm_config, key, var, updating):
+    """Show model changes in the entry, unless its text already means the new value."""
+    if not hasattr(malcolm_config, "observe"):
+        return
+
+    def update_from_model(_value):
+        current = malcolm_config.get_value(key)
+        if not entry_text_matches(var.get(), current):
+            _write_entry_text(var, format_entry_text(current), updating)
+
+    malcolm_config.observe(key, update_from_model)
 
 
 def _setup_visibility_observer(widget, key, malcolm_config):
@@ -250,9 +331,8 @@ def _create_entry(
     """Create text entry widget with two-way binding and inline error display."""
     container = customtkinter.CTkFrame(parent, fg_color="transparent")
 
-    var = customtkinter.StringVar(value=str(item.get_value() or ""))
+    var = customtkinter.StringVar(value=format_entry_text(item.get_value()))
     _updating = [False]  # Guard flag to prevent observer loops
-    _debounce_id = [None]  # Track pending debounce timer
 
     entry = customtkinter.CTkEntry(
         container,
@@ -272,51 +352,14 @@ def _create_entry(
     error_label.grid(row=1, column=0, sticky="w", padx=(5, 0))
     error_label.grid_remove()
 
-    def do_validation():
-        """Actually perform the validation."""
-        _debounce_id[0] = None
-        if _updating[0]:
-            return
-        _handle_set_value(entry, error_label, key, var.get(), malcolm_config)
+    entry._installer_error_label = error_label
 
-    def on_change_debounced(*args):
-        """Debounced change handler - waits for typing to pause before validating."""
-        if _updating[0]:
-            return
-        if _debounce_id[0]:
-            try:
-                entry.after_cancel(_debounce_id[0])
-            except tk.TclError:
-                pass
-            except Exception as e:
-                InstallerLogger.debug(f"Could not cancel debounce timer for {key}: {e}")
-        _debounce_id[0] = entry.after(800, do_validation)
+    def commit(_final):
+        # list items take comma-separated text (ListOfStringsConfigItem converts it)
+        return _handle_set_value(entry, error_label, key, var.get(), malcolm_config)
 
-    def on_change_immediate(*args):
-        """Immediate change handler for focus out and return."""
-        if _debounce_id[0]:
-            try:
-                entry.after_cancel(_debounce_id[0])
-            except tk.TclError:
-                pass
-            except Exception as e:
-                InstallerLogger.debug(f"Could not cancel debounce timer for {key}: {e}")
-            _debounce_id[0] = None
-        do_validation()
-
-    var.trace_add("write", on_change_debounced)
-
-    entry.bind("<FocusOut>", lambda e: on_change_immediate())
-    entry.bind("<Return>", lambda e: on_change_immediate())
-
-    # Only register observer if config object supports it
-    if hasattr(malcolm_config, 'observe'):
-        def update_from_model(value):
-            _updating[0] = True
-            var.set(str(malcolm_config.get_value(key) or ""))
-            _updating[0] = False
-
-        malcolm_config.observe(key, update_from_model)
+    _bind_entry_commit(entry, var, commit, _updating)
+    _bind_model_updates(malcolm_config, key, var, _updating)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(entry, key, malcolm_config)
@@ -344,29 +387,12 @@ def _create_dropdown(
     if not choices:
         choices = list(item.choices)
 
-    values = []
-    value_map = {}
-    current_value = item.get_value()
-    initial_display = ""
-
-    for choice in choices:
-        if isinstance(choice, tuple) and len(choice) == 2:
-            internal_value, display_text = choice
-            values.append(display_text)
-            value_map[display_text] = internal_value
-
-            if internal_value == current_value:
-                initial_display = display_text
-        else:
-            display_text = str(choice)
-            values.append(display_text)
-            value_map[display_text] = choice
-
-            if choice == current_value:
-                initial_display = display_text
-
-    if not initial_display and values:
-        initial_display = values[0]
+    pairs = choice_pairs(choices)
+    values = [display for display, _ in pairs]
+    value_map = {display: value for display, value in pairs}
+    # blank when the current value isn't one of the choices (nothing picked yet), rather than
+    # showing the first choice when the model doesn't hold it
+    initial_display = display_for_value(pairs, item.get_value())
 
     var = customtkinter.StringVar(value=initial_display)
     _updating = [False]  # Guard flag to prevent observer loops
@@ -407,14 +433,15 @@ def _create_dropdown(
     # Only register observer if config object supports it
     if hasattr(malcolm_config, 'observe'):
         def update_from_model(value):
+            display = display_for_value(pairs, malcolm_config.get_value(key))
+            if var.get() == display:
+                return
             _updating[0] = True
-            current_value = malcolm_config.get_value(key)
-            for display_text, internal_value in value_map.items():
-                if internal_value == current_value:
-                    var.set(display_text)
-                    dropdown.set(display_text)
-                    break
-            _updating[0] = False
+            try:
+                var.set(display)
+                dropdown.set(display)
+            finally:
+                _updating[0] = False
 
         malcolm_config.observe(key, update_from_model)
 
@@ -551,7 +578,7 @@ def _create_number_entry(
     """Create number entry widget with validation and inline error display."""
     container = customtkinter.CTkFrame(parent, fg_color="transparent")
 
-    var = customtkinter.StringVar(value=str(item.get_value() or ""))
+    var = customtkinter.StringVar(value=format_entry_text(item.get_value()))
     _updating = [False]  # Guard flag to prevent observer loops
 
     entry = customtkinter.CTkEntry(
@@ -570,39 +597,25 @@ def _create_number_entry(
     error_label.grid(row=1, column=0, sticky="w", padx=(5, 0))
     error_label.grid_remove()
 
-    def on_change(*args):
-        if _updating[0]:
-            return
-        new_value_str = var.get()
+    entry._installer_error_label = error_label
 
-        if not new_value_str.strip():
-            if getattr(item, "accept_blank", False):
-                _handle_set_value(entry, error_label, key, None, malcolm_config)
-            else:
-                _handle_set_value(entry, error_label, key, item.default_value, malcolm_config)
-            return
+    def commit(final):
+        value, error = parse_number_text(var.get(), getattr(item, "accept_blank", False))
+        if error:
+            show_validation_error(entry, error_label, error)
+            return False
+        if value is UNCHANGED:
+            # blank on an item that needs a value: leave the model alone while they're still
+            # typing, and put the current value back once they leave the field
+            if final:
+                _write_entry_text(var, format_entry_text(malcolm_config.get_value(key)), _updating)
+                clear_validation_error(entry, error_label)
+                return True
+            return False
+        return _handle_set_value(entry, error_label, key, value, malcolm_config)
 
-        try:
-            if '.' in new_value_str:
-                new_value = float(new_value_str)
-            else:
-                new_value = int(new_value_str)
-            _handle_set_value(entry, error_label, key, new_value, malcolm_config)
-        except ValueError:
-            show_validation_error(entry, error_label, "Please enter a valid number")
-
-    var.trace_add("write", on_change)
-    entry.bind("<FocusOut>", lambda e: on_change())
-    entry.bind("<Return>", lambda e: on_change())
-
-    # Only register observer if config object supports it
-    if hasattr(malcolm_config, 'observe'):
-        def update_from_model(value):
-            _updating[0] = True
-            var.set(str(malcolm_config.get_value(key) or ""))
-            _updating[0] = False
-
-        malcolm_config.observe(key, update_from_model)
+    _bind_entry_commit(entry, var, commit, _updating)
+    _bind_model_updates(malcolm_config, key, var, _updating)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(entry, key, malcolm_config)
@@ -626,7 +639,7 @@ def _create_directory_entry(
     container = customtkinter.CTkFrame(parent, fg_color="transparent")
     container.grid_columnconfigure(0, weight=1)
 
-    var = customtkinter.StringVar(value=str(item.get_value() or ""))
+    var = customtkinter.StringVar(value=format_entry_text(item.get_value()))
     _updating = [False]  # Guard flag to prevent observer loops
 
     # Entry and browse button row
@@ -659,14 +672,10 @@ def _create_directory_entry(
     error_label.grid(row=1, column=0, sticky="w", padx=(5, 0))
     error_label.grid_remove()
 
-    def on_change(*args):
-        if _updating[0]:
-            return
-        _handle_set_value(entry, error_label, key, var.get(), malcolm_config)
+    def commit(_final):
+        return _handle_set_value(entry, error_label, key, var.get(), malcolm_config)
 
-    var.trace_add("write", on_change)
-    entry.bind("<FocusOut>", lambda e: on_change())
-    entry.bind("<Return>", lambda e: on_change())
+    commit_now = _bind_entry_commit(entry, var, commit, _updating)
 
     def browse_for_directory():
         initial_dir = var.get().strip()
@@ -675,17 +684,11 @@ def _create_directory_entry(
         selected = filedialog.askdirectory(initialdir=initial_dir)
         if selected:
             var.set(selected)
-            on_change()
+            commit_now()
 
     browse_button.configure(command=browse_for_directory)
 
-    if hasattr(malcolm_config, 'observe'):
-        def update_from_model(value):
-            _updating[0] = True
-            var.set(str(malcolm_config.get_value(key) or ""))
-            _updating[0] = False
-
-        malcolm_config.observe(key, update_from_model)
+    _bind_model_updates(malcolm_config, key, var, _updating)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(entry, key, malcolm_config)
