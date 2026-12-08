@@ -3,374 +3,220 @@
 
 # Copyright (c) 2025 Battelle Energy Alliance, LLC.  All rights reserved.
 
-"""Config ingestion dialog for GUI installer."""
+"""The GUI's startup "Load Existing Settings?" dialog.
+
+Like the TUI/DUI prompt, it only decides which directory of .env files (if any) to load; it doesn't
+load them. install.py loads every configuration source together afterward
+(load_configuration_sources), so precedence and the dependency rules apply the same way.
+
+Settings are always saved to this Malcolm's settings directory (the output directory). "Copy
+Settings From…" only changes where they're read from.
+"""
 
 import os
-from typing import TYPE_CHECKING, Optional, Tuple
+from typing import List, Optional, Tuple
+
 import customtkinter
 from tkinter import filedialog
 
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.ui.gui.components.dialog import show_message_dialog, show_confirmation_dialog
 
-if TYPE_CHECKING:
-    from scripts.installer.core.malcolm_config import MalcolmConfig
+# which version of the dialog to show (see settings_prompt_kind)
+PROMPT_FOUND = "found"
+PROMPT_NOT_FOUND = "not_found"
 
 
-def show_config_ingest_dialog(
+def env_files_in(directory: Optional[str]) -> List[str]:
+    """The .env files (not .env.example templates) in directory, sorted; [] if it can't be read."""
+    try:
+        return sorted(f for f in os.listdir(directory) if f.endswith(".env"))
+    except Exception:
+        return []
+
+
+def copy_source_problem(directory: Optional[str]) -> Optional[str]:
+    """Why directory can't be copied from, or None if it can (it has .env files)."""
+    if not directory or not os.path.isdir(directory):
+        return f"Not a directory:\n{directory}"
+    if not env_files_in(directory):
+        return f"No Malcolm settings (.env files) were found in:\n{directory}"
+    return None
+
+
+def settings_prompt_kind(input_dir: str, default_dir: str) -> Optional[str]:
+    """Which dialog to show at startup, or None to start from defaults without asking.
+
+    Matches the TUI: ask when the input directory has settings. When it has none, a first install
+    using the default directory just starts from defaults; an input directory given on the command
+    line (--environment-dir-input) gets told nothing was found there.
+    """
+    if env_files_in(input_dir):
+        return PROMPT_FOUND
+    if os.path.abspath(input_dir) != os.path.abspath(default_dir):
+        return PROMPT_NOT_FOUND
+    return None
+
+
+def show_load_settings_dialog(
     parent: customtkinter.CTk,
-    malcolm_config: "MalcolmConfig",
-    default_config_dir: str,
-) -> Tuple[bool, Optional[str], Optional[str], Optional[str]]:
-    """Show config ingestion dialog to select a configuration directory.
-
-    Like the TUI/DUI flow, this only decides whether existing .env files should be loaded; it
-    doesn't load them. install.py loads every configuration source together afterward
-    (load_configuration_sources), so precedence and the dependency rules apply the same way.
+    input_dir: str,
+    output_dir: str,
+    kind: str = PROMPT_FOUND,
+) -> Tuple[bool, Optional[str]]:
+    """Ask whether to start from saved settings or Malcolm's defaults.
 
     Args:
         parent: Parent CTk window
-        malcolm_config: MalcolmConfig instance
-        default_config_dir: Default configuration directory path
+        input_dir: Directory the settings would be loaded from
+        output_dir: Malcolm's settings directory, where settings are saved at the end
+        kind: PROMPT_FOUND or PROMPT_NOT_FOUND (from settings_prompt_kind)
 
     Returns:
-        Tuple of (success, input_dir, output_dir, env_dir_to_load)
-        - success: True if user completed the flow, False if cancelled
-        - input_dir: Selected input configuration directory (or None if cancelled)
-        - output_dir: Selected output configuration directory (or None if cancelled)
-        - env_dir_to_load: Directory of existing .env files the user chose to load (or None)
+        (success, env_dir_to_load): success is False if the user cancelled; env_dir_to_load is the
+        directory of .env files to load, or None to start from defaults
     """
-    dialog = ConfigIngestDialog(parent, malcolm_config, default_config_dir)
-    success, input_dir, output_dir = dialog.run()
-    return success, input_dir, output_dir, (dialog.env_dir_to_load if success else None)
+    return LoadSettingsDialog(parent, input_dir, output_dir, kind).run()
 
 
-class ConfigIngestDialog:
-    """Modal dialog for configuration directory selection and ingestion."""
+class LoadSettingsDialog:
+    """Modal dialog: load this Malcolm's settings, start fresh from defaults, or copy settings from elsewhere."""
 
-    def __init__(
-        self,
-        parent: customtkinter.CTk,
-        malcolm_config: "MalcolmConfig",
-        default_config_dir: str,
-    ):
-        """Initialize the config ingestion dialog.
-
-        Args:
-            parent: Parent CTk window
-            malcolm_config: MalcolmConfig instance
-            default_config_dir: Default configuration directory path
-        """
+    def __init__(self, parent, input_dir: str, output_dir: str, kind: str = PROMPT_FOUND):
         self.parent = parent
-        self.malcolm_config = malcolm_config
-        self.default_config_dir = default_config_dir
-        self.result = (False, None, None)
-        self.env_dir_to_load: Optional[str] = None  # set when the user chooses to load existing .env files
+        self.input_dir = input_dir
+        self.output_dir = output_dir
+        self.kind = kind
+        self.dialog = None
+        # (success, env_dir_to_load) once the user has chosen; None while undecided
+        self.result: Optional[Tuple[bool, Optional[str]]] = None
 
-    def run(self) -> Tuple[bool, Optional[str], Optional[str]]:
-        """Run the config ingestion flow.
+    # --- choices (no widgets touched, so the tests can drive them) ---
 
-        Returns:
-            Tuple of (success, input_dir, output_dir)
-        """
-        # Create modal dialog
+    def choose_load(self) -> None:
+        InstallerLogger.info(f"Will load existing settings from: {self.input_dir}")
+        self.result = (True, self.input_dir)
+
+    def choose_defaults(self) -> None:
+        InstallerLogger.info("Starting from Malcolm's default settings")
+        self.result = (True, None)
+
+    def choose_cancel(self) -> None:
+        self.result = (False, None)
+
+    def choose_copy_from(self, directory: Optional[str]) -> bool:
+        """Copy settings from directory, after checking it and confirming. False leaves the dialog open."""
+        if not directory:
+            return False  # picker cancelled
+        problem = copy_source_problem(directory)
+        if problem:
+            show_message_dialog(self.dialog, problem, title="Can't Copy Settings", message_type="error", width=480)
+            return False
+        confirmed = show_confirmation_dialog(
+            self.dialog,
+            (
+                f"Copy settings from:\n{directory}\n\n"
+                f"They'll be saved to this Malcolm's settings directory when you finish:\n{self.output_dir}"
+            ),
+            title="Copy Settings",
+            width=520,
+            height=230,
+            ok_text="Copy Settings",
+            cancel_text="Back",
+        )
+        if not confirmed:
+            return False
+        InstallerLogger.info(f"Will copy settings from {directory} (saving to {self.output_dir})")
+        self.result = (True, directory)
+        return True
+
+    # --- the window ---
+
+    def _text(self) -> Tuple[str, str]:
+        if self.kind == PROMPT_NOT_FOUND:
+            heading = "No Saved Settings Found"
+            body = (
+                f"No Malcolm settings were found in:\n{self.input_dir}\n\n"
+                "Start from Malcolm's defaults, or copy settings from another directory."
+            )
+        else:
+            heading = "Load Existing Settings?"
+            body = (
+                f"Malcolm already has settings saved in:\n{self.input_dir}\n\n"
+                "Start from those settings and change what you need, or start fresh from Malcolm's "
+                "defaults. Nothing is written until you save at the end."
+            )
+        if os.path.abspath(self.input_dir) != os.path.abspath(self.output_dir):
+            body += f"\n\nSettings will be saved to:\n{self.output_dir}"
+        return heading, body
+
+    def run(self) -> Tuple[bool, Optional[str]]:
         dialog = customtkinter.CTkToplevel(self.parent)
-        dialog.title("Configuration Import")
-        dialog.geometry("500x250")
+        self.dialog = dialog
+        dialog.title("Malcolm Settings")
         dialog.transient(self.parent)
-        dialog.grab_set()
-        dialog.focus_force()
+        dialog.protocol("WM_DELETE_WINDOW", lambda: self._close(self.choose_cancel))
 
-        # Center on screen (since parent is withdrawn)
+        heading, body = self._text()
+        content = customtkinter.CTkFrame(dialog, fg_color="transparent")
+        content.pack(fill="both", expand=True, padx=20, pady=20)
+        customtkinter.CTkLabel(content, text=heading, font=("Helvetica", 16, "bold")).pack(anchor="w", pady=(0, 10))
+        customtkinter.CTkLabel(content, text=body, wraplength=560, justify="left", anchor="w").pack(
+            anchor="w", fill="x", pady=(0, 20)
+        )
+
+        buttons = customtkinter.CTkFrame(content, fg_color="transparent")
+        buttons.pack(fill="x")
+        secondary = {"fg_color": "transparent", "border_width": 1, "text_color": ("gray10", "gray90")}
+
+        if self.kind == PROMPT_FOUND:
+            customtkinter.CTkButton(
+                buttons, text="Load Settings", command=lambda: self._close(self.choose_load)
+            ).pack(side="left", padx=(0, 8))
+            customtkinter.CTkButton(
+                buttons, text="Start Fresh With Defaults", command=lambda: self._close(self.choose_defaults), **secondary
+            ).pack(side="left", padx=(0, 8))
+        else:
+            customtkinter.CTkButton(
+                buttons, text="Start With Defaults", command=lambda: self._close(self.choose_defaults)
+            ).pack(side="left", padx=(0, 8))
+
+        customtkinter.CTkButton(
+            buttons, text="Cancel", command=lambda: self._close(self.choose_cancel), fg_color="gray"
+        ).pack(side="right")
+        customtkinter.CTkButton(buttons, text="Copy Settings From…", command=self._on_copy, **secondary).pack(
+            side="right", padx=(0, 8)
+        )
+
+        # size to the content, then center on screen (the parent is withdrawn)
         dialog.update_idletasks()
-        screen_width = dialog.winfo_screenwidth()
-        screen_height = dialog.winfo_screenheight()
-        x = (screen_width // 2) - (dialog.winfo_width() // 2)
-        y = (screen_height // 2) - (dialog.winfo_height() // 2)
+        x = (dialog.winfo_screenwidth() - dialog.winfo_reqwidth()) // 2
+        y = (dialog.winfo_screenheight() - dialog.winfo_reqheight()) // 2
         dialog.geometry(f"+{x}+{y}")
-
-        # Make sure dialog appears
         dialog.deiconify()
         dialog.lift()
-        dialog.attributes('-topmost', True)
-        dialog.after(100, lambda: dialog.attributes('-topmost', False))
-
-        # Store dialog reference
-        self.dialog = dialog
-
-        # Main content
-        content_frame = customtkinter.CTkFrame(dialog, fg_color="transparent")
-        content_frame.pack(fill="both", expand=True, padx=20, pady=20)
-
-        # Title
-        title_label = customtkinter.CTkLabel(
-            content_frame,
-            text="Import Existing Configuration?",
-            font=("Helvetica", 16, "bold"),
-        )
-        title_label.pack(pady=(0, 10))
-
-        # Description
-        desc_label = customtkinter.CTkLabel(
-            content_frame,
-            text=(
-                "You can import settings from an existing Malcolm configuration directory\n"
-                "or start with a fresh configuration using default values."
-            ),
-            wraplength=450,
-        )
-        desc_label.pack(pady=(0, 20))
-
-        # Default directory info
-        default_info = customtkinter.CTkLabel(
-            content_frame,
-            text=f"Default directory: {self.default_config_dir}",
-            font=("Courier", 10),
-            text_color="gray",
-        )
-        default_info.pack(pady=(0, 20))
-
-        # Buttons
-        button_frame = customtkinter.CTkFrame(content_frame, fg_color="transparent")
-        button_frame.pack(fill="x", pady=(10, 0))
-
-        def on_browse():
-            """Handle Browse button click - supports both directories and tarballs."""
-            # First try directory selection
-            config_path = filedialog.askdirectory(
-                parent=dialog,
-                title="Select Malcolm Configuration Directory (or Cancel to select tarball)",
-                initialdir=self.default_config_dir,
-            )
-
-            # If user cancelled directory selection, offer to select tarball
-            if not config_path:
-                from scripts.installer.ui.gui.components.dialog import show_confirmation_dialog
-                select_tarball = show_confirmation_dialog(
-                    dialog,
-                    "No directory selected. Do you want to select a Malcolm tarball (.tar.gz) instead?",
-                    title="Select Tarball?",
-                    ok_text="Yes, Select Tarball",
-                    cancel_text="Cancel"
-                )
-
-                if select_tarball:
-                    config_path = filedialog.askopenfilename(
-                        parent=dialog,
-                        title="Select Malcolm Tarball",
-                        initialdir=self.default_config_dir,
-                        filetypes=[("Malcolm Tarballs", "*.tar.gz"), ("All Files", "*.*")]
-                    )
-
-                if not config_path:
-                    return  # User cancelled
-
-            if config_path:
-                success, input_dir, output_dir = self._handle_selected_path(dialog, config_path)
-                if success:
-                    self.result = (True, input_dir, output_dir)
-                    dialog.destroy()
-                # If validation failed, dialog stays open for user to try again
-
-        def on_use_default():
-            """Handle Use Default button click."""
-            success, input_dir, output_dir = self._validate_and_load_config(dialog, self.default_config_dir)
-            if success:
-                self.result = (True, input_dir, output_dir)
-                dialog.destroy()
-
-        def on_cancel():
-            """Handle Cancel button click."""
-            self.result = (False, None, None)
-            dialog.destroy()
-
-        browse_button = customtkinter.CTkButton(
-            button_frame,
-            text="Browse...",
-            command=on_browse,
-            width=120,
-        )
-        browse_button.pack(side="left", padx=5)
-
-        default_button = customtkinter.CTkButton(
-            button_frame,
-            text="Use Default",
-            command=on_use_default,
-            width=120,
-        )
-        default_button.pack(side="left", padx=5)
-
-        cancel_button = customtkinter.CTkButton(
-            button_frame,
-            text="Cancel",
-            command=on_cancel,
-            width=120,
-            fg_color="gray",
-        )
-        cancel_button.pack(side="right", padx=5)
-
-        # Wait for dialog to close
-        dialog.wait_window()
-
-        return self.result
-
-    def _handle_selected_path(
-        self,
-        dialog: customtkinter.CTkToplevel,
-        path: str,
-    ) -> Tuple[bool, Optional[str], Optional[str]]:
-        """Handle selected path - could be directory or tarball.
-
-        Args:
-            dialog: The dialog window
-            path: Path to directory or tarball file
-
-        Returns:
-            Tuple of (success, input_dir, output_dir)
-        """
-        from scripts.installer.utils.file_utils import validate_malcolm_tarball, extract_malcolm_tarball
-        from scripts.installer.ui.gui.components.dialog import show_confirmation_dialog
-
-        # Check if it's a tarball file
-        if os.path.isfile(path):
-            # Validate tarball
-            is_valid, error_msg = validate_malcolm_tarball(path)
-            if not is_valid:
-                show_message_dialog(
-                    dialog,
-                    f"Invalid Malcolm tarball:\n{error_msg}",
-                    title="Invalid Tarball",
-                    message_type="error",
-                )
-                return (False, None, None)
-
-            # Ask user where to extract
-            extract_confirmed = show_confirmation_dialog(
-                dialog,
-                f"Found valid Malcolm tarball:\n{path}\n\nExtract to default directory?",
-                title="Extract Tarball",
-                ok_text="Yes, Extract",
-                cancel_text="Cancel"
-            )
-
-            if not extract_confirmed:
-                return (False, None, None)
-
-            # Extract tarball
-            extract_dir = self.default_config_dir
-            success, config_dir = extract_malcolm_tarball(path, extract_dir)
-
-            if not success:
-                show_message_dialog(
-                    dialog,
-                    f"Failed to extract tarball to:\n{extract_dir}",
-                    title="Extraction Failed",
-                    message_type="error",
-                )
-                return (False, None, None)
-
-            # Validate and load the extracted directory
-            return self._validate_and_load_config(dialog, config_dir)
-
-        # It's a directory
-        elif os.path.isdir(path):
-            return self._validate_and_load_config(dialog, path)
-
-        # Unknown path type
-        else:
-            show_message_dialog(
-                dialog,
-                f"Path is neither a file nor directory:\n{path}",
-                title="Invalid Path",
-                message_type="error",
-            )
-            return (False, None, None)
-
-    def _validate_and_load_config(
-        self,
-        dialog: customtkinter.CTkToplevel,
-        config_dir: str,
-    ) -> Tuple[bool, Optional[str], Optional[str]]:
-        """Validate config directory and ask whether to load existing .env files (see env_dir_to_load).
-
-        Args:
-            dialog: The dialog window
-            config_dir: Configuration directory path to validate
-
-        Returns:
-            Tuple of (success, input_dir, output_dir)
-        """
-        # 1. Check if directory exists
-        if not os.path.exists(config_dir):
-            show_message_dialog(
-                dialog,
-                f"Directory does not exist:\n{config_dir}",
-                title="Invalid Directory",
-                message_type="error",
-            )
-            return (False, None, None)
-
-        if not os.path.isdir(config_dir):
-            show_message_dialog(
-                dialog,
-                f"Path is not a directory:\n{config_dir}",
-                title="Invalid Directory",
-                message_type="error",
-            )
-            return (False, None, None)
-
-        # 2. Validate directory has .env.example template files
+        dialog.attributes("-topmost", True)
+        dialog.after(100, lambda: dialog.attributes("-topmost", False))
+        dialog.focus_force()
         try:
-            files = os.listdir(config_dir)
-            example_files = [f for f in files if f.endswith(".env.example")]
+            dialog.grab_set()
+        except Exception:
+            pass  # not viewable yet; still works, just not modal
 
-            if not example_files:
-                show_message_dialog(
-                    dialog,
-                    (
-                        f"Directory does not contain .env.example template files:\n{config_dir}\n\n"
-                        "Please select a valid Malcolm configuration directory."
-                    ),
-                    title="Invalid Configuration Directory",
-                    message_type="error",
-                )
-                return (False, None, None)
+        dialog.wait_window()
+        return self.result or (False, None)
 
-        except Exception as e:
-            show_message_dialog(
-                dialog,
-                f"Error reading directory:\n{config_dir}\n\nError: {e}",
-                title="Directory Read Error",
-                message_type="error",
-            )
-            return (False, None, None)
+    def _close(self, choose) -> None:
+        choose()
+        self.dialog.destroy()
 
-        # 3. Check for existing .env files
-        env_files = [f for f in files if f.endswith(".env") and not f.endswith(".example")]
-
-        if env_files:
-            # Ask user if they want to load existing .env files
-            load_existing = show_confirmation_dialog(
-                dialog,
-                (
-                    f"Found {len(env_files)} existing .env file(s) in:\n{config_dir}\n\n"
-                    "Do you want to load settings from these files?"
-                ),
-                title="Load Existing Configuration",
-                ok_text="Yes, Load Settings",
-                cancel_text="No, Use Defaults",
-            )
-
-            if load_existing:
-                # loaded later with the other sources (and the compose file), not here
-                self.env_dir_to_load = config_dir
-                InstallerLogger.info(f"Will load existing .env files from: {config_dir}")
-            else:
-                self.env_dir_to_load = None
-                InstallerLogger.info("User chose to use default values instead of loading existing .env files")
-        else:
-            self.env_dir_to_load = None
-            InstallerLogger.info(f"No existing .env files found in {config_dir}. Using default values.")
-
-        # Success - use same directory for both input and output
-        return (True, config_dir, config_dir)
+    def _on_copy(self) -> None:
+        start = self.input_dir if os.path.isdir(self.input_dir) else os.path.expanduser("~")
+        directory = filedialog.askdirectory(
+            parent=self.dialog,
+            title="Copy Settings From Another Directory",
+            initialdir=start,
+            mustexist=True,
+        )
+        if self.choose_copy_from(directory):
+            self.dialog.destroy()

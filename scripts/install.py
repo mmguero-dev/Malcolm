@@ -394,57 +394,88 @@ def load_configuration_sources(
     return missing_items
 
 
-def handle_config_directories_gui_mode(malcolm_config):
-    """Handle config directory setup for GUI mode.
+def handle_config_directories_gui_mode(dirs: InstallerDirs, no_write: bool = False) -> Tuple[bool, Optional[str]]:
+    """Handle config directory setup for GUI mode (the GUI's version of handle_config_directories_tui_mode).
 
-    This function is called during the GUI "Get Started" flow and should:
-    1. Present directory pickers for input and output directories
-    2. Validate the selected directories
-    3. Ask about loading existing .env files
+    Settings are read from dirs.input_dir and saved to dirs.output_dir, which come from
+    --environment-dir-input and -e/--environment-dir (both default to this Malcolm's config
+    directory). This creates the output directory if needed and asks whether to load existing
+    settings, but doesn't load them: load_configuration_sources does that afterward. If the user
+    copies settings from another directory, dirs.input_dir is updated to it.
 
     Args:
-        malcolm_config: MalcolmConfig instance
+        dirs: input/output config directories
+        no_write: dry run (don't create the output directory)
 
     Returns:
-        tuple: (success, config_dir_input, config_dir_output, env_dir_to_load) or (False, None, None, None)
+        (success, the directory of .env files to load or None); success is False if the user cancelled
     """
+    from scripts.installer.ui.gui.dialogs.config_ingest_dialog import settings_prompt_kind
+
+    default_dir = get_default_config_dir()
+    create_output = not os.path.isdir(dirs.output_dir)
+    prompt_kind = settings_prompt_kind(dirs.input_dir, default_dir)
+    if not create_output and prompt_kind is None:
+        InstallerLogger.info("No existing .env files found in config directory. Proceeding with fresh configuration.")
+        return True, None
+
     import customtkinter
     import signal
-    from scripts.installer.ui.gui.dialogs.config_ingest_dialog import show_config_ingest_dialog
+    from scripts.installer.ui.gui.components.dialog import show_confirmation_dialog
+    from scripts.installer.ui.gui.dialogs.config_ingest_dialog import show_load_settings_dialog
 
-    # Set customtkinter appearance
     customtkinter.set_appearance_mode("system")
     customtkinter.set_default_color_theme("blue")
 
-    # Create temporary root window for the dialogs
+    # temporary hidden root window for the dialogs
     root = customtkinter.CTk()
-    root.withdraw()  # Hide the main root window
+    root.withdraw()
 
-    # Handle Ctrl+C gracefully
     def signal_handler(sig, frame):
         InstallerLogger.info("Installation cancelled by user (Ctrl+C)")
         try:
             root.quit()
             root.destroy()
-        except:
+        except Exception:
             pass
         sys.exit(1)
 
     signal.signal(signal.SIGINT, signal_handler)
-
-    # Force update to ensure window is created
     root.update()
 
     try:
-        # Show config ingestion dialog
-        default_dir = get_default_config_dir()
-        return show_config_ingest_dialog(root, malcolm_config, default_dir)
+        if create_output:
+            if not show_confirmation_dialog(
+                root,
+                f"Malcolm's settings directory doesn't exist:\n{dirs.output_dir}\n\nCreate it?",
+                title="Create Settings Directory",
+                width=480,
+                ok_text="Create",
+                cancel_text="Cancel",
+            ):
+                InstallerLogger.info("Output directory creation declined by user.")
+                return False, None
+            if no_write:
+                InstallerLogger.info(f"Dry run: would create output config directory: {dirs.output_dir}")
+            else:
+                try:
+                    os.makedirs(dirs.output_dir, exist_ok=True)
+                    InstallerLogger.info(f"Created output config directory: {dirs.output_dir}")
+                except Exception as e:
+                    InstallerLogger.error(f"Failed to create output config directory: {e}")
+                    return False, None
+
+        if prompt_kind is None:
+            return True, None
+        success, env_dir_to_load = show_load_settings_dialog(root, dirs.input_dir, dirs.output_dir, prompt_kind)
+        if success and env_dir_to_load:
+            dirs.input_dir = env_dir_to_load
+        return success, env_dir_to_load
 
     finally:
-        # Clean up temporary root window
         try:
-            root.quit()  # Stop the mainloop if running
-        except:
+            root.quit()
+        except Exception:
             pass
         root.destroy()
 
@@ -820,13 +851,11 @@ def main():
                 InstallerLogger.error("Failed to setup configuration directories.")
                 sys.exit(1)
         else:
-            # GUI mode: config directory handling will be done during GUI flow
-            success, input_dir, output_dir, env_dir_to_load = handle_config_directories_gui_mode(malcolm_config)
+            # GUI mode: ask with GUI dialogs (reads from dirs.input_dir, saves to dirs.output_dir)
+            success, env_dir_to_load = handle_config_directories_gui_mode(dirs, no_write=control_flow.is_dry_run())
             if not success:
                 InstallerLogger.error("Config directory setup cancelled by user.")
                 sys.exit(1)
-            dirs.input_dir = input_dir
-            dirs.output_dir = output_dir
     else:
         # TUI/DUI/Silent modes: use traditional flow
         success, env_dir_to_load = handle_config_directories_tui_mode(

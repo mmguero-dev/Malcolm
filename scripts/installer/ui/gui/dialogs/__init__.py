@@ -5,8 +5,8 @@
 
 """GUI installer dialog modules."""
 
-from .config_ingest_dialog import show_config_ingest_dialog
+from .config_ingest_dialog import show_load_settings_dialog
 
 __all__ = [
-    "show_config_ingest_dialog",
+    "show_load_settings_dialog",
 ]
