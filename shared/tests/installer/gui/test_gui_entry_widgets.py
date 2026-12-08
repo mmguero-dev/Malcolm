@@ -92,13 +92,15 @@ def test_number_entry_left_blank_puts_the_value_back(root):
 def test_number_entry_error_shows_the_validator_message(root):
     cfg = MalcolmConfig()
     entry = _widget(root, cfg, "lsWorkers")
+    # the default comes from the host (SYSTEM_INFO["suggested_ls_workers"]), so compare to what it started as
+    before = cfg.get_value("lsWorkers")
 
     _type(entry, "0")
     entry._installer_commit()
     message = entry._installer_error_label.cget("text")
     assert "Invalid value" in message
     assert "lsWorkers" not in message
-    assert cfg.get_value("lsWorkers") == 1
+    assert cfg.get_value("lsWorkers") == before
 
     _type(entry, "1.5")
     entry._installer_commit()
