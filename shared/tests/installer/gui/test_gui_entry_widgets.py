@@ -120,3 +120,18 @@ def test_dropdown_shows_nothing_picked_when_the_model_has_no_choice(root):
 
     cfg.set_value("opensearchSecondaryMode", "elasticsearch-remote")
     assert dropdown.get() == "elasticsearch-remote"
+
+
+def test_help_text_is_a_tooltip_on_every_label(root):
+    from scripts.installer.ui.gui.components.tooltip import _resolve_text
+    from scripts.installer.ui.gui.widgets.config_item_widget import create_config_item_widget
+
+    cfg = MalcolmConfig()
+    frame = customtkinter.CTkFrame(root)
+    wrong = []
+    for key, item in cfg.get_all_config_items().items():
+        container = create_config_item_widget(frame, key, item, cfg)
+        tip = _resolve_text(getattr(container._label, "_tooltip_text", ""))
+        if tip != item.question.strip():
+            wrong.append(key)
+    assert wrong == []

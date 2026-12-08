@@ -3,21 +3,37 @@
 
 # Copyright (c) 2025 Battelle Energy Alliance, LLC.  All rights reserved.
 
-"""Simple tooltip component for disabled widgets."""
+"""Hover tooltips: help text on setting labels, and the reason a widget is disabled."""
 
 import tkinter as tk
+from typing import Callable, Union
+
 import customtkinter
 
 from scripts.installer.utils.logger_utils import InstallerLogger
-from scripts.installer.ui.gui.components.styles import TOOLTIP_BG_COLOR, TOOLTIP_CORNER_RADIUS
+from scripts.installer.ui.gui.components.styles import (
+    TOOLTIP_BG_COLOR,
+    TOOLTIP_CORNER_RADIUS,
+    TOOLTIP_WRAP_LENGTH,
+)
 
 
-def add_tooltip(widget, text: str, delay: float = 0.5):
+def _resolve_text(text: Union[str, Callable[[], str]]) -> str:
+    try:
+        value = text() if callable(text) else text
+    except Exception as e:
+        InstallerLogger.debug(f"Tooltip text callback failed: {e}")
+        return ""
+    return "" if value is None else str(value).strip()
+
+
+def add_tooltip(widget, text: Union[str, Callable[[], str]], delay: float = 0.5):
     """Add a tooltip to a widget that shows on hover.
 
     Args:
         widget: The widget to add the tooltip to
-        text: The tooltip text to display
+        text: The tooltip text, or a callable returning it (read each time the tooltip opens, for
+              text that changes); nothing shows when it's empty
         delay: Delay in seconds before showing tooltip (default: 0.5)
     """
     # First, clean up any existing tooltip to prevent orphaned windows
@@ -43,6 +59,10 @@ def add_tooltip(widget, text: str, delay: float = 0.5):
             if widget._tooltip_window:
                 return
 
+            tooltip_text = _resolve_text(text)
+            if not tooltip_text:
+                return
+
             try:
                 x = widget.winfo_rootx() + 10
                 y = widget.winfo_rooty() + widget.winfo_height() + 5
@@ -53,9 +73,12 @@ def add_tooltip(widget, text: str, delay: float = 0.5):
 
                 label = customtkinter.CTkLabel(
                     widget._tooltip_window,
-                    text=text,
+                    text=tooltip_text,
                     fg_color=TOOLTIP_BG_COLOR,
                     corner_radius=TOOLTIP_CORNER_RADIUS,
+                    wraplength=TOOLTIP_WRAP_LENGTH,
+                    justify="left",
+                    anchor="w",
                     padx=8,
                     pady=4,
                 )

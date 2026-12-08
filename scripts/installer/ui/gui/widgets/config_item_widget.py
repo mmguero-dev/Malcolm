@@ -11,7 +11,6 @@ from scripts.malcolm_constants import WidgetType
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.core.profile_scope import filter_choices_for_profile
 from scripts.installer.utils.logger_utils import InstallerLogger
-from scripts.installer.ui.gui.components.styles import TEXT_COLOR_MUTED
 from scripts.installer.ui.gui.components.validation_state import (
     show_validation_error,
     clear_validation_error,
@@ -217,29 +216,14 @@ def create_config_item_widget(
         width=240
     )
     label.grid(row=0, column=0, sticky="w", padx=(0, 12), pady=2)
+    # every setting's help text is a tooltip on its label (read when shown, since some questions
+    # are computed); the input widget's own tooltip is kept for why it's disabled
+    if item.question:
+        add_tooltip(label, lambda: item.question)
+    container._label = label
 
     widget_frame = customtkinter.CTkFrame(container, fg_color="transparent")
     widget_frame.grid(row=0, column=1, sticky="ew", pady=2)
-
-    if item.widget_type == WidgetType.TEXT:
-        helper_text = item.question
-        if helper_text:
-            helper_label = customtkinter.CTkLabel(
-                container,
-                text=helper_text,
-                anchor="w",
-                text_color=TEXT_COLOR_MUTED,
-                wraplength=620,
-                justify="left",
-            )
-            helper_label.grid(
-                row=1,
-                column=0,
-                columnspan=2,
-                sticky="w",
-                padx=(0, 12),
-                pady=(0, 6),
-            )
 
     input_widget = None
     if item.widget_type == WidgetType.CHECKBOX:
