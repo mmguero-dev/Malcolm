@@ -14,10 +14,7 @@ from typing import Dict, Any, List, Optional
 
 from scripts.installer.core.malcolm_config import LoadSource, MalcolmConfig, USE_DEFAULT
 from scripts.installer.core.install_context import InstallContext
-from scripts.installer.utils.exceptions import (
-    FileOperationError,
-    ConfigValueValidationError,
-)
+from scripts.installer.utils.exceptions import FileOperationError
 from scripts.installer.configs.constants.installation_item_keys import (
     get_set_of_installation_item_keys,
     KEY_INSTALLATION_ITEM_AUTO_TWEAKS,
@@ -95,7 +92,7 @@ class SettingsFileHandler:
         settings_data = self._parse_settings_file(settings_path)
 
         if not isinstance(settings_data, dict):
-            raise ConfigValueValidationError("Settings file must contain a dictionary/object at root level")
+            raise FileOperationError(f"Settings file must contain a dictionary/object at root level: {settings_file_path}")
 
         missing_items = {"missing_configuration": [], "missing_installation": []}
 
