@@ -170,6 +170,10 @@ class WelcomeTab:
             return False
 
     def _toggle_appearance_mode(self):
-        """Toggle between light and dark appearance modes."""
+        """Toggle between light and dark appearance modes, and remember the choice for next time."""
+        from scripts.installer.ui.gui.gui_preferences import save_appearance_mode
+
         target = "light" if self._is_dark_mode() else "dark"
         customtkinter.set_appearance_mode(target)
+        if not save_appearance_mode(target):
+            InstallerLogger.debug("Could not save the GUI appearance preference")

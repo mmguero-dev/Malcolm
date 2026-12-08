@@ -428,10 +428,13 @@ def handle_config_directories_gui_mode(
     from scripts.installer.ui.gui.components.dialog import show_confirmation_dialog
     from scripts.installer.ui.gui.dialogs.config_ingest_dialog import show_load_settings_dialog
 
-    customtkinter.set_appearance_mode("system")
-    customtkinter.set_default_color_theme("blue")
-
     own_root = root is None
+    if own_root:
+        # GUIInstallerUI does this when it's created; without it, do it here
+        from scripts.installer.ui.gui.gui_preferences import saved_appearance_mode
+
+        customtkinter.set_appearance_mode(saved_appearance_mode())
+        customtkinter.set_default_color_theme("blue")
     if own_root:
         from scripts.installer.ui.gui.tk_root import new_root
 

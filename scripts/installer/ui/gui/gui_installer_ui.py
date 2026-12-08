@@ -31,7 +31,10 @@ class GUIInstallerUI(InstallerUI):
             ui_mode: The user interface mode (InteractionGUI for GUI)
         """
         super().__init__(ui_mode)
-        customtkinter.set_appearance_mode("system")
+        from scripts.installer.ui.gui.gui_preferences import saved_appearance_mode
+
+        # the user's saved light/dark choice, else follow the desktop
+        customtkinter.set_appearance_mode(saved_appearance_mode())
         customtkinter.set_default_color_theme("blue")
         self._root = None
         self._main_window: Optional["MainWindow"] = None
