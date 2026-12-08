@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""Checks on individual config item definitions that every front end relies on."""
+
+from scripts.installer.core.malcolm_config import MalcolmConfig
+from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_FILE_CARVE_HTTP_SERVE_ENCRYPT_KEY
+from scripts.malcolm_constants import WidgetType
+
+
+def test_password_widgets_are_password_items():
+    """The TUI/DUI mask by is_password and the GUI by widget type, so they have to agree."""
+    cfg = MalcolmConfig()
+    unmasked = [
+        key
+        for key, item in cfg.get_all_config_items().items()
+        if item.widget_type == WidgetType.PASSWORD and not item.is_password
+    ]
+    assert unmasked == []
+
+
+def test_preserved_file_password_is_masked_in_logs():
+    cfg = MalcolmConfig()
+    assert cfg.loggable_value(KEY_CONFIG_ITEM_FILE_CARVE_HTTP_SERVE_ENCRYPT_KEY, "hunter2") == "********"

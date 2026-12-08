@@ -69,8 +69,11 @@ class ConfigItem:
         self.is_modified = False
         self._question = question
 
-        # if the UI metadata declares a password widget we treat the field as a password
-        if not self.is_password and self.metadata.get("widget_type") == "password":
+        # a password widget (or UI metadata declaring one) makes the field a password, so the
+        # TUI/DUI prompt masks it too, not just the GUI
+        if not self.is_password and (
+            self.widget_type == WidgetType.PASSWORD or self.metadata.get("widget_type") == "password"
+        ):
             self.is_password = True
 
     def set_visible(self, visible: bool):
