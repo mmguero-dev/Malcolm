@@ -581,6 +581,30 @@ def determine_presentation_mode(parsed_args: argparse.Namespace) -> Presentation
             if sp not in sys.path:
                 sys.path.insert(0, sp)
 
+    def gui_library_problem() -> Optional[str]:
+        """Why the GUI's libraries can't be imported by this Python, or None if they can.
+
+        customtkinter can be installed and still fail to import, because it needs tkinter, which
+        comes with Python's build (Tcl/Tk), not from pip.
+        """
+        try:
+            import tkinter  # noqa: F401
+        except Exception as e:
+            return (
+                f"tkinter can't be imported by {sys.executable} ({e}). It comes with Python's build "
+                "rather than pip: install your OS's Tk package for this Python (e.g., python3-tk on "
+                "Debian/Ubuntu, python-tk@3.X with Homebrew on macOS), or rebuild this Python "
+                "(asdf/pyenv) with Tcl/Tk available."
+            )
+        try:
+            import customtkinter  # noqa: F401
+        except Exception as e:
+            return (
+                f"customtkinter can't be imported by {sys.executable} ({e}). Install it for this "
+                "Python (see scripts/installer/requirements-gui.txt)."
+            )
+        return None
+
     def check_for_gui_library(explicit=False):
         if not explicit and not check_for_gui_environment():
             return None
@@ -620,7 +644,9 @@ def determine_presentation_mode(parsed_args: argparse.Namespace) -> Presentation
         gui_mode_explicit = check_for_gui_library(explicit=True)
         if gui_mode_explicit:
             return gui_mode_explicit
-        raise RuntimeError("GUI mode was requested but customtkinter is not available")
+        raise RuntimeError(
+            f"GUI mode was requested but {gui_library_problem() or 'customtkinter is not available'}"
+        )
 
     # if nothing was explicitly requested attempt DUI, else default to TUI
     #   (the GUI is only used when --gui is given, until it's finished)
