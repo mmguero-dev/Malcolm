@@ -308,10 +308,13 @@ class MainWindow:
         # setting's tab before that tab is built
         self.key_to_tab.update(self._map_settings_to_tabs(list(self.tab_labels)))
 
-        # build the tab that's showing now; the rest build in the background or when opened
+        # start the tab that's showing: render enough to fill the window before it appears, and
+        # the rest of it first thing once it's displayed (the tab that's showing always goes first)
         first_tab = next(iter(self._pending_tabs), None)
         if first_tab:
-            self._ensure_tab_built(first_tab)
+            base_tab = self._start_tab(first_tab)
+            if base_tab is not None and base_tab.render_some(self._FIRST_TAB_SECONDS):
+                self._finish_tab(first_tab, base_tab)
 
     def _map_settings_to_tabs(self, tab_keys: list) -> dict:
         """config_key -> the menu_key of the tab it's under (Run Profile is on the Runtime tab)."""
@@ -390,6 +393,8 @@ class MainWindow:
 
     # how long each slice of background tab building may run before the window handles events
     _BUILD_SLICE_SECONDS = 0.04
+    # how much of the first tab to render before the window appears (enough to fill it)
+    _FIRST_TAB_SECONDS = 0.3
 
     def _build_tabs_step(self) -> None:
         """Render one time slice of the tab that's showing, if it's unfinished, else of the next one."""

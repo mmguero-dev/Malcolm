@@ -88,12 +88,14 @@ from scripts.installer.configs.constants.menu_item_keys import (
     KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
 )
 
+# The main menu (TUI/DUI) and the GUI's tabs, in the order people are most likely to want to
+#   change things. In the GUI, Run Profile isn't a tab: it's at the top of the Runtime tab.
 MAIN_MENU_ITEM_KEYS = [
-    KEY_CONFIG_ITEM_MALCOLM_PROFILE,  # Profile selection appears first
-    KEY_MENU_ITEM_RUNTIME_SETTINGS,
-    KEY_MENU_ITEM_NETWORK,
+    KEY_CONFIG_ITEM_MALCOLM_PROFILE,  # Profile selection appears first (TUI/DUI)
     KEY_MENU_ITEM_ANALYSIS,
-    KEY_MENU_ITEM_STORAGE,
     KEY_MENU_ITEM_ENRICHMENT,
+    KEY_MENU_ITEM_NETWORK,
+    KEY_MENU_ITEM_STORAGE,
+    KEY_MENU_ITEM_RUNTIME_SETTINGS,
     KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,  # Hidden unless SYSTEM_INFO["malcolm_iso_install"]
 ]

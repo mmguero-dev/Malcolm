@@ -54,7 +54,8 @@ def _window(root, cfg):
 
 
 def _profile_dropdown(window):
-    return window.tabs[KEY_MENU_ITEM_RUNTIME_SETTINGS].widget_map[KEY_CONFIG_ITEM_MALCOLM_PROFILE]._input_widget
+    # Runtime is the last tab, so it isn't built until it's needed
+    return window._ensure_tab_built(KEY_MENU_ITEM_RUNTIME_SETTINGS).widget_map[KEY_CONFIG_ITEM_MALCOLM_PROFILE]._input_widget
 
 
 def test_run_profile_is_on_the_runtime_tab(root):
@@ -89,7 +90,7 @@ def test_declining_the_switch_changes_nothing(root, dialogs):
 def test_confirming_the_switch_rebuilds_and_reports_changes(root, dialogs):
     cfg = MalcolmConfig()
     window = _window(root, cfg)
-    old_runtime_tab = window.tabs[KEY_MENU_ITEM_RUNTIME_SETTINGS]
+    old_runtime_tab = window._ensure_tab_built(KEY_MENU_ITEM_RUNTIME_SETTINGS)
     dialogs["confirm"] = True
 
     _profile_dropdown(window)._installer_select(PROFILE_HEDGEHOG)
