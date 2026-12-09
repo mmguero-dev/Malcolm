@@ -1752,13 +1752,6 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
         )
     ),
-    KEY_CONFIG_ITEM_IMAGE_ARCH: DependencySpec(
-        visibility=VisibilityRule(
-            depends_on=None,
-            condition=True,
-            ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
-        )
-    ),
     # Malcolm Profile (top-level, no menu parent - appears before menu groups)
     KEY_CONFIG_ITEM_MALCOLM_PROFILE: DependencySpec(
         visibility=VisibilityRule(
