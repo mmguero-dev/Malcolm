@@ -338,10 +338,12 @@ class GUIInstallerUI(InstallerUI):
         config_dir: str,
         install_context: "InstallContext",
         is_dry_run: bool = False,
-    ) -> bool:
+    ) -> "SummaryChoice":
         """Swap the main window into summary phase and wait for the user."""
+        from scripts.installer.configs.constants.enums import SummaryChoice
+
         if self._main_window is None:
-            return False
+            return SummaryChoice.CANCEL
         self._main_window.load_summary_phase(malcolm_config, config_dir, install_context, is_dry_run)
         self._root.mainloop()
-        return bool(self._main_window.result)
+        return SummaryChoice.from_result(self._main_window.result)

@@ -671,6 +671,9 @@ def YesOrNo(
                 questionStr = f"\n{question} (y{'' if yesLabel == 'Yes' else ' (' + yesLabel + ')'} / N{'' if noLabel == 'No' else ' (' + noLabel + ')'}): "
         else:
             questionStr = f"\n{question} (Y{'' if yesLabel == 'Yes' else ' (' + yesLabel + ')'} / N{'' if noLabel == 'No' else ' (' + noLabel + ')'}): "
+        if extraLabel is not None:
+            # "b" (back) answers with the extra choice (see str2boolorextra), so offer it
+            questionStr = f"{questionStr[:-3]} / b ({extraLabel})): "
 
         while True:
             reply = str(input(questionStr)).lower().strip()

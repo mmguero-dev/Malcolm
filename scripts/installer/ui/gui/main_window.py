@@ -26,6 +26,7 @@ from scripts.installer.configs.constants.configuration_item_keys import KEY_CONF
 from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_RUNTIME_SETTINGS
 from scripts.installer.ui.gui.model_binding import widget_alive
 from scripts.installer.ui.gui.value_format import format_entry_text
+from scripts.installer.configs.constants.enums import BACK_TO_SETTINGS_LABEL, SummaryChoice
 from scripts.installer.ui.gui.window_placement import place_window
 
 if TYPE_CHECKING:
@@ -540,6 +541,17 @@ class MainWindow:
         save_button.pack(side="right", padx=(10, 0))
         self._save_button = save_button
 
+        # only on the review screen (see _set_back_visible): back to the settings, changes kept
+        self._back_button = customtkinter.CTkButton(
+            button_frame,
+            text=BACK_TO_SETTINGS_LABEL,
+            command=self._on_back_to_settings,
+            width=160,
+            fg_color=self.accent_colors["primary"],
+            hover_color=self.accent_colors["hover"],
+            text_color=self.accent_colors["text"],
+        )
+
         self._search_entry = customtkinter.CTkEntry(
             button_frame,
             placeholder_text="Search settings and sections (Ctrl+F)",
@@ -928,6 +940,32 @@ class MainWindow:
             self.result = False
             self._shutdown()
 
+    def _discard_tab_view(self) -> None:
+        """Take the current tab view off the window and destroy it.
+
+        It's unpacked first, so it can't stay on screen even if destroy() fails partway. tkinter
+        destroys a widget's children one at a time through their Python destroy() methods, so
+        one CustomTkinter widget raising stops it there, leaving the rest of the tree (and the
+        view itself) alive; that's what left the review screen showing above the settings after
+        Back to Settings, with the error swallowed. If it fails, the whole Tk widget tree is
+        destroyed with one Tk command instead.
+        """
+        old = getattr(self, "tab_view", None)
+        if old is None:
+            return
+        try:
+            old.pack_forget()
+        except Exception:
+            pass
+        try:
+            old.destroy()
+        except Exception as e:
+            InstallerLogger.debug(f"CTkTabview.destroy() failed ({e!r}); destroying its Tk widgets directly")
+            try:
+                old.tk.call("destroy", old._w)
+            except Exception:
+                pass
+
     def _rebuild_tab_view(self) -> None:
         """Destroy and recreate the CTkTabview to guarantee a clean slate."""
         try:
@@ -938,10 +976,7 @@ class MainWindow:
                     pass
         except Exception:
             pass
-        try:
-            self.tab_view.destroy()
-        except Exception:
-            pass
+        self._discard_tab_view()
         self.tabs.clear()
         self.tab_labels.clear()
         self.key_to_tab.clear()
@@ -972,6 +1007,24 @@ class MainWindow:
             if self._search_panel is not None:
                 self._search_panel.hide()
 
+    def _set_back_visible(self, visible: bool) -> None:
+        """Show or hide the review screen's Back to Settings button (just left of Save)."""
+        button = getattr(self, "_back_button", None)
+        if button is None:
+            return
+        try:
+            if visible:
+                button.pack(side="right", padx=(10, 0), after=self._save_button)
+            else:
+                button.pack_forget()
+        except Exception:
+            pass
+
+    def _on_back_to_settings(self) -> None:
+        """Leave the review screen for the configuration settings, keeping every change."""
+        self.result = SummaryChoice.BACK
+        self._shutdown()
+
     def _set_save_text(self, text: str) -> None:
         if getattr(self, "_save_button", None) is not None:
             try:
@@ -989,6 +1042,7 @@ class MainWindow:
         self._create_tabs()
         self._schedule_background_tab_build()
         self._set_search_visible(True)
+        self._set_back_visible(False)
         self._set_save_text("Save & Continue")
 
     def load_install_phase(self, install_context: "InstallContext") -> None:
@@ -998,6 +1052,7 @@ class MainWindow:
         self.result = False
         self._rebuild_tab_view()
         self._set_search_visible(False)
+        self._set_back_visible(False)
         self._set_save_text("Continue")
         tab_frame = self.tab_view.add("Installation Options")
         self.tab_labels["__install__"] = "Installation Options"
@@ -1048,6 +1103,7 @@ class MainWindow:
         self.result = False
         self._rebuild_tab_view()
         self._set_search_visible(False)
+        self._set_back_visible(True)
         if is_dry_run:
             save_text = "Close"
         elif install_context.config_only:

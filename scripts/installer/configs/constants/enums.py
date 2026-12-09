@@ -16,6 +16,24 @@ class InstallerResult(Enum):
     SKIPPED = auto()
 
 
+# the user's answer on the final configuration summary
+class SummaryChoice(Enum):
+    PROCEED = "proceed"  # save (and install)
+    BACK = "back"  # return to the configuration settings, keeping every change
+    CANCEL = "cancel"  # discard the changes and stop
+
+    @classmethod
+    def from_result(cls, result) -> "SummaryChoice":
+        """A SummaryChoice from a UI's answer (a SummaryChoice, or True/False from older code)."""
+        if isinstance(result, cls):
+            return result
+        return cls.PROCEED if result else cls.CANCEL
+
+
+# label for the summary's "go back" choice, the same in every UI
+BACK_TO_SETTINGS_LABEL = "Back to Settings"
+
+
 # top-level control flow for the installer
 class ControlFlow(Enum):
     """High-level control over what the installer should do.

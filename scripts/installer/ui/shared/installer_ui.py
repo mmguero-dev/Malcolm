@@ -119,7 +119,7 @@ class InstallerUI(ABC):
         config_dir: str,
         install_context: "InstallContext",
         is_dry_run: bool = False,
-    ) -> bool:
+    ) -> "SummaryChoice":
         """Show final configuration summary and get user confirmation to proceed.
 
         This method presents the user with a comprehensive summary of their
@@ -133,7 +133,8 @@ class InstallerUI(ABC):
             is_dry_run: When True, display summary as a dry-run and adjust prompt wording.
 
         Returns:
-            True if user confirms to proceed with installation, False otherwise
+            SummaryChoice.PROCEED to save (and install), SummaryChoice.BACK to return to the
+            configuration settings with every change kept, or SummaryChoice.CANCEL to stop
         """
         pass
 

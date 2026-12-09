@@ -70,7 +70,7 @@ from scripts.installer.args.presentation_args import add_presentation_args
 
 from scripts.installer.configs.constants.installation_item_keys import *
 from scripts.installer.configs.constants.configuration_item_keys import *
-from scripts.installer.configs.constants.enums import InstallerResult, ControlFlow
+from scripts.installer.configs.constants.enums import InstallerResult, ControlFlow, SummaryChoice
 from scripts.installer.configs.constants.constants import MAIN_MENU_ITEM_KEYS
 
 from scripts.installer.core.malcolm_config import LoadSource, MalcolmConfig
@@ -488,6 +488,43 @@ def handle_config_directories_gui_mode(
             except Exception:
                 pass
             root.destroy()
+
+
+def run_interactive_configuration(ui_impl, malcolm_config, install_context, debug_mode: bool) -> bool:
+    """Run the configuration menu until the required settings are filled in.
+
+    Returns False (after logging why) if the user cancelled.
+    """
+    while True:
+        config_success = ui_impl.run_configuration_menu(
+            malcolm_config,
+            install_context,
+            main_menu_keys=MAIN_MENU_ITEM_KEYS,
+            debug_mode=debug_mode,
+        )
+        if not config_success:
+            InstallerLogger.end("INSTALLER", InstallerResult.SKIPPED, "Configuration cancelled by user.")  # fmt: skip
+            return False
+
+        # Minimal dependency-aware validation before proceeding
+        issues = validate_required(malcolm_config)
+        if not issues:
+            return True
+
+        # Provide a single dialog combining the summary and the prompt
+        summary = format_validation_summary(issues)
+        combined_message = (
+            f"{summary}\n\nReturn to configuration to fix these now?"
+            if summary
+            else "Missing required settings. Return to configuration to fix these now?"
+        )
+        if not ui_impl.ask_yes_no(combined_message, default=True, force_interaction=True):
+            InstallerLogger.end(
+                "INSTALLER",
+                InstallerResult.SKIPPED,
+                "Missing required settings; installation cancelled by user.",
+            )
+            return False
 
 
 def handle_config_export(parsed_args, malcolm_config, install_context):
@@ -910,73 +947,68 @@ def main():
                     InstallerLogger.debug(f"  {item_key}: using default")
 
     # Configuration gathering user input (conditional on presentation mode)
-    config_success = True
     if presentation_mode in [PresentationMode.MODE_TUI, PresentationMode.MODE_DUI, PresentationMode.MODE_GUI]:
-        # Interactive mode: Run configuration menu
-        config_success = ui_impl.run_configuration_menu(
-            malcolm_config,
-            install_context,
-            main_menu_keys=MAIN_MENU_ITEM_KEYS,
-            debug_mode=parsed_args.debug,
-        )
-
-        if not config_success:
-            InstallerLogger.end("INSTALLER", InstallerResult.SKIPPED, "Configuration cancelled by user.")  # fmt: skip
-            return
-
-        # Minimal dependency-aware validation loop before proceeding
+        # Interactive: settings -> required-settings check -> installation options -> summary. "Back
+        #   to Settings" on the summary returns to the settings with every change kept, then goes
+        #   through the rest again (installation options keep their answers).
         while True:
-            issues = validate_required(malcolm_config)
-            if not issues:
-                break
+            if not run_interactive_configuration(ui_impl, malcolm_config, install_context, parsed_args.debug):
+                return
 
-            # Provide a single dialog combining the summary and the prompt
-            summary = format_validation_summary(issues)
-            combined_message = (
-                f"{summary}\n\nReturn to configuration to fix these now?"
-                if summary
-                else "Missing required settings. Return to configuration to fix these now?"
-            )
-            fix_now = ui_impl.ask_yes_no(combined_message, default=True, force_interaction=True)
-            if not fix_now:
+            if not install_context.config_only:
+                # attach runtime source so InstallContext can compute visibility without UI logic
+                try:
+                    install_context.attach_runtime_source(malcolm_config)
+                except Exception:
+                    pass
+                # attach platform probes for docker/compose availability
+                try:
+                    install_context.attach_platform_probe(platform_installer)
+                except Exception:
+                    pass
+                install_context = ui_impl.gather_install_options(platform_installer, malcolm_config, install_context)
+
+            if install_context is None:
+                InstallerLogger.info("Installation cancelled by user.") # fmt: skip
+                return
+
+            # Surface unsupported local host memory before exporting or saving settings.
+            show_host_memory_warning(malcolm_config, ui_impl, presentation_mode)
+
+            # Export configuration to malcolm config file if requested (no writes to env yet)
+            if parsed_args.exportMalcolmConfigFile is not None:
+                exported_config_file = handle_config_export(parsed_args, malcolm_config, install_context)
+
+            # Final summary and confirmation
+            try:
+                choice = SummaryChoice.from_result(
+                    ui_impl.show_final_configuration_summary(
+                        malcolm_config,
+                        dirs.output_dir,
+                        install_context,
+                        is_dry_run=control_flow.is_dry_run(),
+                    )
+                )
+            except Exception as e:
+                InstallerLogger.error(f"Failed to render final configuration summary: {e}")
+                choice = SummaryChoice.CANCEL
+
+            if choice == SummaryChoice.BACK:
+                InstallerLogger.info("Returning to the configuration settings.")
+                continue
+
+            # clear terminal after closing the confirmation to present a clean post-UI view
+            ClearScreen()
+
+            if choice != SummaryChoice.PROCEED:
                 InstallerLogger.end(
                     "INSTALLER",
                     InstallerResult.SKIPPED,
-                    "Missing required settings; installation cancelled by user.",
+                    "Installation cancelled by user at confirmation.",
                 )
                 return
+            break
 
-            # Re-run the configuration menu; allow user to adjust values
-            config_success = ui_impl.run_configuration_menu(
-                malcolm_config,
-                install_context,
-                main_menu_keys=MAIN_MENU_ITEM_KEYS,
-                debug_mode=parsed_args.debug,
-            )
-            if not config_success:
-                InstallerLogger.end(
-                    "INSTALLER",
-                    InstallerResult.SKIPPED,
-                    "Configuration cancelled by user.",
-                )
-                return
-
-        if not install_context.config_only:
-            # attach runtime source so InstallContext can compute visibility without UI logic
-            try:
-                install_context.attach_runtime_source(malcolm_config)
-            except Exception:
-                pass
-            # attach platform probes for docker/compose availability
-            try:
-                install_context.attach_platform_probe(platform_installer)
-            except Exception:
-                pass
-            install_context = ui_impl.gather_install_options(platform_installer, malcolm_config, install_context)
-
-        if install_context is None:
-            InstallerLogger.info("Installation cancelled by user.") # fmt: skip
-            return
     else:
         # Silent/non-interactive: enforce validation before proceeding
         issues = validate_required(malcolm_config)
@@ -985,35 +1017,12 @@ def main():
             InstallerLogger.error(summary)
             sys.exit(2)
 
-    # Surface unsupported local host memory before exporting or saving settings.
-    show_host_memory_warning(malcolm_config, ui_impl, presentation_mode)
+        # Surface unsupported local host memory before exporting or saving settings.
+        show_host_memory_warning(malcolm_config, ui_impl, presentation_mode)
 
-    # Export configuration to malcolm config file if requested (no writes to env yet)
-    if parsed_args.exportMalcolmConfigFile is not None:
-        exported_config_file = handle_config_export(parsed_args, malcolm_config, install_context)
-
-    # Final summary and confirmation (interactive modes only)
-    if presentation_mode in [PresentationMode.MODE_TUI, PresentationMode.MODE_DUI, PresentationMode.MODE_GUI]:
-        try:
-            proceed = ui_impl.show_final_configuration_summary(
-                malcolm_config,
-                dirs.output_dir,
-                install_context,
-                is_dry_run=control_flow.is_dry_run(),
-            )
-        except Exception as e:
-            InstallerLogger.error(f"Failed to render final configuration summary: {e}")
-            proceed = False
-        # clear terminal after closing the confirmation to present a clean post-UI view
-        ClearScreen()
-
-        if not proceed:
-            InstallerLogger.end(
-                "INSTALLER",
-                InstallerResult.SKIPPED,
-                "Installation cancelled by user at confirmation.",
-            )
-            return
+        # Export configuration to malcolm config file if requested (no writes to env yet)
+        if parsed_args.exportMalcolmConfigFile is not None:
+            exported_config_file = handle_config_export(parsed_args, malcolm_config, install_context)
 
     # Generate configuration files after configuration steps complete
     InstallerLogger.info(
