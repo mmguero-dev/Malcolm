@@ -563,6 +563,55 @@ def handle_config_export(parsed_args, malcolm_config, install_context):
     return result
 
 
+def gui_library_problem() -> Optional[str]:
+    """What keeps this Python from running the GUI, or None if nothing does.
+
+    Checks everything the GUI imports up front (tkinter, customtkinter, Pillow and its ImageTk),
+    so --gui fails at startup with one message naming everything that's missing, rather than
+    partway through with an ImportError. tkinter comes with Python's build (Tcl/Tk), not pip.
+    """
+    import importlib
+    import importlib.util
+
+    problems = []
+    try:
+        import tkinter  # noqa: F401
+    except Exception as e:
+        problems.append(
+            f"tkinter can't be imported ({e}); it comes with Python's build rather than pip: install "
+            "your OS's Tk package for this Python (e.g., python3-tk on Debian/Ubuntu, python-tk@3.X "
+            "with Homebrew on macOS), or rebuild this Python (asdf/pyenv) with Tcl/Tk available."
+        )
+
+    def installed(module_name: str) -> bool:
+        try:
+            return importlib.util.find_spec(module_name) is not None
+        except Exception:
+            return False
+
+    missing = [package for module, package in (("customtkinter", "customtkinter"), ("PIL", "Pillow")) if not installed(module)]
+    if missing:
+        requirements = os.path.join(SCRIPT_PATH, "installer", "requirements-gui.txt")
+        problems.append(
+            f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not installed for this Python; "
+            f"install the GUI requirements with: {sys.executable} -m pip install -r {requirements}"
+        )
+    elif not installed("PIL.ImageTk"):
+        problems.append("Pillow's ImageTk module is missing (on Debian/Ubuntu, install python3-pil.imagetk).")
+
+    if not problems:
+        # everything's there; make sure it actually imports
+        try:
+            for module_name in ("customtkinter", "PIL.Image", "PIL.ImageTk"):
+                importlib.import_module(module_name)
+        except Exception as e:
+            problems.append(f"the GUI libraries failed to import ({e}).")
+
+    if not problems:
+        return None
+    return f"{sys.executable} can't run the GUI: " + " ".join(problems)
+
+
 def determine_presentation_mode(parsed_args: argparse.Namespace) -> PresentationMode:
     """Determine which interface mode to use based on args and environment."""
 
@@ -581,36 +630,12 @@ def determine_presentation_mode(parsed_args: argparse.Namespace) -> Presentation
             if sp not in sys.path:
                 sys.path.insert(0, sp)
 
-    def gui_library_problem() -> Optional[str]:
-        """Why the GUI's libraries can't be imported by this Python, or None if they can.
-
-        customtkinter can be installed and still fail to import, because it needs tkinter, which
-        comes with Python's build (Tcl/Tk), not from pip.
-        """
-        try:
-            import tkinter  # noqa: F401
-        except Exception as e:
-            return (
-                f"tkinter can't be imported by {sys.executable} ({e}). It comes with Python's build "
-                "rather than pip: install your OS's Tk package for this Python (e.g., python3-tk on "
-                "Debian/Ubuntu, python-tk@3.X with Homebrew on macOS), or rebuild this Python "
-                "(asdf/pyenv) with Tcl/Tk available."
-            )
-        try:
-            import customtkinter  # noqa: F401
-        except Exception as e:
-            return (
-                f"customtkinter can't be imported by {sys.executable} ({e}). Install it for this "
-                "Python (see scripts/installer/requirements-gui.txt)."
-            )
-        return None
-
     def check_for_gui_library(explicit=False):
         if not explicit and not check_for_gui_environment():
             return None
         if explicit:
             _ensure_venv_site_packages()
-        if not DoDynamicImport("customtkinter", "customtkinter"):
+        if gui_library_problem():
             return None
         return PresentationMode.MODE_GUI
 
@@ -645,7 +670,7 @@ def determine_presentation_mode(parsed_args: argparse.Namespace) -> Presentation
         if gui_mode_explicit:
             return gui_mode_explicit
         raise RuntimeError(
-            f"GUI mode was requested but {gui_library_problem() or 'customtkinter is not available'}"
+            f"GUI mode was requested, but {gui_library_problem() or 'its libraries are not available'}"
         )
 
     # if nothing was explicitly requested attempt DUI, else default to TUI
