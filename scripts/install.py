@@ -661,6 +661,16 @@ def _ensure_venv_site_packages():
             sys.path.insert(0, sp)
 
 
+def terminal_splash_wanted(parsed_args: argparse.Namespace, presentation_mode: PresentationMode, on_terminal: bool) -> bool:
+    """Whether to show the terminal splash: only for the TUI/DUI, on a terminal, unless skipped."""
+    return (
+        on_terminal
+        and not parsed_args.skipSplash
+        and not parsed_args.non_interactive
+        and presentation_mode in (PresentationMode.MODE_TUI, PresentationMode.MODE_DUI)
+    )
+
+
 def determine_presentation_mode(parsed_args: argparse.Namespace) -> PresentationMode:
     """Determine which interface mode to use based on args and environment.
 
@@ -754,34 +764,6 @@ def main():
         InstallerLogger.error(f"Failed to check if running as root: {e}")
         sys.exit(1)
 
-    # Optional splash screen (interactive only)
-    try:
-        if (
-            not parsed_args.skipSplash
-            and not parsed_args.non_interactive
-            and sys.stdin.isatty()
-            and sys.stdout.isatty()
-        ):
-            # peek at PROFILE in process.env directly — config isn't loaded yet
-            # and python-dotenv hasn't been imported
-            splash_profile = PROFILE_MALCOLM
-            process_env_file = os.path.join(get_default_config_dir(), "process.env")
-            if os.path.isfile(process_env_file):
-                with open(process_env_file) as f:
-                    for line in f:
-                        if line.startswith(f"{PROFILE_KEY}="):
-                            splash_profile_tmp = line.split("=", 1)[1].strip()
-                            splash_profile = (
-                                splash_profile_tmp
-                                if splash_profile_tmp in (PROFILE_MALCOLM, PROFILE_HEDGEHOG)
-                                else PROFILE_MALCOLM
-                            )
-                            break
-            splash_screen(profile=splash_profile)
-    except Exception:
-        # Splash is non-critical; ignore failures
-        pass
-
     # determine control flow (dry-run, config-only, or full install)
     control_flow = None
     if parsed_args.dryRun:
@@ -819,6 +801,29 @@ def main():
     except Exception as e:
         InstallerLogger.error(f"Failed to determine interface mode: {e}") # fmt: skip
         sys.exit(1)
+
+    # Optional terminal splash screen (the terminal UIs only; the GUI has its own window)
+    try:
+        if terminal_splash_wanted(parsed_args, presentation_mode, sys.stdin.isatty() and sys.stdout.isatty()):
+            # peek at PROFILE in process.env directly — config isn't loaded yet
+            # and python-dotenv hasn't been imported
+            splash_profile = PROFILE_MALCOLM
+            process_env_file = os.path.join(get_default_config_dir(), "process.env")
+            if os.path.isfile(process_env_file):
+                with open(process_env_file) as f:
+                    for line in f:
+                        if line.startswith(f"{PROFILE_KEY}="):
+                            splash_profile_tmp = line.split("=", 1)[1].strip()
+                            splash_profile = (
+                                splash_profile_tmp
+                                if splash_profile_tmp in (PROFILE_MALCOLM, PROFILE_HEDGEHOG)
+                                else PROFILE_MALCOLM
+                            )
+                            break
+            splash_screen(profile=splash_profile)
+    except Exception:
+        # Splash is non-critical; ignore failures
+        pass
 
     InstallerLogger.debug(f"Arguments: {sys.argv[1:]}")
     InstallerLogger.debug(f"Arguments: {parsed_args}")
