@@ -612,71 +612,95 @@ def gui_library_problem() -> Optional[str]:
     return f"{sys.executable} can't run the GUI: " + " ".join(problems)
 
 
+def gui_display_problem(open_display: bool = True) -> Optional[str]:
+    """Why the GUI has no display to use here, or None if it has one.
+
+    Without open_display, only the environment is checked (cheap); with it, the display is also
+    opened with tkinter, so call it that way only after gui_library_problem() comes back clean.
+    """
+    if not sys.platform.startswith(("win", "darwin")):
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return "no display (DISPLAY or WAYLAND_DISPLAY) is set"
+    elif sys.platform == "darwin" and os.environ.get("SSH_CONNECTION") and not os.environ.get("DISPLAY"):
+        # don't let Tk try to reach the window server from an SSH session
+        return "this is an SSH session with no display"
+    if not open_display:
+        return None
+    try:
+        import tkinter
+
+        probe = tkinter.Tk()
+        probe.withdraw()
+        probe.destroy()
+    except Exception as e:
+        return f"the display can't be opened ({e})"
+    return None
+
+
+def python_dialog_available() -> bool:
+    """Whether the DUI can run: python-dialog imports and the dialog program works."""
+    if not DoDynamicImport("dialog", "pythondialog"):
+        return False
+    try:
+        from scripts.malcolm_common import DialogInit, MainDialog
+
+        DialogInit()
+        return MainDialog is not None
+    except Exception:
+        return False
+
+
+def _ensure_venv_site_packages():
+    """Add the local .venv site-packages to sys.path (it isn't on the path under sudo)."""
+    import glob
+
+    repo_root = os.path.realpath(os.path.join(SCRIPT_PATH, ".."))
+    pattern = os.path.join(repo_root, ".venv", "lib", "python*", "site-packages")
+    for sp in glob.glob(pattern):
+        if sp not in sys.path:
+            sys.path.insert(0, sp)
+
+
 def determine_presentation_mode(parsed_args: argparse.Namespace) -> PresentationMode:
-    """Determine which interface mode to use based on args and environment."""
+    """Determine which interface mode to use based on args and environment.
 
-    def check_for_gui_environment() -> bool:
-        if sys.platform.startswith("linux"):
-            return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-        return True
-
-    def _ensure_venv_site_packages():
-        """Add the local .venv site-packages to sys.path if running under sudo."""
-        import glob
-
-        repo_root = os.path.realpath(os.path.join(SCRIPT_PATH, ".."))
-        pattern = os.path.join(repo_root, ".venv", "lib", "python*", "site-packages")
-        for sp in glob.glob(pattern):
-            if sp not in sys.path:
-                sys.path.insert(0, sp)
-
-    def check_for_gui_library(explicit=False):
-        if not explicit and not check_for_gui_environment():
-            return None
-        if explicit:
-            _ensure_venv_site_packages()
-        if gui_library_problem():
-            return None
-        return PresentationMode.MODE_GUI
-
-    def check_for_python_dialog():
-        if not DoDynamicImport("dialog", "pythondialog"):
-            return None
-        try:
-            # Verify the dialog binary is usable by initializing MainDialog
-            from scripts.malcolm_common import DialogInit, MainDialog
-
-            DialogInit()
-            if MainDialog is None:
-                return None
-
-            return PresentationMode.MODE_DUI
-        except Exception:
-            return None  # DUI library not available
-
+    An explicit --non-interactive, --tui, --dui or --gui wins (and --dui/--gui fail if they can't
+    run). Otherwise: the GUI if its libraries are installed and there's a display, else the DUI
+    if python-dialog and the dialog program are available, else the TUI.
+    """
     # Check for explicit mode selection first
     if parsed_args.non_interactive:
         return PresentationMode.MODE_SILENT
     if parsed_args.tui:
         return PresentationMode.MODE_TUI
-    dui_mode = check_for_python_dialog()
     if parsed_args.dui:
-        if dui_mode:
-            return dui_mode
+        if python_dialog_available():
+            return PresentationMode.MODE_DUI
         raise RuntimeError("DUI mode was requested but python-dialog is not available")
-    if parsed_args.gui:
-        # User explicitly asked for GUI - skip DISPLAY check, just try to import
-        gui_mode_explicit = check_for_gui_library(explicit=True)
-        if gui_mode_explicit:
-            return gui_mode_explicit
-        raise RuntimeError(
-            f"GUI mode was requested, but {gui_library_problem() or 'its libraries are not available'}"
-        )
 
-    # if nothing was explicitly requested attempt DUI, else default to TUI
-    #   (the GUI is only used when --gui is given, until it's finished)
-    if dui_mode:
-        return dui_mode
+    _ensure_venv_site_packages()
+    if parsed_args.gui:
+        # asked for explicitly: only the libraries are checked; Tk reports any display problem
+        problem = gui_library_problem()
+        if not problem:
+            return PresentationMode.MODE_GUI
+        raise RuntimeError(f"GUI mode was requested, but {problem}")
+
+    # nothing requested: the GUI, then the DUI, then the TUI. The cheap display check goes first,
+    #   so a headless server doesn't import the GUI libraries just to skip them.
+    problem = gui_display_problem(open_display=False) or gui_library_problem() or gui_display_problem()
+    if not problem:
+        return PresentationMode.MODE_GUI
+    import importlib.util
+
+    if importlib.util.find_spec("customtkinter") is not None:
+        # the GUI is installed, so say why it isn't being used
+        InstallerLogger.info(f"Not using the GUI: {problem}")
+    else:
+        InstallerLogger.debug(f"Not using the GUI: {problem}")
+
+    if python_dialog_available():
+        return PresentationMode.MODE_DUI
 
     return PresentationMode.MODE_TUI
 
