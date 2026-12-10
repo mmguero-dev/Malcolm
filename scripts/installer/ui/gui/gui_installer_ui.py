@@ -409,7 +409,7 @@ class GUIInstallerUI(InstallerUI):
         log_lines = queue.Queue()
 
         def on_log(label, message):
-            log_lines.put(f"({label}) {message}")
+            log_lines.put((label, message))
 
         outcome = {}
 

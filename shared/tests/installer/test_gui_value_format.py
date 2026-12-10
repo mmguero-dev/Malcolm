@@ -164,3 +164,18 @@ def test_every_installation_option_dropdown_shows_its_value():
             for display, value in pairs:
                 context.set_value(key, value)
                 assert display_for_value(pairs, context.get_value(key)) == display, (platform, key, value)
+
+
+def test_progress_status_shows_the_latest_progress_message():
+    from scripts.installer.ui.gui.value_format import progress_status_text
+
+    labels = ("info", "START", "SUCCESS", "SKIP")
+    entries = [
+        ("info", "To start Malcolm run:"),
+        ("WARNING", "Reboot this system before starting Malcolm. This installation:\n  - installed Docker"),
+    ]
+    # warnings stay in the log; the status keeps the last progress message
+    assert progress_status_text(entries, labels) == "To start Malcolm run:"
+    assert progress_status_text([("info", "\n  line two of a message\nthree")], labels) == "line two of a message"
+    assert progress_status_text([("ERROR", "boom")], labels) is None
+    assert progress_status_text([("info", "x" * 200)], labels).endswith("…")

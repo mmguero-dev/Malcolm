@@ -103,3 +103,15 @@ def validation_message(error: Exception) -> str:
     if isinstance(error, ConfigValueValidationError):
         return getattr(error, "message", "") or "Invalid value"
     return str(error) or error.__class__.__name__
+
+
+def progress_status_text(entries, status_labels, max_length: int = 110) -> Optional[str]:
+    """The progress screen's status line: the latest entry with one of status_labels, first
+    non-blank line of its message, shortened to max_length; None if there's none."""
+    for label, message in reversed(list(entries)):
+        if label not in status_labels:
+            continue
+        first = next((line.strip() for line in str(message).splitlines() if line.strip()), "")
+        if first:
+            return first if len(first) <= max_length else first[: max_length - 1] + "…"
+    return None

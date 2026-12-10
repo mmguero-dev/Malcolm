@@ -25,7 +25,7 @@ from scripts.installer.ui.gui.components.search_panel import SearchPanel
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_RUNTIME_SETTINGS
 from scripts.installer.ui.gui.model_binding import widget_alive
-from scripts.installer.ui.gui.value_format import format_entry_text
+from scripts.installer.ui.gui.value_format import format_entry_text, progress_status_text
 from scripts.installer.configs.constants.enums import BACK_TO_SETTINGS_LABEL, SummaryChoice
 from scripts.installer.ui.gui.window_placement import place_window, present_dialog
 
@@ -1172,17 +1172,23 @@ class MainWindow:
         # closing the window mid-installation would leave it half done
         self.root.protocol("WM_DELETE_WINDOW", lambda: None)
 
-    def progress_append(self, lines) -> None:
-        """Add log lines to the progress log (and show the latest as the status)."""
-        if not lines or not widget_alive(getattr(self, "_progress_log", None)):
+    # log labels whose messages make a good one-line status (warnings and errors stay in the log,
+    #   and anything the user must read is also shown as a dialog)
+    _STATUS_LABELS = ("info", "START", "SUCCESS", "SKIP")
+
+    def progress_append(self, entries) -> None:
+        """Add (label, message) log entries to the progress log, and show the latest progress
+        message (an info/START/SUCCESS/SKIP entry, first line only) as the status."""
+        if not entries or not widget_alive(getattr(self, "_progress_log", None)):
             return
         self._progress_log.configure(state="normal")
-        for line in lines:
-            self._progress_log.insert("end", f"{line}\n")
+        for label, message in entries:
+            self._progress_log.insert("end", f"({label}) {message}\n")
         self._progress_log.see("end")
         self._progress_log.configure(state="disabled")
-        latest = str(lines[-1])
-        self._progress_status.configure(text=latest if len(latest) <= 110 else latest[:107] + "…")
+        status = progress_status_text(entries, self._STATUS_LABELS)
+        if status:
+            self._progress_status.configure(text=status)
 
     def progress_elapsed(self, seconds: float) -> None:
         if widget_alive(getattr(self, "_progress_elapsed", None)):
