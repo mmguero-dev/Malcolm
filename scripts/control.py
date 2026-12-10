@@ -19,11 +19,9 @@ import os
 from pathlib import Path
 import platform
 import re
-import secrets
 import shutil
 import signal
 import stat
-import string
 import tarfile
 import tempfile
 import time
@@ -97,14 +95,12 @@ from malcolm_utils import (
     bool_to_str,
     deep_get,
     EscapeAnsi,
-    EscapeForCurl,
     flatten,
     get_iterable,
     get_primary_ip,
     get_verbosity_env_var_count,
     LoadStrIfJson,
     log_level_is_debug,
-    openssl_self_signed_keygen,
     ParseCurlFile,
     pushd,
     RemoveEmptyFolders,
@@ -117,7 +113,34 @@ from malcolm_utils import (
     which,
 )
 
-from base64 import b64encode
+from scripts.malcolm_auth import (
+    AuthPaths,
+    ComposeContext,
+    clear_curlrc,
+    existing_internal_secrets,
+    find_tx_rx_script,
+    generate_forwarder_certs,
+    generate_internal_secrets,
+    generate_local_opensearch_credentials,
+    generate_transfer_client_certs,
+    generate_web_certs,
+    keystore_op,
+    PASSWORD_MAX_LEN,
+    PASSWORD_MIN_LEN,
+    prepare_standalone_hedgehog,
+    remove_received_client_certs,
+    set_admin_credentials,
+    store_email_sender_credentials,
+    USERNAME_MAX_LEN,
+    USERNAME_MIN_LEN,
+    valid_admin_password,
+    valid_admin_username,
+    valid_netbox_token,
+    valid_opensearch_username,
+    write_curlrc,
+    write_ldap_conf_template,
+)
+
 from collections import defaultdict, namedtuple
 from subprocess import PIPE, STDOUT, DEVNULL, Popen, TimeoutExpired
 from urllib.parse import urlparse
@@ -153,11 +176,6 @@ shuttingDown = [False]
 yamlImported = None
 dotenvImported = None
 MaxAskForValueCount = 100
-UsernameRegex = re.compile(r'^[a-zA-Z][a-zA-Z0-9_\-.]+$')
-UsernameMinLen = 4
-UsernameMaxLen = 32
-PasswordMinLen = 8
-PasswordMaxLen = 128
 TrueOrFalseNoQuote = lambda x: 'true' if x else 'false'
 
 ###################################################################################################
@@ -540,191 +558,24 @@ def malcolm_iso_services_op(start):
 
 
 ###################################################################################################
-# perform a service-keystore operation in a container
-#
-# service - the service in the docker-compose YML file
-# keystore_args - arguments to pass to the service-keystore binary in the container
-# run_process_kwargs - keyword arguments to pass to run_process
-#
-# returns True (success) or False (failure)
-#
-def keystore_op(service, dropPriv=False, *keystore_args, **run_process_kwargs):
+# what malcolm_auth.keystore_op needs to know about this deployment
+def composeContext():
     global args
     global dockerBin
     global dockerComposeBin
     global dockerComposeYaml
 
-    err = -1
-    results = []
-
-    # the opensearch containers all follow the same naming pattern for these executables
-    keystoreBinProc = f"/usr/share/{service}/bin/{service}-keystore"
-    uidGidDict = GetUidGidFromEnv(args.configDir)
-
-    # if we're using docker-uid-gid-setup.sh to drop privileges as we spin up a container
-    dockerUidGuidSetup = "/usr/local/bin/docker-uid-gid-setup.sh"
-
-    # compose use local temporary path
-    osEnv = os.environ.copy()
-    if not args.noTmpDirOverride:
-        osEnv['TMPDIR'] = MalcolmTmpPath
-
-    # open up the docker-compose file and "grep" for the line where the keystore file
-    # is bind-mounted into the service container (once and only once). the bind
-    # mount needs to exist in the YML file and the local directory containing the
-    # keystore file needs to exist (although the file itself might not yet).
-    # also get PUID and PGID variables from the docker-compose file.
-    localKeystore = None
-    localKeystoreDir = None
-    localKeystorePreExists = False
-    composeFileKeystore = f"/usr/share/{service}/config/persist/{service}.keystore"
-    volumeKeystore = f"/usr/share/{service}/config/{service}.keystore"
-    volumeKeystoreDir = os.path.dirname(volumeKeystore)
-
-    try:
-        localKeystore = LocalPathForContainerBindMount(
-            service,
-            dockerComposeYaml,
-            composeFileKeystore,
-            GetMalcolmPath(),
-        )
-        if localKeystore:
-            localKeystore = os.path.realpath(localKeystore)
-            localKeystoreDir = os.path.dirname(localKeystore)
-
-        if (localKeystore is not None) and os.path.isdir(localKeystoreDir):
-            localKeystorePreExists = os.path.isfile(localKeystore)
-
-            dockerCmd = None
-
-            # determine if Malcolm is running; if so, we'll use docker-compose exec; otherwise, we'll use docker run
-            err, out = run_process(
-                [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps', '-q', service],
-                env=osEnv,
-                stderr=False,
-                debug=log_level_is_debug(args.verbose),
-            )
-            out[:] = [x for x in out if x]
-            if (err == 0) and (len(out) > 0):
-                # Malcolm is running, we can use an existing container
-
-                # assemble the service-keystore command
-                dockerCmd = [
-                    dockerComposeBin,
-                    '--profile',
-                    args.composeProfile,
-                    '-f',
-                    args.composeFile,
-                    'exec',
-                    # if using stdin, indicate the container is "interactive", else noop (duplicate --rm)
-                    '-T' if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else '',
-                    # execute as UID:GID in docker-compose.yml file
-                    '-u',
-                    f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
-                    # the work directory in the container is the directory to contain the keystore file
-                    '-w',
-                    volumeKeystoreDir,
-                    # the service name
-                    service,
-                    # the executable filespec
-                    keystoreBinProc,
-                ]
-
-            else:
-                # Malcolm isn't running, do 'docker run' to spin up a temporary container to run the command
-
-                # "grep" the docker image out of the service's image: value from the docker-compose YML file
-                serviceImage = None
-                composeFileLines = list()
-                with open(args.composeFile, 'r') as f:
-                    composeFileLines = [x for x in f.readlines() if f'image: ghcr.io/idaholab/malcolm/{service}' in x]
-                if (len(composeFileLines) > 0) and (len(composeFileLines[0]) > 0):
-                    imageLineValues = composeFileLines[0].split()
-                    if len(imageLineValues) > 1:
-                        serviceImage = imageLineValues[1]
-
-                if serviceImage is not None:
-                    # assemble the service-keystore command
-                    dockerCmd = [
-                        dockerBin,
-                        'run',
-                        # remove the container when complete
-                        '--rm',
-                        # if using podman, use --userns keep-id
-                        ['--userns', 'keep-id'] if dockerBin.startswith('podman') else '',
-                        # if using stdin, indicate the container is "interactive", else noop
-                        '-i' if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else '',
-                        # if     dropPriv, dockerUidGuidSetup will take care of dropping privileges for the correct UID/GID
-                        # if NOT dropPriv, enter with the keystore executable directly
-                        '--entrypoint',
-                        dockerUidGuidSetup if dropPriv else keystoreBinProc,
-                        '--env',
-                        f'PUID={uidGidDict["PUID"]}',
-                        '--env',
-                        f'DEFAULT_UID={uidGidDict["PUID"]}',
-                        '--env',
-                        f'PGID={uidGidDict["PGID"]}',
-                        '--env',
-                        f'DEFAULT_GID={uidGidDict["PGID"]}',
-                        '--env',
-                        f'PUSER_CHOWN={volumeKeystoreDir}',
-                        # rw bind mount the local directory to contain the keystore file to the container directory
-                        '-v',
-                        f'{localKeystoreDir}:{volumeKeystoreDir}:rw',
-                        # the work directory in the container is the directory to contain the keystore file
-                        '-w',
-                        volumeKeystoreDir,
-                        # if     dropPriv, execute as root, as docker-uid-gid-setup.sh will drop privileges for us
-                        # if NOT dropPriv, execute as UID:GID in docker-compose.yml file
-                        '-u',
-                        'root' if dropPriv else f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
-                        # the service image name grepped from the YML file
-                        serviceImage,
-                    ]
-
-                    if dropPriv:
-                        # the keystore executable filespec (as we used dockerUidGuidSetup as the entrypoint)
-                        dockerCmd.append(keystoreBinProc)
-
-                else:
-                    raise Exception(f'Unable to identify docker image for {service} in {args.composeFile}')
-
-            if dockerCmd is not None:
-                # append whatever other arguments to pass to the executable filespec
-                if keystore_args:
-                    dockerCmd.extend(list(keystore_args))
-
-                dockerCmd[:] = [x for x in dockerCmd if x]
-
-                # execute the command, passing through run_process_kwargs to run_process as expanded keyword arguments
-                err, results = run_process(
-                    dockerCmd, env=osEnv, debug=log_level_is_debug(args.verbose), **run_process_kwargs
-                )
-                if (err != 0) or (not os.path.isfile(localKeystore)):
-                    raise Exception(f'Error processing command {service} keystore: {results}')
-
-            else:
-                raise Exception(f'Unable formulate keystore command for {service} in {args.composeFile}')
-
-        else:
-            raise Exception(f'Unable to identify a unique keystore file bind mount for {service} in {args.composeFile}')
-
-    except Exception as e:
-        if err == 0:
-            err = -1
-
-        if (
-            list(keystore_args)
-            and (len(list(keystore_args)) > 0)
-            and (list(keystore_args)[0].lower() in ('create', 'remove'))
-            and localKeystorePreExists
-        ):
-            # don't be so whiny if the "create" failed just because it already existed or a 'remove' failed on a nonexistent item
-            logging.info(e)
-        else:
-            logging.warning(e)
-
-    return (err == 0), results
+    return ComposeContext(
+        malcolm_path=GetMalcolmPath(),
+        config_dir=args.configDir,
+        compose_file=args.composeFile,
+        compose_profile=args.composeProfile,
+        compose_bin=dockerComposeBin,
+        docker_bin=dockerBin,
+        compose_yaml=dockerComposeYaml,
+        tmp_dir=None if args.noTmpDirOverride else MalcolmTmpPath,
+        debug=log_level_is_debug(args.verbose),
+    )
 
 
 ###################################################################################################
@@ -1244,7 +1095,7 @@ def start():
         if (args.composeProfile == PROFILE_MALCOLM) and (
             not os.path.isfile(os.path.join(GetMalcolmPath(), os.path.join('opensearch', 'opensearch.keystore')))
         ):
-            keystore_op('opensearch', True, 'create')
+            keystore_op(composeContext(), 'opensearch', True, 'create')
 
         # make sure permissions are set correctly for the worker processes
         for authFile in [
@@ -1432,63 +1283,16 @@ def start():
 
 
 ###################################################################################################
-def prepareStandaloneHedgehog(configDir, filebeatPath, malcolmPath=None):
-    """Create the startup placeholders for a Hedgehog configured without forwarding.
-
-    A standalone sensor doesn't use any of these; they only satisfy startup checks. Existing
-    certificates and OpenSearch credentials are left as they are.
-    """
-    configPath = Path(configDir)
-    certPath = Path(filebeatPath)
-    certPath.mkdir(parents=True, exist_ok=True)
-    for filename in ('ca.crt', 'client.crt', 'client.key'):
-        path = certPath / filename
-        try:
-            path.touch(mode=0o600, exist_ok=False)
-        except FileExistsError:
-            if not path.is_file():
-                raise
-
-    # startup requires a username and password in .opensearch.primary.curlrc
-    curlrcPath = Path(malcolmPath if malcolmPath else GetMalcolmPath()) / '.opensearch.primary.curlrc'
-    if not ParseCurlFile(str(curlrcPath))['user']:
-        with open(curlrcPath, 'w') as f:
-            f.write(f'user: "standalone:{EscapeForCurl(secrets.token_urlsafe(24))}"\n')
-            f.write('insecure\n')
-        os.chmod(curlrcPath, stat.S_IRUSR | stat.S_IWUSR)
-
-    if not UpdateEnvFiles(
-        [
-            EnvValue(True, str(configPath / 'filebeat.env'), 'FILEBEAT_MAIN_LOGS', 'false'),
-            EnvValue(True, str(configPath / 'opensearch.env'), 'OPENSEARCH_URL', ''),
-        ]
-    ):
-        raise RuntimeError('Unable to update standalone Hedgehog configuration')
-
-
-###################################################################################################
 def authSetup():
     global args
     global opensslBin
     global dotenvImported
 
-    # for beats/logstash self-signed certificates
-    logstashPath = os.path.join(GetMalcolmPath(), os.path.join('logstash', 'certs'))
-    filebeatPath = os.path.join(GetMalcolmPath(), os.path.join('filebeat', 'certs'))
+    authPaths = AuthPaths(malcolm_path=GetMalcolmPath(), config_dir=args.configDir)
+    keygenTmpDir = MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None
+    keygenDebug = log_level_is_debug(args.verbose)
 
-    txRxScript = None
-    if (pyPlatform != PLATFORM_WINDOWS) and which("croc"):
-        txRxScript = 'tx-rx-secure.sh' if which('tx-rx-secure.sh') else None
-        if not txRxScript:
-            txRxScript = os.path.join(GetMalcolmPath(), os.path.join('scripts', 'tx-rx-secure.sh'))
-            txRxScript = (
-                txRxScript
-                if (txRxScript and os.path.isfile(txRxScript))
-                else os.path.join(GetMalcolmPath(), os.path.join('shared', os.path.join('bin', 'tx-rx-secure.sh')))
-            )
-            txRxScript = txRxScript if (txRxScript and os.path.isfile(txRxScript)) else '/usr/local/bin/tx-rx-secure.sh'
-            txRxScript = txRxScript if (txRxScript and os.path.isfile(txRxScript)) else '/usr/bin/tx-rx-secure.sh'
-            txRxScript = txRxScript if (txRxScript and os.path.isfile(txRxScript)) else None
+    txRxScript = find_tx_rx_script(GetMalcolmPath(), platform_name=pyPlatform)
 
     if args.authStandaloneHedgehog and (args.composeProfile != PROFILE_HEDGEHOG):
         logging.warning(f'--auth-standalone-hedgehog ignored for run profile "{args.composeProfile}"')
@@ -1551,11 +1355,9 @@ def authSetup():
                 not args.cmdAuthSetupNonInteractive
                 or (
                     args.authGenWebCerts
-                    or not os.path.isfile(
-                        os.path.join(GetMalcolmPath(), os.path.join('nginx', os.path.join('certs', 'key.pem')))
-                    )
+                    or not os.path.isfile(os.path.join(authPaths.nginx_certs_dir, 'key.pem'))
                 ),
-                [os.path.join(GetMalcolmPath(), os.path.join('nginx', os.path.join('certs', 'key.pem')))],
+                [os.path.join(authPaths.nginx_certs_dir, 'key.pem')],
             ),
             (
                 'fwcerts' if (args.composeProfile == PROFILE_MALCOLM) else None,
@@ -1564,12 +1366,12 @@ def authSetup():
                 not args.cmdAuthSetupNonInteractive
                 or (
                     args.authGenFwCerts
-                    or not os.path.isfile(os.path.join(logstashPath, 'server.key'))
-                    or not os.path.isfile(os.path.join(filebeatPath, 'client.key'))
+                    or not os.path.isfile(os.path.join(authPaths.logstash_certs_dir, 'server.key'))
+                    or not os.path.isfile(os.path.join(authPaths.filebeat_certs_dir, 'client.key'))
                 ),
                 [
-                    os.path.join(logstashPath, 'server.key'),
-                    os.path.join(filebeatPath, 'client.key'),
+                    os.path.join(authPaths.logstash_certs_dir, 'server.key'),
+                    os.path.join(authPaths.filebeat_certs_dir, 'client.key'),
                 ],
             ),
             (
@@ -1624,7 +1426,7 @@ def authSetup():
                 "(Re)generate internal passwords for local primary OpenSearch instance",
                 False,
                 (not args.cmdAuthSetupNonInteractive) or args.authGenOpensearchCreds,
-                [os.path.join(GetMalcolmPath(), '.opensearch.primary.curlrc')],
+                [authPaths.opensearch_curlrc('primary')],
             ),
             (
                 'email' if (args.composeProfile == PROFILE_MALCOLM) else None,
@@ -1798,7 +1600,7 @@ def authSetup():
                             defaultBehavior=defaultBehavior,
                         )
 
-                        ldapConfFile = os.path.join(GetMalcolmPath(), os.path.join('nginx', 'nginx_ldap.conf'))
+                        ldapConfFile = authPaths.ldap_conf
                         if (
                             (not os.path.isfile(ldapConfFile))
                             or (os.path.getsize(ldapConfFile) == 0)
@@ -1824,39 +1626,7 @@ def authSetup():
                                 ldapServerType = ldapServerTypeDefault
 
                             # stub out default LDAP stuff (they'll have to edit it by hand later)
-                            ldapProto = 'ldap://' if ldapStartTLS else 'ldaps://'
-                            ldapHost = "ds.example.com"
-                            ldapPort = 3268 if ldapStartTLS else 3269
-                            if ldapServerType == "openldap":
-                                ldapUri = 'DC=example,DC=com?uid?sub?(objectClass=posixAccount)'
-                                ldapGroupAttr = "memberUid"
-                                ldapGroupAttrIsDN = "off"
-                            else:
-                                ldapUri = 'DC=example,DC=com?sAMAccountName?sub?(objectClass=person)'
-                                ldapGroupAttr = "member"
-                                ldapGroupAttrIsDN = "on"
-                            with open(ldapConfFile, 'w') as f:
-                                f.write('# This is a sample configuration for the ldap_server section of nginx.conf.\n')
-                                f.write(
-                                    '# Yours will vary depending on how your Active Directory/LDAP server is configured.\n'
-                                )
-                                f.write(
-                                    '# See https://github.com/kvspb/nginx-auth-ldap#available-config-parameters for options.\n\n'
-                                )
-                                f.write('ldap_server ad_server {\n')
-                                f.write(f'  url "{ldapProto}{ldapHost}:{ldapPort}/{ldapUri}";\n\n')
-                                f.write('  binddn "bind_dn";\n')
-                                f.write('  binddn_passwd "bind_dn_password";\n\n')
-                                f.write(f'  group_attribute {ldapGroupAttr};\n')
-                                f.write(f'  group_attribute_is_dn {ldapGroupAttrIsDN};\n')
-                                f.write('  require group "CN=malcolm,OU=groups,DC=example,DC=com";\n')
-                                f.write('  require valid_user;\n')
-                                f.write('  satisfy all;\n')
-                                f.write('}\n\n')
-                                f.write('auth_ldap_cache_enabled on;\n')
-                                f.write('auth_ldap_cache_expiration_time 10000;\n')
-                                f.write('auth_ldap_cache_size 1000;\n')
-                            os.chmod(ldapConfFile, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                            write_ldap_conf_template(ldapConfFile, ldapServerType, ldapStartTLS)
 
                     # write env files
                     with pushd(args.configDir):
@@ -1887,29 +1657,27 @@ def authSetup():
 
                 elif authItem[0] == 'admin':
                     # prompt username and password
-                    usernamePrevious = None
                     password = None
                     passwordConfirm = None
-                    passwordEncrypted = ''
 
                     loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid administrator username')
                     while loopBreaker.increment():
                         username = AskForString(
-                            f"Administrator username (between {UsernameMinLen} and {UsernameMaxLen} characters; alphanumeric, _, -, and . allowed)",
+                            f"Administrator username (between {USERNAME_MIN_LEN} and {USERNAME_MAX_LEN} characters; alphanumeric, _, -, and . allowed)",
                             default=args.authUserName,
                             defaultBehavior=defaultBehavior,
                         )
-                        if UsernameRegex.match(username) and (UsernameMinLen <= len(username) <= UsernameMaxLen):
+                        if valid_admin_username(username):
                             break
 
                     loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid password')
                     while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
                         password = AskForPassword(
-                            f"{username} password  (between {PasswordMinLen} and {PasswordMaxLen} characters): ",
+                            f"{username} password  (between {PASSWORD_MIN_LEN} and {PASSWORD_MAX_LEN} characters): ",
                             default='',
                             defaultBehavior=defaultBehavior,
                         )
-                        if PasswordMinLen <= len(password) <= PasswordMaxLen:
+                        if valid_admin_password(password):
                             passwordConfirm = AskForPassword(
                                 f"{username} password (again): ",
                                 default='',
@@ -1919,81 +1687,16 @@ def authSetup():
                                 break
                             logging.error("Passwords do not match")
 
-                    # get previous admin username to remove from htpasswd file if it's changed
-                    authEnvFile = os.path.join(args.configDir, 'auth.env')
-                    prevAuthInfo = defaultdict(str)
-                    if os.path.isfile(authEnvFile):
-                        prevAuthInfo.update(dotenvImported.dotenv_values(authEnvFile))
-                        if prevAuthInfo['MALCOLM_USERNAME']:
-                            usernamePrevious = prevAuthInfo['MALCOLM_USERNAME']
-
-                    # get openssl hash of password
+                    # write auth.env (used by htadmin and file-upload containers) and htpasswd (used by nginx)
                     if args.cmdAuthSetupNonInteractive:
-                        passwordEncrypted = args.authPasswordOpenssl
+                        set_admin_credentials(
+                            authPaths,
+                            username,
+                            password_hash=args.authPasswordOpenssl,
+                            htpasswd_hash=args.authPasswordHtpasswd,
+                        )
                     else:
-                        err, out = run_process(
-                            [opensslBin, 'passwd', '-6', '-stdin'],
-                            stdin=password,
-                            stderr=False,
-                            debug=log_level_is_debug(args.verbose),
-                        )
-                        if (err == 0) and (len(out) > 0) and (len(out[0]) > 0):
-                            passwordEncrypted = out[0]
-                        else:
-                            raise Exception('Unable to generate password hash with openssl')
-
-                    # write auth.env (used by htadmin and file-upload containers)
-                    UpdateEnvFiles(
-                        [
-                            EnvValue(
-                                True,
-                                authEnvFile,
-                                'MALCOLM_USERNAME',
-                                username,
-                            ),
-                            EnvValue(
-                                True,
-                                authEnvFile,
-                                'MALCOLM_PASSWORD',
-                                b64encode(passwordEncrypted.encode()).decode("ascii"),
-                            ),
-                        ],
-                        stat.S_IRUSR | stat.S_IWUSR,
-                    )
-
-                    # create or update the htpasswd file
-                    htpasswdFile = os.path.join(GetMalcolmPath(), os.path.join('nginx', 'htpasswd'))
-                    if not args.cmdAuthSetupNonInteractive:
-                        htpasswdCmd = ['htpasswd', '-i', '-B', htpasswdFile, username]
-                        if not os.path.isfile(htpasswdFile):
-                            htpasswdCmd.insert(1, '-c')
-                        err, out = run_process(
-                            htpasswdCmd, stdin=password, stderr=True, debug=log_level_is_debug(args.verbose)
-                        )
-                        if err != 0:
-                            raise Exception(f'Unable to generate htpasswd file: {out}')
-
-                    if (
-                        (usernamePrevious is not None) and (usernamePrevious != username)
-                    ) or args.cmdAuthSetupNonInteractive:
-                        htpasswdLines = list()
-                        if os.path.isfile(htpasswdFile):
-                            with open(htpasswdFile, 'r') as f:
-                                htpasswdLines = f.readlines()
-                        with open(htpasswdFile, 'w') as f:
-                            if args.cmdAuthSetupNonInteractive and username and args.authPasswordHtpasswd:
-                                f.write(f'{username}:{args.authPasswordHtpasswd}')
-                            for line in htpasswdLines:
-                                # if the administrator username has changed, remove the previous administrator username from htpasswd
-                                if (
-                                    (usernamePrevious is not None)
-                                    and (usernamePrevious != username)
-                                    and (not line.startswith(f"{usernamePrevious}:"))
-                                ):
-                                    f.write(line)
-
-                    # touch the metadata file
-                    touch(os.path.join(GetMalcolmPath(), os.path.join('htadmin', 'metadata')))
+                        set_admin_credentials(authPaths, username, password=password)
 
                     if nginxAuthMode in ['basic', 'true']:
                         DisplayMessage(
@@ -2008,66 +1711,15 @@ def authSetup():
 
                 # generate HTTPS self-signed certificates
                 elif authItem[0] == 'webcerts':
-                    with pushd(os.path.join(GetMalcolmPath(), os.path.join('nginx', 'certs'))):
-                        # remove previous files
-                        for oldfile in glob.glob("*.pem"):
-                            try:
-                                os.remove(oldfile)
-                            except Exception:
-                                pass
-
-                        # generate dhparam/key/cert -------------------------------
-                        file_renames = {'server.key': 'key.pem', 'server.crt': 'cert.pem'}
-                        for file in openssl_self_signed_keygen(
-                            openssl=opensslBin,
-                            dhparam_prefix='dhparam',
-                            ca_prefix=None,
-                            server_prefix='server',
-                            temp_dir=MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None,
-                            debug=log_level_is_debug(args.verbose),
-                        ):
-                            filename = os.path.basename(file)
-                            if filename in file_renames:
-                                shutil.move(file, file_renames[filename])
+                    generate_web_certs(authPaths, openssl=opensslBin, temp_dir=keygenTmpDir, debug=keygenDebug)
 
                 elif authItem[0] == 'fwcerts':
-                    for cpath in (logstashPath, filebeatPath):
-                        # ensure dest directories exist
-                        try:
-                            os.makedirs(cpath)
-                        except OSError as exc:
-                            if (exc.errno == errno.EEXIST) and os.path.isdir(cpath):
-                                pass
-                            else:
-                                raise
-                        # make clean to clean previous files
-                        for oldfile in glob.glob(os.path.join(cpath, "*")):
-                            try:
-                                os.remove(oldfile)
-                            except Exception:
-                                pass
-
-                    with pushd(logstashPath):
-                        # -----------------------------------------------
-                        # generate new ca/server/client certificates/keys
-                        ssl_files = openssl_self_signed_keygen(
-                            openssl=opensslBin,
-                            ca_prefix='ca',
-                            server_prefix='server',
-                            client_prefix='client',
-                            clients=1,
-                            temp_dir=MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None,
-                            debug=log_level_is_debug(args.verbose),
-                        )
-                        for filename in [x for x in ssl_files if os.path.basename(x).startswith('client')]:
-                            shutil.move(filename, os.path.join(filebeatPath, os.path.basename(filename)))
-                        shutil.copyfile(os.path.join(logstashPath, 'ca.crt'), os.path.join(filebeatPath, 'ca.crt'))
-                        # -----------------------------------------------
+                    generate_forwarder_certs(authPaths, openssl=opensslBin, temp_dir=keygenTmpDir, debug=keygenDebug)
 
                 # create and populate connection parameters file for remote OpenSearch instance(s)
                 elif authItem[0] == 'remoteos':
                     for instance in ['primary', 'secondary'][: 2 if args.composeProfile == PROFILE_MALCOLM else 1]:
-                        openSearchCredFileName = os.path.join(GetMalcolmPath(), f'.opensearch.{instance}.curlrc')
+                        openSearchCredFileName = authPaths.opensearch_curlrc(instance)
                         if (args.composeProfile != PROFILE_MALCOLM) or YesOrNo(
                             f'Store username/password for {instance} remote OpenSearch/Elasticsearch instance?',
                             default=False,
@@ -2090,7 +1742,7 @@ def authSetup():
                                         default=prevCurlContents['user'],
                                         defaultBehavior=defaultBehavior,
                                     )
-                                    if (len(esUsername) > 0) and (':' not in esUsername):
+                                    if valid_opensearch_username(esUsername):
                                         break
                                     logging.error("Username is blank (or contains a colon, which is not allowed)")
 
@@ -2167,31 +1819,14 @@ def authSetup():
                                     ):
                                         break
 
-                            with open(openSearchCredFileName, 'w') as f:
-                                f.write(f'user: "{EscapeForCurl(esUsername)}:{EscapeForCurl(esPassword)}"\n')
-                                if not esSslVerify:
-                                    f.write('insecure\n')
+                            write_curlrc(openSearchCredFileName, esUsername, esPassword, ssl_verify=esSslVerify)
 
                         else:
-                            try:
-                                os.remove(openSearchCredFileName)
-                            except Exception:
-                                pass
-                        touch(openSearchCredFileName)
-                        os.chmod(openSearchCredFileName, stat.S_IRUSR | stat.S_IWUSR)
+                            clear_curlrc(openSearchCredFileName)
 
                 # OpenSearch internal service account credentials
                 elif authItem[0] == 'localos':
-                    esUsername = 'malcolm_internal'
-                    esPassword = str(
-                        ''.join(secrets.choice(string.ascii_letters + string.digits + '_') for i in range(36)),
-                    )
-                    openSearchCredFileName = os.path.join(GetMalcolmPath(), f'.opensearch.primary.curlrc')
-                    with open(openSearchCredFileName, 'w') as f:
-                        f.write(f'user: "{EscapeForCurl(esUsername)}:{EscapeForCurl(esPassword)}"\n')
-                        f.write('insecure\n')
-                    touch(openSearchCredFileName)
-                    os.chmod(openSearchCredFileName, stat.S_IRUSR | stat.S_IWUSR)
+                    generate_local_opensearch_credentials(authPaths)
 
                 # OpenSearch authenticate sender account credentials
                 # https://opensearch.org/docs/latest/monitoring-plugins/alerting/monitors/#authenticate-sender-account
@@ -2222,22 +1857,11 @@ def authSetup():
                             break
                         logging.error("Passwords do not match")
 
-                    # create OpenSearch keystore file, don't complain if it already exists, and set the keystore items
-                    usernameKey = f'plugins.alerting.destination.email.{emailSender}.username'
-                    passwordKey = f'plugins.alerting.destination.email.{emailSender}.password'
-
-                    keystore_op('opensearch', True, 'create', stdin='N')
-                    keystore_op('opensearch', True, 'remove', usernameKey)
-                    keystore_op('opensearch', True, 'add', usernameKey, '--stdin', stdin=emailUsername)
-                    keystore_op('opensearch', True, 'remove', passwordKey)
-                    keystore_op('opensearch', True, 'add', passwordKey, '--stdin', stdin=emailPassword)
-                    success, results = keystore_op('opensearch', True, 'list')
-                    results = [
-                        x
-                        for x in results
-                        if x and (not x.upper().startswith('WARNING')) and (not x.upper().startswith('KEYSTORE'))
-                    ]
-                    if success and (usernameKey in results) and (passwordKey in results):
+                    # store the account in the OpenSearch keystore (created if it doesn't exist yet)
+                    success, results = store_email_sender_credentials(
+                        composeContext(), emailSender, emailUsername, emailPassword
+                    )
+                    if success:
                         logging.info(f"Email alert sender account variables stored: {', '.join(results)}")
                     else:
                         logging.error("Failed to store email alert sender account variables:\n")
@@ -2524,113 +2148,21 @@ def authSetup():
                             )
 
                 elif authItem[0] in ['netbox', 'postgres', 'keycloakdb']:
-                    with pushd(args.configDir):
+                    # Check for the presence of existing passwords prior to setting new NetBox/PostgreSQL passwords.
+                    #   see cisagov/Malcolm#565 (NetBox fails to start due to invalid internal password
+                    #   if NetBox passwords have been changed).
+                    if (not existing_internal_secrets(authPaths, authItem[0])) or YesOrNo(
+                        f'Internal passwords for {authItem[0]} already exist. Overwriting them will break access to a populated {authItem[0]} database. Are you sure?',
+                        default=args.cmdAuthSetupNonInteractive,
+                        defaultBehavior=defaultBehavior,
+                    ):
+                        generate_internal_secrets(authPaths, authItem[0])
 
-                        # Check for the presence of existing passwords prior to setting new NetBox/PostgreSQL passwords.
-                        #   see cisagov/Malcolm#565 (NetBox fails to start due to invalid internal password
-                        #   if NetBox passwords have been changed).
-                        preExistingPasswordFound = False
-                        if authItem[0] == 'netbox':
-                            preExistingPasswords = {
-                                'postgres.env': (
-                                    'POSTGRES_NETBOX_PASSWORD',
-                                    'DB_PASSWORD',
-                                ),
-                                'netbox-secret.env': (
-                                    'SECRET_KEY',
-                                    'SUPERUSER_PASSWORD',
-                                    'SUPERUSER_API_TOKEN',
-                                ),
-                            }
-                        elif authItem[0] == 'keycloakdb':
-                            preExistingPasswords = {
-                                'postgres.env': ('POSTGRES_KEYCLOAK_PASSWORD',),
-                            }
-                        else:
-                            preExistingPasswords = {
-                                'postgres.env': ('POSTGRES_PASSWORD',),
-                            }
-
-                        for envFile, keys in preExistingPasswords.items():
-                            envValues = defaultdict(None)
-                            if os.path.isfile(envFile):
-                                envValues.update(dotenvImported.dotenv_values(envFile))
-                            for key in keys:
-                                if keyVal := envValues.get(key, None):
-                                    if all(c in "xX" for c in keyVal) or (
-                                        (authItem[0] == 'netbox')
-                                        and (key == 'SUPERUSER_PASSWORD')
-                                        and (keyVal == 'admin')
-                                    ):
-                                        # all good, no password has been set yet
-                                        pass
-                                    else:
-                                        # preexisting password was found, need to warn the user
-                                        preExistingPasswordFound = True
-
-                        if (not preExistingPasswordFound) or YesOrNo(
-                            f'Internal passwords for {authItem[0]} already exist. Overwriting them will break access to a populated {authItem[0]} database. Are you sure?',
-                            default=args.cmdAuthSetupNonInteractive,
+                    else:
+                        DisplayMessage(
+                            f'Internal passwords for {authItem[0]} were left unmodified.',
                             defaultBehavior=defaultBehavior,
-                        ):
-                            pwAlphabet = string.ascii_letters + string.digits + '_'
-                            apiKeyAlphabet = string.ascii_letters + string.digits + '%@<=>?~^_-'
-                            if authItem[0] == 'netbox':
-                                envFiles = [
-                                    EnvValue(
-                                        True,
-                                        'postgres.env',
-                                        'POSTGRES_NETBOX_PASSWORD',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(24)),
-                                    ),
-                                    EnvValue(
-                                        True,
-                                        'netbox-secret.env',
-                                        'SECRET_KEY',
-                                        ''.join(secrets.choice(apiKeyAlphabet) for i in range(50)),
-                                    ),
-                                    EnvValue(
-                                        True,
-                                        'netbox-secret.env',
-                                        'SUPERUSER_PASSWORD',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(24)),
-                                    ),
-                                    EnvValue(
-                                        True,
-                                        'netbox-secret.env',
-                                        'SUPERUSER_API_TOKEN',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(40)),
-                                    ),
-                                ]
-                            elif authItem[0] == 'keycloakdb':
-                                envFiles = [
-                                    EnvValue(
-                                        True,
-                                        'postgres.env',
-                                        'POSTGRES_KEYCLOAK_PASSWORD',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(24)),
-                                    ),
-                                ]
-                            else:
-                                envFiles = [
-                                    EnvValue(
-                                        True,
-                                        'postgres.env',
-                                        'POSTGRES_PASSWORD',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(24)),
-                                    ),
-                                ]
-
-                            UpdateEnvFiles(
-                                envFiles,
-                                stat.S_IRUSR | stat.S_IWUSR,
-                            )
-
-                        else:
-                            DisplayMessage(
-                                f'Internal passwords for {authItem[0]} were left unmodified.',
-                                defaultBehavior=defaultBehavior,
-                            )
+                        )
 
                 elif (authItem[0] == 'netbox-remote-token') and (netboxMode == 'remote'):
                     # prompt Token
@@ -2648,7 +2180,7 @@ def authSetup():
                             default=args.authNetBoxRemoteToken or prevNetboxToken,
                             defaultBehavior=defaultBehavior,
                         ).lower()
-                        if (len(netboxToken) == 40) and all(c in string.hexdigits for c in netboxToken):
+                        if valid_netbox_token(netboxToken):
                             break
                         logging.error("Invalid NetBox API token")
 
@@ -2666,20 +2198,7 @@ def authSetup():
                         )
 
                 elif authItem[0] == 'valkey':
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    True,
-                                    'valkey.env',
-                                    'VALKEY_PASSWORD',
-                                    ''.join(
-                                        secrets.choice(string.ascii_letters + string.digits + '_') for i in range(24)
-                                    ),
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR,
-                        )
+                    generate_internal_secrets(authPaths, 'valkey')
 
                 elif authItem[0] == 'arkime':
                     # prompt password
@@ -2752,7 +2271,7 @@ def authSetup():
                         )
 
                 elif authItem[0] == 'standalone':
-                    prepareStandaloneHedgehog(args.configDir, filebeatPath)
+                    prepare_standalone_hedgehog(authPaths)
                     DisplayMessage(
                         f'Log forwarding is now disabled. To forward logs again later, set FILEBEAT_MAIN_LOGS to true in {os.path.join(args.configDir, "filebeat.env")}; nothing else will change it back.',
                         defaultBehavior=defaultBehavior,
@@ -2767,33 +2286,13 @@ def authSetup():
                         # generate new client key/crt and send it
                         with tempfile.TemporaryDirectory(dir=MalcolmTmpPath) as tmpCertDir:
                             with pushd(tmpCertDir):
-                                client_files = openssl_self_signed_keygen(
+                                clientCaCrt, clientCrt, clientKey = generate_transfer_client_certs(
+                                    authPaths,
+                                    tmpCertDir,
                                     openssl=opensslBin,
-                                    outdir=tmpCertDir,
-                                    existing_ca_key=os.path.join(logstashPath, 'ca.key'),
-                                    existing_ca_crt=os.path.join(logstashPath, 'ca.crt'),
-                                    ca_prefix=None,
-                                    server_prefix=None,
-                                    client_prefix='client',
-                                    clients=1,
-                                    temp_dir=MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None,
-                                    debug=log_level_is_debug(args.verbose),
+                                    temp_dir=keygenTmpDir,
+                                    debug=keygenDebug,
                                 )
-                                clientKey, clientCrt, clientCaCrt = (
-                                    os.path.join(tmpCertDir, 'client.key'),
-                                    os.path.join(tmpCertDir, 'client.crt'),
-                                    os.path.join(tmpCertDir, 'ca.crt'),
-                                )
-                                shutil.copyfile(os.path.join(logstashPath, 'ca.crt'), clientCaCrt)
-                                if (
-                                    (not clientKey)
-                                    or (not clientCrt)
-                                    or (not clientCaCrt)
-                                    or (not os.path.isfile(clientKey))
-                                    or (not os.path.isfile(clientCrt))
-                                    or (not os.path.isfile(clientCaCrt))
-                                ):
-                                    raise Exception(f'Unable to generate client key/crt')
 
                                 with Popen(
                                     [txRxScript, '-t', clientCaCrt, clientCrt, clientKey],
@@ -2843,14 +2342,10 @@ def authSetup():
                                 break
 
                         if tx_ip and rx_token:
-                            for oldFile in ('ca.crt', 'client.crt', 'client.key'):
-                                try:
-                                    os.unlink(os.path.join(filebeatPath, oldFile))
-                                except Exception:
-                                    pass
+                            remove_received_client_certs(authPaths)
 
                             with Popen(
-                                [txRxScript, '-s', tx_ip, '-r', rx_token, '-o', filebeatPath],
+                                [txRxScript, '-s', tx_ip, '-r', rx_token, '-o', authPaths.filebeat_certs_dir],
                                 stdout=PIPE,
                                 stderr=STDOUT,
                                 bufsize=0 if MainDialog else -1,

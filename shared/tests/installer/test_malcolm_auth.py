@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""Tests for scripts/malcolm_auth.py, the auth setup operations shared by control.py and the installer."""
+
+import base64
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+from scripts import malcolm_auth
+from scripts.malcolm_auth import (
+    API_KEY_ALPHABET,
+    AuthPaths,
+    ComposeContext,
+    INTERNAL_SECRETS,
+    PASSWORD_ALPHABET,
+    clear_curlrc,
+    existing_internal_secrets,
+    find_tx_rx_script,
+    generate_forwarder_certs,
+    generate_internal_secrets,
+    generate_local_opensearch_credentials,
+    generate_transfer_client_certs,
+    generate_web_certs,
+    keystore_op,
+    prepare_standalone_hedgehog,
+    random_crypt_salt,
+    replace_htpasswd_user,
+    set_admin_credentials,
+    sha512_crypt,
+    store_email_sender_credentials,
+    valid_admin_password,
+    valid_admin_username,
+    valid_netbox_token,
+    valid_opensearch_username,
+    write_curlrc,
+    write_ldap_conf_template,
+)
+from scripts.malcolm_constants import PLATFORM_WINDOWS
+from scripts.malcolm_utils import flatten, ParseCurlFile
+
+try:
+    from dotenv import dotenv_values
+except ImportError:  # pragma: no cover
+    dotenv_values = None
+
+
+def _mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def _openssl_supports_passwd_6():
+    if not shutil.which('openssl'):
+        return False
+    try:
+        out = subprocess.run(
+            ['openssl', 'passwd', '-6', '-salt', 'abcdefgh', 'x'], capture_output=True, text=True, timeout=10
+        )
+        return (out.returncode == 0) and out.stdout.startswith('$6$')
+    except Exception:
+        return False
+
+
+class AuthTestCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.malcolm_path = self._tmp.name
+        self.config_dir = os.path.join(self.malcolm_path, 'config')
+        for d in (self.config_dir, os.path.join(self.malcolm_path, 'nginx'), os.path.join(self.malcolm_path, 'htadmin')):
+            os.makedirs(d)
+        self.paths = AuthPaths(malcolm_path=self.malcolm_path, config_dir=self.config_dir)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(text)
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+
+class TestSha512Crypt(unittest.TestCase):
+    # vectors from Drepper's "Unix crypt using SHA-256 and SHA-512" specification
+    SPEC_VECTORS = (
+        ('Hello world!', 'saltstring', 5000,
+         '$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1'),
+        ('Hello world!', 'saltstringsaltstring', 10000,
+         '$6$rounds=10000$saltstringsaltst$OW1/O6BYHV6BcXZu8QVeXbDWra3Oeqh0sbHbbMCVNSnCM/UrjmM0Dp8vOuZeHBy/YTBmSK6H9qs/y3RnOaw5v.'),
+        ('This is just a test', 'toolongsaltstring', 5000,
+         '$6$toolongsaltstrin$lQ8jolhgVRVhY4b5pZKaysCLi0QBxGoNeKQzQ3glMhwllF7oGDZxUhx1yxdYcz/e1JSbq3y6JMxxl8audkUEm0'),
+        ('a very much longer text to encrypt.  This one even stretches over morethan one line.', 'anotherlongsaltstring', 1400,
+         '$6$rounds=1400$anotherlongsalts$POfYwTEok97VWcjxIiSOjiykti.o/pQs.wPvMxQ6Fm7I6IoYN3CmLs66x9t0oSwbtEW7o7UmJEiDwGqd8p4ur1'),
+        ('we have a short salt string but not a short password', 'short', 77777,
+         '$6$rounds=77777$short$WuQyW2YR.hBNpjjRhpYD/ifIw05xdfeEyQoMxIXbkvr0gge1a1x3yRULJ5CCaUeOxFmtlcGZelFl5CxtgfiAc0'),
+        ('a short string', 'asaltof16chars..', 123456,
+         '$6$rounds=123456$asaltof16chars..$BtCwjqMJGx5hrJhZywWvt0RLE8uZ4oPwcelCjmw2kSYu.Ec6ycULevoBK25fs2xXgMNrCzIMVcgEJAstJeonj1'),
+        ('the minimum number is still observed', 'roundstoolow', 10,
+         '$6$rounds=1000$roundstoolow$kUMsbe306n21p9R.FRkW3IGn.S9NPN0x50YhH1xhLsPuWGsUSklZt58jaTfF4ZEQpyUNGc0dqbpBYYBaHHrsX.'),
+    )  # fmt: skip
+
+    def test_spec_vectors(self):
+        for password, salt, rounds, expected in self.SPEC_VECTORS:
+            with self.subTest(salt=salt, rounds=rounds):
+                self.assertEqual(sha512_crypt(password, salt, rounds=rounds), expected)
+
+    def test_matches_openssl_3_output(self):
+        # produced by `echo -n whatever | openssl passwd -6 -stdin` with OpenSSL 4.1.1 on macOS
+        self.assertEqual(
+            sha512_crypt('whatever', 'zUquWL02hsZbLBcb'),
+            '$6$zUquWL02hsZbLBcb$eSTWdZchPIIqnS248LO4sTmRse8LjyAyS5UDH28PUHVvsgBqDkjdPBGvgUscRJb69r1PmLuyj/WCXrq9idr9/0',
+        )
+
+    @unittest.skipUnless(_openssl_supports_passwd_6(), 'openssl passwd -6 not available')
+    def test_matches_local_openssl(self):
+        for password in ('M@lc0lm', 'with spaces and ünïcödé', 'x' * 100):
+            with self.subTest(password=password):
+                out = subprocess.run(
+                    ['openssl', 'passwd', '-6', '-salt', 'abcdEFGH12345678', '-stdin'],
+                    input=password,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(sha512_crypt(password, 'abcdEFGH12345678'), out.stdout.strip())
+
+    def test_random_salt(self):
+        h1 = sha512_crypt('password')
+        h2 = sha512_crypt('password')
+        self.assertNotEqual(h1, h2)
+        _, scheme, salt, digest = h1.split('$')
+        self.assertEqual(scheme, '6')
+        self.assertEqual(len(salt), 16)
+        self.assertEqual(len(digest), 86)
+        # the salt alone reproduces the hash
+        self.assertEqual(sha512_crypt('password', salt), h1)
+        self.assertEqual(len(random_crypt_salt()), 16)
+
+    def test_salt_with_dollar_rejected(self):
+        with self.assertRaises(ValueError):
+            sha512_crypt('password', 'bad$salt')
+
+
+class TestValidators(unittest.TestCase):
+    def test_admin_username(self):
+        self.assertTrue(valid_admin_username('analyst'))
+        self.assertTrue(valid_admin_username('a.b-c_d'))
+        for bad in ('abc', '1user', 'user name', 'x' * 33, '', None):
+            with self.subTest(bad=bad):
+                self.assertFalse(valid_admin_username(bad))
+
+    def test_admin_password(self):
+        self.assertTrue(valid_admin_password('12345678'))
+        self.assertFalse(valid_admin_password('1234567'))
+        self.assertFalse(valid_admin_password('x' * 129))
+
+    def test_opensearch_username(self):
+        self.assertTrue(valid_opensearch_username('sensor'))
+        self.assertFalse(valid_opensearch_username(''))
+        self.assertFalse(valid_opensearch_username('a:b'))
+
+    def test_netbox_token(self):
+        self.assertTrue(valid_netbox_token('0123456789abcdef0123456789abcdef01234567'))
+        self.assertFalse(valid_netbox_token('0123456789abcdef'))
+        self.assertFalse(valid_netbox_token('g' * 40))
+
+
+@unittest.skipIf(dotenv_values is None, 'python-dotenv not available')
+class TestAdminCredentials(AuthTestCase):
+    def test_new_account_from_password(self):
+        set_admin_credentials(self.paths, 'analyst', password='M@lc0lm!')
+
+        env = dotenv_values(self.paths.auth_env)
+        self.assertEqual(env['MALCOLM_USERNAME'], 'analyst')
+        crypt_hash = base64.b64decode(env['MALCOLM_PASSWORD']).decode()
+        self.assertTrue(crypt_hash.startswith('$6$'))
+        self.assertEqual(sha512_crypt('M@lc0lm!', crypt_hash.split('$')[2]), crypt_hash)
+        self.assertEqual(_mode(self.paths.auth_env), 0o600)
+
+        self.assertEqual(self.read(self.paths.htpasswd), f'analyst:{crypt_hash}\n')
+        self.assertEqual(_mode(self.paths.htpasswd), 0o640)
+        self.assertTrue(os.path.isfile(self.paths.htadmin_metadata))
+
+    def test_other_users_kept_and_admin_replaced(self):
+        self.write(self.paths.htpasswd, 'sensor:$2y$12$aaaa\nanalyst:$2y$12$old\nseth:$2y$12$bbbb')
+        os.chmod(self.paths.htpasswd, 0o644)
+        set_admin_credentials(self.paths, 'analyst', password_hash='$6$salt$hash')
+        self.assertEqual(
+            self.read(self.paths.htpasswd),
+            'sensor:$2y$12$aaaa\nseth:$2y$12$bbbb\nanalyst:$6$salt$hash\n',
+        )
+        # an existing file keeps its mode
+        self.assertEqual(_mode(self.paths.htpasswd), 0o644)
+
+    def test_username_change_removes_previous_admin(self):
+        set_admin_credentials(self.paths, 'analyst', password_hash='$6$a$one')
+        replace_htpasswd_user(self.paths.htpasswd, 'sensor', '$2y$12$cccc')
+        set_admin_credentials(self.paths, 'administrator', password_hash='$6$b$two')
+        self.assertEqual(self.read(self.paths.htpasswd), 'sensor:$2y$12$cccc\nadministrator:$6$b$two\n')
+        self.assertEqual(dotenv_values(self.paths.auth_env)['MALCOLM_USERNAME'], 'administrator')
+
+    def test_separate_htpasswd_hash(self):
+        set_admin_credentials(self.paths, 'maltest', password_hash='$1$eL6r6.9S$x', htpasswd_hash='$2y$05$y')
+        env = dotenv_values(self.paths.auth_env)
+        self.assertEqual(base64.b64decode(env['MALCOLM_PASSWORD']).decode(), '$1$eL6r6.9S$x')
+        self.assertEqual(self.read(self.paths.htpasswd), 'maltest:$2y$05$y\n')
+
+    def test_missing_password_or_username(self):
+        with self.assertRaises(ValueError):
+            set_admin_credentials(self.paths, 'analyst')
+        with self.assertRaises(ValueError):
+            set_admin_credentials(self.paths, '', password='M@lc0lm!')
+        self.assertFalse(os.path.exists(self.paths.htpasswd))
+
+
+@unittest.skipIf(dotenv_values is None, 'python-dotenv not available')
+class TestInternalSecrets(AuthTestCase):
+    def test_generate_each_kind(self):
+        for kind, specs in INTERNAL_SECRETS.items():
+            with self.subTest(kind=kind):
+                generate_internal_secrets(self.paths, kind)
+                for spec in specs:
+                    path = self.paths.env_file(spec.env_file)
+                    value = dotenv_values(path)[spec.key]
+                    self.assertEqual(len(value), spec.length)
+                    self.assertTrue(set(value) <= set(spec.alphabet))
+                    self.assertEqual(_mode(path), 0o600)
+
+    def test_netbox_secret_key_alphabet(self):
+        spec = {s.key: s for s in INTERNAL_SECRETS['netbox']}
+        self.assertEqual(spec['SECRET_KEY'].alphabet, API_KEY_ALPHABET)
+        self.assertEqual(spec['SUPERUSER_PASSWORD'].alphabet, PASSWORD_ALPHABET)
+
+    def test_regenerate_changes_values(self):
+        generate_internal_secrets(self.paths, 'postgres')
+        first = dotenv_values(self.paths.env_file('postgres.env'))['POSTGRES_PASSWORD']
+        generate_internal_secrets(self.paths, 'postgres')
+        self.assertNotEqual(first, dotenv_values(self.paths.env_file('postgres.env'))['POSTGRES_PASSWORD'])
+
+    def test_placeholders_are_not_existing_passwords(self):
+        self.write(
+            self.paths.env_file('postgres.env'),
+            'POSTGRES_PASSWORD=xxxxxxxxxxxxxxxx\nPOSTGRES_NETBOX_PASSWORD=xxxxxxxxxxxxxxxx\nPOSTGRES_KEYCLOAK_PASSWORD=XXXX\n',
+        )
+        self.write(
+            self.paths.env_file('netbox-secret.env'),
+            'SECRET_KEY=xxxxxxxxxx\nSUPERUSER_API_TOKEN=xxxxxxxx\nSUPERUSER_PASSWORD=admin\n',
+        )
+        for kind in ('netbox', 'keycloakdb', 'postgres'):
+            with self.subTest(kind=kind):
+                self.assertEqual(existing_internal_secrets(self.paths, kind), [])
+
+    def test_missing_files_are_not_existing_passwords(self):
+        self.assertEqual(existing_internal_secrets(self.paths, 'netbox'), [])
+
+    def test_real_passwords_found(self):
+        self.write(self.paths.env_file('postgres.env'), 'POSTGRES_PASSWORD=realpassword\nDB_PASSWORD=legacy\n')
+        self.write(self.paths.env_file('netbox-secret.env'), 'SUPERUSER_PASSWORD=notadmin\n')
+        self.assertEqual(existing_internal_secrets(self.paths, 'postgres'), ['postgres.env:POSTGRES_PASSWORD'])
+        self.assertEqual(
+            existing_internal_secrets(self.paths, 'netbox'),
+            ['postgres.env:DB_PASSWORD', 'netbox-secret.env:SUPERUSER_PASSWORD'],
+        )
+
+    def test_admin_placeholder_only_applies_to_netbox_superuser(self):
+        self.write(self.paths.env_file('postgres.env'), 'POSTGRES_PASSWORD=admin\n')
+        self.assertEqual(existing_internal_secrets(self.paths, 'postgres'), ['postgres.env:POSTGRES_PASSWORD'])
+
+    def test_valkey_is_unguarded(self):
+        generate_internal_secrets(self.paths, 'valkey')
+        self.assertEqual(existing_internal_secrets(self.paths, 'valkey'), [])
+
+    def test_unknown_kind(self):
+        with self.assertRaises(ValueError):
+            generate_internal_secrets(self.paths, 'nope')
+
+
+class TestCurlrc(AuthTestCase):
+    def test_roundtrip_with_special_characters(self):
+        path = self.paths.opensearch_curlrc('secondary')
+        write_curlrc(path, 'sensor', 'p@ss"word\\with:colon', ssl_verify=False)
+        parsed = ParseCurlFile(path)
+        self.assertEqual(parsed['user'], 'sensor')
+        self.assertEqual(parsed['password'], 'p@ss"word\\with:colon')
+        self.assertIn('insecure', parsed)
+        self.assertEqual(_mode(path), 0o600)
+
+    def test_ssl_verify_omits_insecure(self):
+        path = self.paths.opensearch_curlrc('primary')
+        write_curlrc(path, 'sensor', 'password', ssl_verify=True)
+        self.assertNotIn('insecure', self.read(path))
+
+    def test_clear(self):
+        path = self.paths.opensearch_curlrc('primary')
+        write_curlrc(path, 'sensor', 'password')
+        clear_curlrc(path)
+        self.assertEqual(self.read(path), '')
+        self.assertEqual(_mode(path), 0o600)
+
+    def test_local_opensearch_credentials(self):
+        generate_local_opensearch_credentials(self.paths)
+        parsed = ParseCurlFile(self.paths.opensearch_curlrc('primary'))
+        self.assertEqual(parsed['user'], 'malcolm_internal')
+        self.assertEqual(len(parsed['password']), 36)
+        self.assertIn('insecure', parsed)
+
+
+class TestLdapTemplate(AuthTestCase):
+    def test_winldap_ldaps(self):
+        write_ldap_conf_template(self.paths.ldap_conf, 'winldap', start_tls=False)
+        text = self.read(self.paths.ldap_conf)
+        self.assertIn('url "ldaps://ds.example.com:3269/DC=example,DC=com?sAMAccountName?sub?(objectClass=person)";', text)
+        self.assertIn('group_attribute member;', text)
+        self.assertIn('group_attribute_is_dn on;', text)
+        self.assertEqual(_mode(self.paths.ldap_conf), 0o644)
+
+    def test_openldap_starttls(self):
+        write_ldap_conf_template(self.paths.ldap_conf, 'openldap', start_tls=True)
+        text = self.read(self.paths.ldap_conf)
+        self.assertIn('url "ldap://ds.example.com:3268/DC=example,DC=com?uid?sub?(objectClass=posixAccount)";', text)
+        self.assertIn('group_attribute memberUid;', text)
+        self.assertIn('group_attribute_is_dn off;', text)
+
+
+class TestCertFileHandling(AuthTestCase):
+    """The file moves around openssl_self_signed_keygen, with the keygen itself faked."""
+
+    @staticmethod
+    def _fake_keygen(names):
+        def fake(outdir=None, **kwargs):
+            written = []
+            for name in names:
+                path = os.path.join(outdir, name)
+                with open(path, 'w') as f:
+                    f.write(name)
+                written.append(path)
+            return written
+
+        return fake
+
+    def test_web_certs_renamed_and_old_pem_removed(self):
+        self.write(os.path.join(self.paths.nginx_certs_dir, 'old.pem'), 'old')
+        self.write(os.path.join(self.paths.nginx_certs_dir, 'keep.txt'), 'keep')
+        with mock.patch.object(
+            malcolm_auth, 'openssl_self_signed_keygen', side_effect=self._fake_keygen(['dhparam.pem', 'server.key', 'server.crt'])
+        ):
+            written = generate_web_certs(self.paths)
+        self.assertEqual(
+            sorted(os.listdir(self.paths.nginx_certs_dir)), ['cert.pem', 'dhparam.pem', 'keep.txt', 'key.pem']
+        )
+        self.assertEqual(sorted(os.path.basename(x) for x in written), ['cert.pem', 'dhparam.pem', 'key.pem'])
+
+    def test_forwarder_certs_split_between_directories(self):
+        self.write(os.path.join(self.paths.logstash_certs_dir, 'stale.key'), 'stale')
+        self.write(os.path.join(self.paths.filebeat_certs_dir, 'stale.crt'), 'stale')
+        with mock.patch.object(
+            malcolm_auth,
+            'openssl_self_signed_keygen',
+            side_effect=self._fake_keygen(['ca.key', 'ca.crt', 'server.key', 'server.crt', 'client.key', 'client.crt']),
+        ):
+            generate_forwarder_certs(self.paths)
+        self.assertEqual(
+            sorted(os.listdir(self.paths.logstash_certs_dir)), ['ca.crt', 'ca.key', 'server.crt', 'server.key']
+        )
+        self.assertEqual(sorted(os.listdir(self.paths.filebeat_certs_dir)), ['ca.crt', 'client.crt', 'client.key'])
+
+    def test_missing_openssl_raises(self):
+        with mock.patch.object(malcolm_auth, 'openssl_self_signed_keygen', return_value=None):
+            with self.assertRaises(RuntimeError):
+                generate_web_certs(self.paths)
+            with self.assertRaises(RuntimeError):
+                generate_forwarder_certs(self.paths)
+
+
+@unittest.skipUnless(shutil.which('openssl'), 'openssl not available')
+class TestForwarderCertsWithOpenssl(AuthTestCase):
+    def test_generate_then_issue_transfer_client(self):
+        generate_forwarder_certs(self.paths)
+        ca_crt = os.path.join(self.paths.logstash_certs_dir, 'ca.crt')
+        for name in ('ca.crt', 'client.crt', 'client.key'):
+            self.assertTrue(os.path.isfile(os.path.join(self.paths.filebeat_certs_dir, name)))
+
+        with tempfile.TemporaryDirectory() as out_dir:
+            client_ca, client_crt, client_key = generate_transfer_client_certs(self.paths, out_dir)
+            self.assertEqual(self.read(client_ca), self.read(ca_crt))
+            verify = subprocess.run(
+                ['openssl', 'verify', '-CAfile', ca_crt, client_crt], capture_output=True, text=True
+            )
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+            self.assertTrue(os.path.isfile(client_key))
+
+
+@unittest.skipIf(dotenv_values is None, 'python-dotenv not available')
+class TestStandaloneHedgehog(AuthTestCase):
+    def test_placeholders_and_env(self):
+        prepare_standalone_hedgehog(self.paths)
+        for name in ('ca.crt', 'client.crt', 'client.key'):
+            self.assertTrue(os.path.isfile(os.path.join(self.paths.filebeat_certs_dir, name)))
+        parsed = ParseCurlFile(self.paths.opensearch_curlrc('primary'))
+        self.assertEqual(parsed['user'], 'standalone')
+        self.assertTrue(parsed['password'])
+        self.assertEqual(dotenv_values(self.paths.env_file('filebeat.env'))['FILEBEAT_MAIN_LOGS'], 'false')
+        self.assertEqual(dotenv_values(self.paths.env_file('opensearch.env'))['OPENSEARCH_URL'], '')
+
+    def test_existing_certs_and_credentials_kept(self):
+        self.write(os.path.join(self.paths.filebeat_certs_dir, 'client.crt'), 'real cert')
+        write_curlrc(self.paths.opensearch_curlrc('primary'), 'sensor', 'secret')
+        prepare_standalone_hedgehog(self.paths)
+        self.assertEqual(self.read(os.path.join(self.paths.filebeat_certs_dir, 'client.crt')), 'real cert')
+        self.assertEqual(ParseCurlFile(self.paths.opensearch_curlrc('primary'))['user'], 'sensor')
+
+
+class TestTxRxScript(AuthTestCase):
+    def test_windows_or_no_croc(self):
+        with mock.patch.object(malcolm_auth, 'which', return_value=True):
+            self.assertIsNone(find_tx_rx_script(self.malcolm_path, platform_name=PLATFORM_WINDOWS))
+        with mock.patch.object(malcolm_auth, 'which', return_value=False):
+            self.assertIsNone(find_tx_rx_script(self.malcolm_path, platform_name='Linux'))
+
+    def test_on_path_wins(self):
+        with mock.patch.object(malcolm_auth, 'which', return_value=True):
+            self.assertEqual(find_tx_rx_script(self.malcolm_path, platform_name='Linux'), 'tx-rx-secure.sh')
+
+    def test_found_in_malcolm_tree(self):
+        script = os.path.join(self.malcolm_path, 'shared', 'bin', 'tx-rx-secure.sh')
+        self.write(script, '#!/bin/sh\n')
+        with mock.patch.object(malcolm_auth, 'which', side_effect=lambda cmd: cmd == 'croc'):
+            self.assertEqual(find_tx_rx_script(self.malcolm_path, platform_name='Linux'), script)
+
+
+class TestKeystoreOp(AuthTestCase):
+    def setUp(self):
+        super().setUp()
+        self.keystore_dir = os.path.join(self.malcolm_path, 'opensearch')
+        os.makedirs(self.keystore_dir)
+        self.keystore = os.path.join(self.keystore_dir, 'opensearch.keystore')
+        self.compose_file = os.path.join(self.malcolm_path, 'docker-compose.yml')
+        self.write(
+            self.compose_file,
+            'services:\n  opensearch:\n    image: ghcr.io/idaholab/malcolm/opensearch:26.12.0\n',
+        )
+        self.ctx = ComposeContext(
+            malcolm_path=self.malcolm_path,
+            config_dir=self.config_dir,
+            compose_file=self.compose_file,
+            compose_profile='malcolm',
+            compose_bin=('docker', 'compose'),
+            docker_bin='docker',
+            compose_yaml={
+                'services': {
+                    'opensearch': {
+                        'volumes': [
+                            './opensearch/opensearch.keystore:/usr/share/opensearch/config/persist/opensearch.keystore:rw',
+                        ]
+                    }
+                }
+            },
+            tmp_dir='/tmp/malcolm-test',
+        )
+        self.calls = []
+
+    def _fake_run_process(self, running):
+        def fake(command, **kwargs):
+            self.calls.append((command, kwargs))
+            if 'ps' in command:
+                return 0, (['abc123'] if running else [])
+            with open(self.keystore, 'w') as f:
+                f.write('keystore')
+            return 0, ['ok']
+
+        return fake
+
+    def test_exec_when_running(self):
+        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process(True)):
+            success, results = keystore_op(self.ctx, 'opensearch', True, 'list')
+        self.assertTrue(success)
+        self.assertEqual(results, ['ok'])
+        command, kwargs = self.calls[-1]
+        self.assertEqual(command[:7], [('docker', 'compose'), '--profile', 'malcolm', '-f', self.compose_file, 'exec', '-u'])
+        self.assertEqual(command[-3:], ['opensearch', '/usr/share/opensearch/bin/opensearch-keystore', 'list'])
+        self.assertEqual(kwargs['env']['TMPDIR'], '/tmp/malcolm-test')
+
+    def test_exec_with_stdin_is_noninteractive(self):
+        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process(True)):
+            keystore_op(self.ctx, 'opensearch', True, 'add', 'k', '--stdin', stdin='value')
+        command, kwargs = self.calls[-1]
+        self.assertIn('-T', command)
+        self.assertEqual(kwargs['stdin'], 'value')
+
+    def test_run_when_stopped_drops_privileges(self):
+        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process(False)):
+            success, _ = keystore_op(self.ctx, 'opensearch', True, 'create', stdin='N')
+        self.assertTrue(success)
+        command, _ = self.calls[-1]
+        self.assertEqual(command[:4], ['docker', 'run', '--rm', '-i'])
+        self.assertIn('ghcr.io/idaholab/malcolm/opensearch:26.12.0', command)
+        self.assertEqual(command[command.index('--entrypoint') + 1], '/usr/local/bin/docker-uid-gid-setup.sh')
+        self.assertEqual(command[command.index('-u') + 1], 'root')
+        self.assertEqual(command[-2:], ['/usr/share/opensearch/bin/opensearch-keystore', 'create'])
+        self.assertIn(f'{os.path.realpath(self.keystore_dir)}:/usr/share/opensearch/config:rw', command)
+
+    def test_podman_keeps_user_namespace(self):
+        self.ctx.docker_bin = 'podman'
+        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process(False)):
+            keystore_op(self.ctx, 'opensearch', False, 'list')
+        command = list(flatten(self.calls[-1][0]))
+        self.assertEqual(command[command.index('--userns') + 1], 'keep-id')
+        self.assertEqual(command[command.index('--entrypoint') + 1], '/usr/share/opensearch/bin/opensearch-keystore')
+
+    def test_no_bind_mount_fails(self):
+        self.ctx.compose_yaml = {'services': {'opensearch': {'volumes': []}}}
+        with mock.patch.object(malcolm_auth, 'run_process') as run:
+            success, _ = keystore_op(self.ctx, 'opensearch', True, 'list')
+        self.assertFalse(success)
+        run.assert_not_called()
+
+    def test_email_sender_credentials(self):
+        listed = [
+            'keystore.seed',
+            'plugins.alerting.destination.email.alerts.username',
+            'plugins.alerting.destination.email.alerts.password',
+        ]
+        with mock.patch.object(malcolm_auth, 'keystore_op', return_value=(True, ['WARNING: x', *listed])) as op:
+            success, results = store_email_sender_credentials(self.ctx, 'alerts', 'user@example.com', 'secret')
+        self.assertTrue(success)
+        # warnings and keystore.* entries are filtered out of the listing
+        self.assertEqual(results, listed[1:])
+        add_calls = [c for c in op.call_args_list if c.args[3] == 'add']
+        self.assertEqual([c.kwargs['stdin'] for c in add_calls], ['user@example.com', 'secret'])
+
+    def test_email_sender_credentials_missing_from_list(self):
+        with mock.patch.object(malcolm_auth, 'keystore_op', return_value=(True, ['keystore.seed'])):
+            success, _ = store_email_sender_credentials(self.ctx, 'alerts', 'user', 'secret')
+        self.assertFalse(success)
+
+
+if __name__ == "__main__":
+    unittest.main()

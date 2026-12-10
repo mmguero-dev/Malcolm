@@ -225,6 +225,7 @@ PYCODE
   fi
   cp ./scripts/tx-rx-secure.sh "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/control.py "$MALCOLM_DEST_DIR/scripts/"
+  cp ./scripts/malcolm_auth.py "$MALCOLM_DEST_DIR/scripts/"
   pushd "$MALCOLM_DEST_DIR/scripts/" >/dev/null 2>&1
   ln -s ./control.py auth_setup
   ln -s ./control.py logs

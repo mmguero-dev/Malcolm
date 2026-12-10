@@ -164,6 +164,7 @@ if "$MKDIR" "$DESTDIR"; then
   git ls-files ./strelka/config | rsync -R --files-from=- ./ "$DESTDIR/"
   "$CP" $VERBOSE ./scripts/tx-rx-secure.sh "$DESTDIR/scripts/"
   "$CP" $VERBOSE ./scripts/control.py "$DESTDIR/scripts/"
+  "$CP" $VERBOSE ./scripts/malcolm_auth.py "$DESTDIR/scripts/"
 
   # these scripts go in both the tarball and the run path
   "$CP" $VERBOSE ./scripts/install.py "$DESTDIR/scripts/"

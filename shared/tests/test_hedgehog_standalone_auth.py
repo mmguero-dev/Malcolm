@@ -19,7 +19,8 @@ def configured_sensor(tmp_path, monkeypatch):
     monkeypatch.setattr(control, 'GetMalcolmPath', lambda: str(tmp_path))
     monkeypatch.setattr(control, 'getNginxAuthMethod', lambda: 'basic')
     monkeypatch.setattr(control, 'dotenvImported', dotenv)
-    monkeypatch.setattr(control, 'which', lambda name: None)
+    # no croc, so no certificate transfer option
+    monkeypatch.setattr(control, 'find_tx_rx_script', lambda *args, **kwargs: None)
     monkeypatch.setattr(control, 'MainDialog', None)
     monkeypatch.setattr(control, 'DisplayMessage', Mock())
 
@@ -35,12 +36,18 @@ def configured_sensor(tmp_path, monkeypatch):
     return config_dir, cert_dir
 
 
+def prepare_standalone(config_dir):
+    # the fixture's layout: config/ and filebeat/certs/ under the same (Malcolm) directory
+    paths = control.AuthPaths(malcolm_path=str(config_dir.parent), config_dir=str(config_dir))
+    control.prepare_standalone_hedgehog(paths)
+
+
 def test_standalone_files_keep_existing_certificates_and_other_settings(configured_sensor):
     config_dir, cert_dir = configured_sensor
     existing = cert_dir / 'client.crt'
     existing.write_bytes(b'existing certificate')
-    control.prepareStandaloneHedgehog(str(config_dir), str(cert_dir))
-    control.prepareStandaloneHedgehog(str(config_dir), str(cert_dir))
+    prepare_standalone(config_dir)
+    prepare_standalone(config_dir)
     assert dotenv.dotenv_values(config_dir / 'filebeat.env') == {'FILEBEAT_MAIN_LOGS': 'false', 'OTHER': 'true'}
     assert dotenv.dotenv_values(config_dir / 'opensearch.env') == {'OPENSEARCH_URL': '', 'OTHER': 'true'}
     assert existing.read_bytes() == b'existing certificate'
@@ -113,7 +120,7 @@ def test_receiving_certificates_does_not_prompt_for_standalone(configured_sensor
     _, cert_dir = configured_sensor
     # with the flag, standalone would be in "all"; receiving certs is what skips it
     control.args.authStandaloneHedgehog = True
-    monkeypatch.setattr(control, 'which', lambda name: name)
+    monkeypatch.setattr(control, 'find_tx_rx_script', lambda *args, **kwargs: 'tx-rx-secure.sh')
     monkeypatch.setattr(control, 'ChooseOne', lambda *a, **kw: 'all')
     prompts = []
 
@@ -137,17 +144,17 @@ def test_receiving_certificates_does_not_prompt_for_standalone(configured_sensor
 
 
 def test_standalone_writes_placeholder_credentials_only_when_missing(configured_sensor, tmp_path):
-    config_dir, cert_dir = configured_sensor
+    config_dir, _ = configured_sensor
     curlrc = tmp_path / '.opensearch.primary.curlrc'
-    control.prepareStandaloneHedgehog(str(config_dir), str(cert_dir))
+    prepare_standalone(config_dir)
     first = control.ParseCurlFile(str(curlrc))
     assert first['user'] == 'standalone'
     assert first['password']
     assert (curlrc.stat().st_mode & 0o777) == 0o600
 
     # a second run, or real credentials, are left alone
-    control.prepareStandaloneHedgehog(str(config_dir), str(cert_dir))
+    prepare_standalone(config_dir)
     assert control.ParseCurlFile(str(curlrc))['password'] == first['password']
     curlrc.write_text('user: "real:secret"\n')
-    control.prepareStandaloneHedgehog(str(config_dir), str(cert_dir))
+    prepare_standalone(config_dir)
     assert curlrc.read_text() == 'user: "real:secret"\n'
