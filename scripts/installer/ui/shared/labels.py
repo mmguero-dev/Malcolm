@@ -27,7 +27,7 @@ def installation_item_display_label(key: str, base_label: str, runtime_bin: str)
         return base_label
 
     if key == KEY_INSTALLATION_ITEM_DOCKER_COMPOSE_INSTALL_METHOD:
-        return "Podman Compose Installation Method"
+        return "Fallback Podman Compose Installation Method"
     if key == KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD:
         return "Container Runtime Installation Method (Docker only)"
     if key == KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING:

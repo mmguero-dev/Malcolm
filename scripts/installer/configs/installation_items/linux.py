@@ -19,6 +19,7 @@ from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
 )
 from scripts.installer.configs.constants.enums import (
+    DOCKER_COMPOSE_INSTALL_METHOD_LABELS,
     DOCKER_INSTALL_METHOD_LABELS,
     DockerInstallMethod,
     DockerComposeInstallMethod,
@@ -46,13 +47,19 @@ CONFIG_ITEM_DOCKER_INSTALL_METHOD = ConfigItem(
     },
 )
 
+# Only used when Docker Compose is still missing after Docker is installed (installing Docker
+#   from its repository or with its convenience script normally includes the Compose plugin), so
+#   it's labeled as a fallback; it's hidden when Compose is already available.
 CONFIG_ITEM_DOCKER_COMPOSE_INSTALL_METHOD = ConfigItem(
     key=KEY_INSTALLATION_ITEM_DOCKER_COMPOSE_INSTALL_METHOD,
-    label="Docker Compose Installation Method",
+    label="Fallback Docker Compose Installation Method",
     default_value=DockerComposeInstallMethod.GITHUB,
-    choices=[x.value for x in DockerComposeInstallMethod],
+    choices=[(x.value, DOCKER_COMPOSE_INSTALL_METHOD_LABELS[x]) for x in DockerComposeInstallMethod],
     validator=lambda x: x in DockerComposeInstallMethod,
-    question="Select method for Docker Compose installation (if not already installed)",
+    question=(
+        "If Docker Compose still isn't available after Docker is installed (installing Docker normally "
+        "includes it), whether to download it from Docker Compose's GitHub releases"
+    ),
     widget_type=WidgetType.SELECT,
     metadata={
         "visible_when_runtime": "docker",

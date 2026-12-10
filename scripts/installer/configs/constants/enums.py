@@ -159,10 +159,17 @@ def docker_install_method_from_legacy(install_if_missing, try_repository, try_co
     return DockerInstallMethod.SKIP
 
 
-# Docker Compose installation method constants
+# Docker Compose installation method constants (Linux): what to do if Compose is still missing
+#   after Docker is installed (installing Docker normally includes the Compose plugin)
 class DockerComposeInstallMethod(Enum):
-    GITHUB = "github"
-    SKIP = "skip"
+    GITHUB = "github"  # download it from Docker's GitHub releases
+    SKIP = "skip"  # don't install it
+
+
+DOCKER_COMPOSE_INSTALL_METHOD_LABELS = {
+    DockerComposeInstallMethod.GITHUB: "Download it from Docker Compose's GitHub releases",
+    DockerComposeInstallMethod.SKIP: "Don't install it",
+}
 
 
 # Image/Runtime handling constants
