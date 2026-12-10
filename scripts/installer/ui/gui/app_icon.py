@@ -8,7 +8,8 @@
 Each profile's icon comes from its favicon.ico (every size in it): docs/images/favicon/favicon.ico
 for Malcolm and docs/images/hedgehog/logo/favicon.ico for Hedgehog, or the copies the packagers
 put in installer/ui/gui/assets (malcolm-favicon.ico, hedgehog-favicon.ico). Without them, the
-icon is made from the profile's logo. Without an icon, window managers show a generic one.
+icon is made from the profile's logo. With none of those files, the icon is left alone (the
+window manager shows its generic one); nothing fails.
 """
 
 import os
@@ -58,8 +59,9 @@ def square_icon(image, size: int):
 
 
 def icon_images_from(profile: Optional[str], malcolm_dir: Path, assets_dir: Path, load_logos) -> list:
-    """PIL images of the icon for profile, smallest first. load_logos() returns the (Malcolm,
-    Hedgehog) logo images, and is only called when the profile's favicon.ico isn't usable."""
+    """PIL images of the icon for profile, smallest first ([] if there's nothing to make it from).
+    load_logos() returns the (Malcolm, Hedgehog) logo images (None for one that's missing), and is
+    only called when the profile's favicon.ico isn't usable."""
     ico_path = favicon_path(profile, malcolm_dir, assets_dir)
     if ico_path:
         try:
@@ -70,6 +72,8 @@ def icon_images_from(profile: Optional[str], malcolm_dir: Path, assets_dir: Path
             pass  # unreadable: fall back to the logo
     malcolm_logo, hedgehog_logo = load_logos()
     logo = hedgehog_logo if profile == PROFILE_HEDGEHOG else malcolm_logo
+    if logo is None:
+        return []
     return [square_icon(logo, size) for size in ICON_SIZES]
 
 
@@ -78,16 +82,24 @@ def icon_images(profile: Optional[str]) -> list:
     from scripts.installer.ui.gui.splash import profile_images
 
     return icon_images_from(
-        profile, profile_images._malcolm_dir(), profile_images._ASSETS_DIR, profile_images.load_profile_images
+        profile,
+        profile_images._malcolm_dir(),
+        profile_images._ASSETS_DIR,
+        lambda: profile_images.load_profile_images(placeholder=False),  # no gray square for an icon
     )
 
 
 def apply_window_icon(root, profile: Optional[str]) -> None:
     """Set the icon of root and of every window created after it (dialogs) for profile."""
     try:
+        images = icon_images(profile)
+        if not images:
+            from scripts.installer.utils.logger_utils import InstallerLogger
+
+            InstallerLogger.debug("No icon images found; leaving the window icon as is")
+            return
         from PIL import ImageTk
 
-        images = icon_images(profile)
         photos = [ImageTk.PhotoImage(image, master=root) for image in images]
         root.iconphoto(True, *photos)
         root._installer_icon_photos = photos  # Tk doesn't keep a reference; Python must

@@ -79,3 +79,35 @@ def test_square_icon_centers_a_wide_logo():
     assert icon.size == (32, 32)
     assert icon.getpixel((0, 0))[3] == 0  # padding is transparent
     assert icon.getpixel((16, 16))[3] == 255
+
+
+def test_nothing_to_make_an_icon_from(tmp_path):
+    assert icon_images_from(PROFILE_MALCOLM, tmp_path / "nowhere", tmp_path / "assets", lambda: (None, None)) == []
+
+
+def test_window_icon_left_alone_without_any_image_files(monkeypatch):
+    from scripts.installer.ui.gui import app_icon
+
+    class Root:
+        calls = []
+
+        def iconphoto(self, *args):
+            self.calls.append(("iconphoto", args))
+
+        def iconbitmap(self, *args, **kwargs):
+            self.calls.append(("iconbitmap", args, kwargs))
+
+    monkeypatch.setattr(app_icon, "icon_images", lambda profile: [])
+    root = Root()
+    app_icon.apply_window_icon(root, PROFILE_MALCOLM)  # doesn't raise
+    assert root.calls == []
+
+
+def test_window_icon_errors_dont_escape(monkeypatch):
+    from scripts.installer.ui.gui import app_icon
+
+    def broken(profile):
+        raise OSError("disk on fire")
+
+    monkeypatch.setattr(app_icon, "icon_images", broken)
+    app_icon.apply_window_icon(object(), PROFILE_MALCOLM)  # logged at debug level, not raised

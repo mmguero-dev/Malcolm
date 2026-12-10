@@ -18,10 +18,23 @@ from scripts.installer.ui.gui.splash import HEADER_IMAGE_SIZE
 
 
 def _malcolm_dir() -> Path:
+    """The Malcolm directory whose docs/images has the logos and icons.
+
+    Two candidates: the parent of the running script's directory (right for scripts/install.py),
+    and the directory this file is in, five levels up (scripts/installer/ui/gui/splash -> the
+    Malcolm root), which is right whatever the running program is (pytest, a packaged
+    installer's install.py next to its installer/ directory, ...). The first with docs/images
+    wins; with neither, the first, and the images come from installer/ui/gui/assets if anywhere.
+    """
+    candidates = []
     base_dir = get_main_script_dir()
     if base_dir:
-        return Path(base_dir).resolve().parent
-    return Path(__file__).resolve().parent.parent.parent.parent.parent.parent
+        candidates.append(Path(base_dir).resolve().parent)
+    candidates.append(Path(__file__).resolve().parents[5])
+    for candidate in candidates:
+        if (candidate / "docs" / "images").is_dir():
+            return candidate
+    return candidates[0]
 
 
 # copies of the logos that scripts/malcolm_appliance_packager.sh puts beside the GUI code, for a
@@ -29,19 +42,23 @@ def _malcolm_dir() -> Path:
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 
-def _load_first_available(paths: List[Path]) -> Image.Image:
+def _load_first_available(paths: List[Path], placeholder: bool = True) -> Optional[Image.Image]:
     for path in paths:
         if path.exists():
             try:
                 return Image.open(path)
             except Exception as e:
                 InstallerLogger.debug(f"Could not load image from {path}: {e}")
+    if not placeholder:
+        InstallerLogger.debug(f"No image found in {paths}")
+        return None
     InstallerLogger.warning(f"No image found in {paths}, using placeholder")
     return Image.new("RGBA", (200, 200), (128, 128, 128, 255))
 
 
-def load_profile_images() -> Tuple[Image.Image, Image.Image]:
-    """(Malcolm logo, Hedgehog logo) as PIL images."""
+def load_profile_images(placeholder: bool = True) -> Tuple[Optional[Image.Image], Optional[Image.Image]]:
+    """(Malcolm logo, Hedgehog logo) as PIL images. A logo that can't be found is a gray
+    placeholder square (with a warning), or None (quietly) without placeholder."""
     malcolm_dir = _malcolm_dir()
     malcolm_image = _load_first_available(
         [
@@ -49,7 +66,8 @@ def load_profile_images() -> Tuple[Image.Image, Image.Image]:
             malcolm_dir / "docs/images/icon/icon_dark.png",
             _ASSETS_DIR / "icon.png",
             _ASSETS_DIR / "icon_dark.png",
-        ]
+        ],
+        placeholder,
     )
     hedgehog_image = _load_first_available(
         [
@@ -57,7 +75,8 @@ def load_profile_images() -> Tuple[Image.Image, Image.Image]:
             malcolm_dir / "docs/images/hedgehog/logo/hedgehog-color.png",
             _ASSETS_DIR / "hedgehog-color-large.png",
             _ASSETS_DIR / "hedgehog-color.png",
-        ]
+        ],
+        placeholder,
     )
     return malcolm_image, hedgehog_image
 
