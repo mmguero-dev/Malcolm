@@ -24,6 +24,7 @@ from scripts.installer.ui.gui.tabs.base_tab import BaseTab
 from scripts.installer.ui.gui.components.search_panel import SearchPanel
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_RUNTIME_SETTINGS
+from scripts.installer.ui.gui.app_icon import apply_window_icon
 from scripts.installer.ui.gui.model_binding import widget_alive
 from scripts.installer.ui.gui.value_format import format_entry_text, progress_status_text
 from scripts.installer.configs.constants.enums import BACK_TO_SETTINGS_LABEL, SummaryChoice
@@ -132,6 +133,7 @@ class MainWindow:
 
         self.root = root or customtkinter.CTk()
         self.root.title(f"{profile_display_name(self.selected_profile)} Installer Configuration")
+        apply_window_icon(self.root, self.selected_profile)
         self.root.geometry("900x700")
         self.root.minsize(720, 600)
 
@@ -483,6 +485,7 @@ class MainWindow:
         self.accent_colors = ACCENT_COLORS.get(profile, ACCENT_COLORS[PROFILE_MALCOLM])
         self.header_image = profile_header_image(profile)
         self.root.title(f"{profile_display_name(profile)} Installer Configuration")
+        apply_window_icon(self.root, profile)
 
         try:
             self._main_frame.destroy()

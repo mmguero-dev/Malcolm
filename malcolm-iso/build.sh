@@ -204,8 +204,9 @@ PYCODE
   cp ./.envrc.example "$MALCOLM_DEST_DIR/.envrc.example"
   cp ./scripts/install.py "$MALCOLM_DEST_DIR/scripts/"
   cp -r ./scripts/installer/ "$MALCOLM_DEST_DIR/scripts/"
-  # the installer's GUI shows the Malcolm and Hedgehog logos; it looks for them in docs/images,
-  #   which isn't copied here, and then in installer/ui/gui/assets, so put copies there
+  # the installer's GUI shows the Malcolm and Hedgehog logos and uses their favicon.ico files as
+  #   its window icon; it looks for them in docs/images, which isn't copied here, and then in
+  #   installer/ui/gui/assets, so put copies there
   mkdir -p "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/"
   for LOGO in ./docs/images/icon/icon.png \
               ./docs/images/icon/icon_dark.png \
@@ -215,6 +216,13 @@ PYCODE
       cp "$LOGO" "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/"
     fi
   done
+  # the window icons (renamed, since both are favicon.ico)
+  if [[ -f ./docs/images/favicon/favicon.ico ]]; then
+    cp ./docs/images/favicon/favicon.ico "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/malcolm-favicon.ico"
+  fi
+  if [[ -f ./docs/images/hedgehog/logo/favicon.ico ]]; then
+    cp ./docs/images/hedgehog/logo/favicon.ico "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/hedgehog-favicon.ico"
+  fi
   cp ./scripts/tx-rx-secure.sh "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/control.py "$MALCOLM_DEST_DIR/scripts/"
   pushd "$MALCOLM_DEST_DIR/scripts/" >/dev/null 2>&1

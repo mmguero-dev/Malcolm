@@ -28,4 +28,9 @@ def new_root():
         root.tk.call("tk", "useinputmethods", "-displayof", root._w, 0)
     except Exception:
         pass  # not an X11 Tk
+
+    # the Malcolm icon until the main window knows the run profile (it sets it again)
+    from scripts.installer.ui.gui.app_icon import apply_window_icon
+
+    apply_window_icon(root, None)
     return root

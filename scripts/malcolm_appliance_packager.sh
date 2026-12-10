@@ -173,8 +173,9 @@ if "$MKDIR" "$DESTDIR"; then
   git ls-files ./installer | rsync -R --files-from=- ./ "$RUN_PATH/"
   popd >/dev/null 2>&1
 
-  # the installer's GUI shows the Malcolm and Hedgehog logos; it looks for them in docs/images,
-  #   which isn't packaged, and then in installer/ui/gui/assets, so put copies there
+  # the installer's GUI shows the Malcolm and Hedgehog logos and uses their favicon.ico files as
+  #   its window icon; it looks for them in docs/images, which isn't packaged, and then in
+  #   installer/ui/gui/assets, so put copies there
   for GUI_ASSETS_DIR in "$DESTDIR/scripts/installer/ui/gui/assets" "$RUN_PATH/installer/ui/gui/assets"; do
     "$MKDIR" $VERBOSE -p "$GUI_ASSETS_DIR"
     for LOGO in ./docs/images/icon/icon.png \
@@ -185,6 +186,13 @@ if "$MKDIR" "$DESTDIR"; then
         "$CP" $VERBOSE "$LOGO" "$GUI_ASSETS_DIR/"
       fi
     done
+    # the window icons (renamed, since both are favicon.ico)
+    if [[ -f ./docs/images/favicon/favicon.ico ]]; then
+      "$CP" $VERBOSE ./docs/images/favicon/favicon.ico "$GUI_ASSETS_DIR/malcolm-favicon.ico"
+    fi
+    if [[ -f ./docs/images/hedgehog/logo/favicon.ico ]]; then
+      "$CP" $VERBOSE ./docs/images/hedgehog/logo/favicon.ico "$GUI_ASSETS_DIR/hedgehog-favicon.ico"
+    fi
   done
 
   "$CP" $VERBOSE ./scripts/malcolm_common.py "$DESTDIR/scripts/"
