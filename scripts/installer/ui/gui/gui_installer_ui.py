@@ -5,6 +5,9 @@
 
 """GUI implementation for the Malcolm installer using customtkinter."""
 
+import queue
+import threading
+import time
 from typing import Optional, TYPE_CHECKING
 import customtkinter
 
@@ -31,6 +34,7 @@ class GUIInstallerUI(InstallerUI):
             ui_mode: The user interface mode (InteractionGUI for GUI)
         """
         super().__init__(ui_mode)
+        self._ui_calls = queue.Queue()  # calls from a background task to run on the Tk thread
         from scripts.installer.ui.gui.gui_preferences import saved_appearance_mode
 
         # the user's saved light/dark choice, else follow the desktop
@@ -64,6 +68,8 @@ class GUIInstallerUI(InstallerUI):
         Returns:
             True for yes, False for no
         """
+        if not self._on_ui_thread():
+            return self._call_on_ui_thread(self.ask_yes_no, message, default, force_interaction)
         self._ensure_root()
         answer = show_confirmation_dialog(
             self._root,
@@ -91,6 +97,8 @@ class GUIInstallerUI(InstallerUI):
         Raises:
             DialogCanceledException: if the user cancelled (Cancel, Esc, or closing the window)
         """
+        if not self._on_ui_thread():
+            return self._call_on_ui_thread(self.ask_string, prompt, default, force_interaction)
         self._ensure_root()
 
         result = [None]
@@ -151,6 +159,8 @@ class GUIInstallerUI(InstallerUI):
         Raises:
             DialogCanceledException: if the user cancelled (Cancel, Esc, or closing the window)
         """
+        if not self._on_ui_thread():
+            return self._call_on_ui_thread(self.ask_password, prompt, default)
         self._ensure_root()
 
         result = [None]
@@ -204,10 +214,14 @@ class GUIInstallerUI(InstallerUI):
         Args:
             message: The message to display
         """
+        if not self._on_ui_thread():
+            return self._call_on_ui_thread(self.display_message, message)
         self._show_text_dialog("Information", message)
 
     def display_warning(self, message: str) -> None:
         """Display a warning the user should read before going on, in a dialog titled Warning."""
+        if not self._on_ui_thread():
+            return self._call_on_ui_thread(self.display_warning, message)
         self._show_text_dialog("Warning", message, prefix="⚠ ")
 
     def _show_text_dialog(self, title: str, message: str, prefix: str = "") -> None:
@@ -237,9 +251,111 @@ class GUIInstallerUI(InstallerUI):
         Args:
             message: The error message to display
         """
+        if not self._on_ui_thread():
+            return self._call_on_ui_thread(self.display_error, message)
         self._ensure_root()
         InstallerLogger.error(message)
         show_error_dialog(self._root, message, title="Error")
+
+    # ------------------------------------------------------------------ long-running steps
+
+    def _on_ui_thread(self) -> bool:
+        return threading.current_thread() is threading.main_thread()
+
+    def _call_on_ui_thread(self, fn, *args, **kwargs):
+        """Run fn on the Tk (main) thread for a background task and return its result (or raise
+        what it raised). Tk may only be used from the thread that created it; run_with_progress's
+        polling loop runs the queued calls."""
+        done = threading.Event()
+        box = {}
+
+        def call():
+            try:
+                box["result"] = fn(*args, **kwargs)
+            except BaseException as e:  # noqa: B902 (passed back to the waiting thread)
+                box["error"] = e
+            finally:
+                done.set()
+
+        self._ui_calls.put(call)
+        done.wait()
+        if "error" in box:
+            raise box["error"]
+        return box.get("result")
+
+    def _run_queued_ui_calls(self) -> None:
+        while True:
+            try:
+                call = self._ui_calls.get_nowait()
+            except queue.Empty:
+                return
+            call()
+
+    def run_with_progress(self, title: str, task, description: str = ""):
+        """Run task() in a background thread while the main window shows its progress.
+
+        The window stays responsive: a moving progress bar, the latest status, the elapsed time
+        and the task's log (every InstallerLogger message). Questions or messages the task shows
+        are run on the Tk thread. When it's done, the bar stops, the outcome is shown and the main
+        button becomes Close; this returns (or raises what the task raised) once that's clicked.
+        A falsy result counts as a failure.
+        """
+        if self._main_window is None:
+            return task()
+
+        window = self._main_window
+        window.load_progress_phase(title, description)
+        log_lines = queue.Queue()
+
+        def on_log(label, message):
+            log_lines.put(f"({label}) {message}")
+
+        outcome = {}
+
+        def work():
+            try:
+                outcome["result"] = task()
+            except BaseException as e:  # noqa: B902 (re-raised on the main thread)
+                outcome["error"] = e
+
+        def drain_log():
+            lines = []
+            while True:
+                try:
+                    lines.append(log_lines.get_nowait())
+                except queue.Empty:
+                    break
+            window.progress_append(lines)
+
+        worker = threading.Thread(target=work, name="installer-task", daemon=True)
+        started = time.monotonic()
+
+        def poll():
+            drain_log()
+            self._run_queued_ui_calls()
+            window.progress_elapsed(time.monotonic() - started)
+            if worker.is_alive():
+                self._root.after(100, poll)
+                return
+            drain_log()
+            if "error" in outcome:
+                window.progress_finish(False, f"Failed: {outcome['error']}")
+            elif outcome.get("result"):
+                window.progress_finish(True, "Finished. Click Close to finish up.")
+            else:
+                window.progress_finish(False, "Failed; see the log above for details.")
+
+        InstallerLogger.add_listener(on_log)
+        try:
+            worker.start()
+            self._root.after(100, poll)
+            self._root.mainloop()  # until Close
+        finally:
+            InstallerLogger.remove_listener(on_log)
+            worker.join(timeout=0)
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("result")
 
     def run_configuration_menu(
         self,

@@ -91,6 +91,14 @@ class InstallerUI(ABC):
         """
         pass
 
+    def run_with_progress(self, title: str, task, description: str = ""):
+        """Run task() (a long step, like the installation itself) and return what it returns.
+
+        The terminal UIs just run it (its log messages print as it goes). The GUI runs it in the
+        background and shows the activity meanwhile, so the window doesn't look frozen.
+        """
+        return task()
+
     def display_warning(self, message: str) -> None:
         """Show the user a warning they should read before going on (e.g., too little memory).
 

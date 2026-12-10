@@ -528,6 +528,7 @@ class MainWindow:
             text_color=self.accent_colors["text"],
         )
         exit_button.pack(side="left", padx=(0, 10))
+        self._exit_button = exit_button
 
         save_button = customtkinter.CTkButton(
             button_frame,
@@ -570,6 +571,11 @@ class MainWindow:
         Config phase validates MalcolmConfig first. Install and summary phases
         simply mark success and exit the mainloop so the next phase can load.
         """
+        if self.phase == "progress":
+            # Close, once the long-running step has finished (the button is disabled until then)
+            self.result = True
+            self._shutdown()
+            return
         if self.phase == "config":
             from scripts.installer.core.validation import validate_required
 
@@ -1120,6 +1126,83 @@ class MainWindow:
             self.root.update_idletasks()
         except Exception:
             pass
+
+    # ------------------------------------------------------------------ progress phase
+
+    def load_progress_phase(self, title: str, description: str = "") -> None:
+        """Show a long-running step (the installation) as it runs: a moving progress bar, the
+        latest status, the elapsed time and the step's log. Exit and closing the window are
+        disabled until progress_finish(), which turns the main button into Close."""
+        self.phase = "progress"
+        self.result = False
+        self._rebuild_tab_view()
+        self._set_search_visible(False)
+        self._set_back_visible(False)
+
+        tab_frame = self.tab_view.add(title)
+        content = customtkinter.CTkFrame(tab_frame, **LAYOUT_FRAME)
+        content.pack(fill="both", expand=True, padx=10, pady=10)
+
+        if description:
+            customtkinter.CTkLabel(content, text=description, wraplength=760, justify="left", anchor="w").pack(
+                fill="x", pady=(0, 10)
+            )
+        status_row = customtkinter.CTkFrame(content, **LAYOUT_FRAME)
+        status_row.pack(fill="x", pady=(0, 6))
+        self._progress_status = customtkinter.CTkLabel(status_row, text="Starting…", anchor="w")
+        self._progress_status.pack(side="left", fill="x", expand=True)
+        self._progress_elapsed = customtkinter.CTkLabel(status_row, text="", anchor="e", text_color="gray")
+        self._progress_elapsed.pack(side="right")
+
+        self._progress_bar = customtkinter.CTkProgressBar(
+            content, mode="indeterminate", progress_color=self.accent_colors["primary"]
+        )
+        self._progress_bar.pack(fill="x", pady=(0, 10))
+        self._progress_bar.start()
+
+        self._progress_log = customtkinter.CTkTextbox(content, wrap="word", font=("Courier", 11))
+        self._progress_log.pack(fill="both", expand=True)
+        self._progress_log.configure(state="disabled")
+
+        self.tab_view.set(title)
+        self._set_save_text("Installing…")
+        for button in (self._save_button, getattr(self, "_exit_button", None)):
+            if button is not None:
+                button.configure(state="disabled")
+        # closing the window mid-installation would leave it half done
+        self.root.protocol("WM_DELETE_WINDOW", lambda: None)
+
+    def progress_append(self, lines) -> None:
+        """Add log lines to the progress log (and show the latest as the status)."""
+        if not lines or not widget_alive(getattr(self, "_progress_log", None)):
+            return
+        self._progress_log.configure(state="normal")
+        for line in lines:
+            self._progress_log.insert("end", f"{line}\n")
+        self._progress_log.see("end")
+        self._progress_log.configure(state="disabled")
+        latest = str(lines[-1])
+        self._progress_status.configure(text=latest if len(latest) <= 110 else latest[:107] + "…")
+
+    def progress_elapsed(self, seconds: float) -> None:
+        if widget_alive(getattr(self, "_progress_elapsed", None)):
+            minutes, secs = divmod(int(seconds), 60)
+            self._progress_elapsed.configure(text=f"{minutes}:{secs:02d}")
+
+    def progress_finish(self, success: bool, message: str) -> None:
+        """Stop the progress bar, show how it ended, and make the main button Close."""
+        if widget_alive(getattr(self, "_progress_bar", None)):
+            self._progress_bar.stop()
+            self._progress_bar.configure(mode="determinate")
+            self._progress_bar.set(1.0 if success else 0.0)
+        if widget_alive(getattr(self, "_progress_status", None)):
+            if success:
+                self._progress_status.configure(text=message)
+            else:
+                self._progress_status.configure(text=message, text_color=ERROR_TEXT_COLOR)
+        self._set_save_text("Close")
+        self._save_button.configure(state="normal")
+        self.root.protocol("WM_DELETE_WINDOW", self._on_save)
 
     def _shutdown(self) -> None:
         """Schedule final teardown after CTk animations settle."""

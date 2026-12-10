@@ -1186,12 +1186,24 @@ def main():
     if control_flow.is_dry_run():
         InstallerLogger.info("Dry run: executing no-op pass over installation steps for reporting only") # fmt: skip
 
-    install_ok = platform_installer.run_installation(
-        malcolm_config,
-        dirs.output_dir,
-        install_context,
-        parsed_args.malcolmComposeFile,
-    )
+    def run_installation():
+        return platform_installer.run_installation(
+            malcolm_config,
+            dirs.output_dir,
+            install_context,
+            parsed_args.malcolmComposeFile,
+        )
+
+    if (ui_impl is not None) and not (control_flow.is_dry_run() or control_flow.is_config_only()):
+        # the GUI shows activity while this runs (it can take a while); the terminal UIs just run it
+        install_ok = ui_impl.run_with_progress(
+            "Installing Malcolm",
+            run_installation,
+            "Installing Malcolm can take several minutes (installing Docker, loading or pulling container "
+            "images, and so on). Its progress is logged below.",
+        )
+    else:
+        install_ok = run_installation()
 
     # report final status according to control flow
     if control_flow.is_dry_run():
