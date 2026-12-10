@@ -5,6 +5,7 @@
 
 """Prompt a ConfigItem value consistently across TUI/DUI."""
 
+from enum import Enum
 from typing import Optional, Any
 from scripts.installer.core.config_item import ConfigItem
 from scripts.installer.ui.shared.menu_builder import ValueFormatter
@@ -79,7 +80,9 @@ def prompt_config_item_value(
             orig_value = ch[0] if isinstance(ch, tuple) else ch
             tag = str(orig_value)
             text = ch[1] if isinstance(ch, tuple) and len(ch) > 1 else str(orig_value)
-            selected = orig_value == current_value
+            selected = (orig_value == current_value) or (
+                isinstance(current_value, Enum) and orig_value == current_value.value
+            )
             # Avoid noisy duplicate like "no        no" in both TUI and DUI
             if str(text).strip() == str(tag).strip():
                 item_text = ""

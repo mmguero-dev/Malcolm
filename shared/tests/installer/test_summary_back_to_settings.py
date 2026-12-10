@@ -135,3 +135,25 @@ def test_artifact_prompts_pass_a_cancel_through():
         artifact_utils._ask_yes_no(Cancels(), "Use this file?", True)
     with pytest.raises(DialogCanceledException):
         artifact_utils._ask_string(Cancels(), "Install path", "/x")
+
+
+@pytest.mark.parametrize(
+    "mode, shown",
+    [("MODE_TUI", True), ("MODE_DUI", True), ("MODE_GUI", True), ("MODE_SILENT", False)],
+)
+def test_low_memory_warning_reaches_every_interactive_ui(monkeypatch, mode, shown):
+    import scripts.install as install
+    from scripts.malcolm_constants import PresentationMode
+
+    monkeypatch.setattr(install, "host_memory_check_applies", lambda *a: True)
+    monkeypatch.setattr(install, "low_memory_warning", lambda *a: "This host has about 4 GiB of RAM.")
+
+    class UI:
+        warnings = []
+
+        def display_warning(self, message):
+            self.warnings.append(message)
+
+    ui = UI()
+    assert install.show_host_memory_warning(MalcolmConfig(), ui, getattr(PresentationMode, mode)) is True
+    assert ui.warnings == (["This host has about 4 GiB of RAM."] if shown else [])

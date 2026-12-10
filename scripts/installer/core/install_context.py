@@ -29,8 +29,7 @@ from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_CONFIGURE_DOCKER_RESOURCES,
     KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING,
     KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY,
+    KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
     KEY_INSTALLATION_ITEM_USE_HOMEBREW,
 )
 from scripts.installer.core.visibility import install_item_is_visible
@@ -231,14 +230,15 @@ class InstallContext:
         return self.get_item_value(KEY_INSTALLATION_ITEM_CONFIGURE_DOCKER_RESOURCES, default=True)
 
     @property
-    def try_docker_repository_install(self) -> bool:
-        """Get try_docker_repository_install value from items or default."""
-        return self.get_item_value(KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY, default=True)
+    def docker_install_method(self) -> "DockerInstallMethod":
+        """How to install Docker on Linux if it's missing (a DockerInstallMethod)."""
+        from scripts.installer.configs.constants.enums import DockerInstallMethod
 
-    @property
-    def try_docker_convenience_script(self) -> bool:
-        """Get try_docker_convenience_script value from items or default."""
-        return self.get_item_value(KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT, default=False)
+        value = apply_inbound(
+            KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
+            self.get_item_value(KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD, default=DockerInstallMethod.REPOSITORY),
+        )
+        return value if isinstance(value, DockerInstallMethod) else DockerInstallMethod.REPOSITORY
 
     @property
     def pull_malcolm_images(self) -> bool:

@@ -91,6 +91,13 @@ class InstallerUI(ABC):
         """
         pass
 
+    def display_warning(self, message: str) -> None:
+        """Show the user a warning they should read before going on (e.g., too little memory).
+
+        The TUI/DUI show it like any other message; the GUI shows it in a dialog titled Warning.
+        """
+        self.display_message(message)
+
     @abstractmethod
     def gather_install_options(
         self,

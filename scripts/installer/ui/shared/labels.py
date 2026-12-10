@@ -13,8 +13,6 @@ from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_DOCKER_COMPOSE_INSTALL_METHOD,
     KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
     KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY,
 )
 
 
@@ -34,9 +32,5 @@ def installation_item_display_label(key: str, base_label: str, runtime_bin: str)
         return "Container Runtime Installation Method (Docker only)"
     if key == KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING:
         return "Install Docker if Missing (Docker only)"
-    if key == KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY:
-        return "Try Docker Repository Installation (Docker only)"
-    if key == KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT:
-        return "Try Docker Convenience Script (Docker only)"
 
     return base_label

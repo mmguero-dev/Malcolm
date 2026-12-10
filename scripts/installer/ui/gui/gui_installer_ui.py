@@ -204,19 +204,31 @@ class GUIInstallerUI(InstallerUI):
         Args:
             message: The message to display
         """
+        self._show_text_dialog("Information", message)
+
+    def display_warning(self, message: str) -> None:
+        """Display a warning the user should read before going on, in a dialog titled Warning."""
+        self._show_text_dialog("Warning", message, prefix="⚠ ")
+
+    def _show_text_dialog(self, title: str, message: str, prefix: str = "") -> None:
+        """A modal dialog with message and an OK button, sized to the message (long ones wrap
+        rather than being cut off by a fixed size)."""
         self._ensure_root()
         dialog = customtkinter.CTkToplevel(self._root)
-        dialog.title("Information")
-        dialog.geometry("400x200")
-        place_window(dialog, 400, 200, over=self._root)
-        present_dialog(dialog, self._root)
+        dialog.withdraw()  # shown once it's laid out and placed
+        dialog.title(title)
 
-        label = customtkinter.CTkLabel(dialog, text=message, wraplength=350)
-        label.pack(padx=20, pady=20, fill="both", expand=True)
+        label = customtkinter.CTkLabel(dialog, text=f"{prefix}{message}", wraplength=460, justify="left", anchor="w")
+        label.pack(padx=20, pady=(20, 10), fill="both", expand=True)
 
         ok_button = customtkinter.CTkButton(dialog, text="OK", command=dialog.destroy, width=100)
-        ok_button.pack(pady=10)
+        ok_button.pack(pady=(0, 20))
+        dialog.bind("<Return>", lambda _e: dialog.destroy())
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
 
+        place_window(dialog, over=self._root)
+        present_dialog(dialog, self._root)
+        ok_button.focus_set()
         dialog.wait_window()
 
     def display_error(self, message: str) -> None:

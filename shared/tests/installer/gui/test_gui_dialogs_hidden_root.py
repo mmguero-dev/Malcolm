@@ -101,3 +101,21 @@ def test_closing_a_yes_no_question_cancels_but_no_is_an_answer(root, monkeypatch
     with pytest.raises(DialogCanceledException):
         ui.ask_yes_no("Found Malcolm tarball. Use this file?")
     assert seen == [True, True]
+
+
+def test_warning_dialog_shows_and_closes(root, monkeypatch):
+    from scripts.installer.ui.gui.gui_installer_ui import GUIInstallerUI
+
+    ui = GUIInstallerUI()
+    monkeypatch.setattr(ui, "_root", root)
+    seen, titles = [], []
+
+    def check_title():
+        dialogs = [w for w in root.winfo_children() if isinstance(w, customtkinter.CTkToplevel)]
+        titles.extend(d.title() for d in dialogs)
+
+    root.after(250, check_title)
+    _answer_when_shown(root, "OK", seen)
+    ui.display_warning("This host has about 4 GiB of RAM. " * 8)  # long text wraps instead of clipping
+    assert seen == [True]
+    assert titles == ["Warning"]

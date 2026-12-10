@@ -20,8 +20,9 @@ from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_AUTO_TWEAKS,
     KEY_INSTALLATION_ITEM_CONFIGURE_DOCKER_RESOURCES,
     KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY,
+    KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
+    LEGACY_KEY_TRY_DOCKER_CONVENIENCE_SCRIPT,
+    LEGACY_KEY_TRY_DOCKER_REPOSITORY,
     KEY_INSTALLATION_ITEM_USE_HOMEBREW,
 )
 from scripts.malcolm_common import get_malcolm_version, get_main_script_path, DumpYaml, LoadYamlOrJson
@@ -306,6 +307,7 @@ class SettingsFileHandler:
             List of installation keys that were missing and used defaults
         """
         missing_installation = []
+        installation_section = self._translate_legacy_installation_keys(installation_section)
 
         # apply installation settings directly to InstallContext.items
         for key, value in installation_section.items():
@@ -330,6 +332,31 @@ class SettingsFileHandler:
                 InstallerLogger.debug(f"Installation item {key} not found in settings file, using default")
 
         return missing_installation
+
+    def _translate_legacy_installation_keys(self, installation_section: Dict[str, Any]) -> Dict[str, Any]:
+        """Turn the Docker installation settings that dockerInstallMethod replaced on Linux
+        (tryDockerRepository, tryDockerConvenienceScript, and installDockerIfMissing where it's no
+        longer an item) into the equivalent dockerInstallMethod. Files saved before also have a
+        dockerInstallMethod, but the installer never read it, so the old settings win."""
+        from scripts.installer.configs.constants.enums import docker_install_method_from_legacy
+
+        section = dict(installation_section or {})
+        legacy_keys = [LEGACY_KEY_TRY_DOCKER_REPOSITORY, LEGACY_KEY_TRY_DOCKER_CONVENIENCE_SCRIPT]
+        if KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING not in self.install_context.items:
+            legacy_keys.append(KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING)
+        legacy = {key: section.pop(key) for key in legacy_keys if key in section}
+        if legacy and KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD in self.install_context.items:
+            method = docker_install_method_from_legacy(
+                legacy.get(KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING),
+                legacy.get(LEGACY_KEY_TRY_DOCKER_REPOSITORY),
+                legacy.get(LEGACY_KEY_TRY_DOCKER_CONVENIENCE_SCRIPT),
+            )
+            section[KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD] = method.value
+            InstallerLogger.info(
+                f"Settings file uses older Docker installation settings ({', '.join(sorted(legacy))}); "
+                f"using Docker Installation Method {method.value}"
+            )
+        return section
 
     def _build_settings_data(self, include_installation_items: bool) -> Dict[str, Any]:
         """Build the settings data structure for saving.
@@ -434,8 +461,7 @@ class SettingsFileHandler:
             KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING: "install_docker_if_missing",
             KEY_INSTALLATION_ITEM_USE_HOMEBREW: "use_homebrew",
             KEY_INSTALLATION_ITEM_CONFIGURE_DOCKER_RESOURCES: "configure_docker_resources",
-            KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY: "try_docker_repository_install",
-            KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT: "try_docker_convenience_script",
+            KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD: "docker_install_method",
         }
 
     def _get_installation_defaults(self) -> Dict[str, tuple]:
@@ -463,12 +489,9 @@ class SettingsFileHandler:
                 default_context.configure_docker_resources,
                 "Configure Docker CPU/RAM settings",
             ),
-            KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY: (
-                default_context.try_docker_repository_install,
-                "Try Docker repository installation first",
-            ),
-            KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT: (
-                default_context.try_docker_convenience_script,
-                "Try Docker convenience script if repository fails",
+            KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD: (
+                default_context.docker_install_method.value,
+                "How to install Docker on Linux if it's missing: repository, "
+                "repository_then_convenience_script, convenience_script, or skip",
             ),
         }

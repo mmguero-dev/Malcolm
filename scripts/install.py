@@ -732,8 +732,12 @@ def show_host_memory_warning(malcolm_config, ui_impl, presentation_mode: Present
         return False
 
     InstallerLogger.warning(warning)
-    if ui_impl is not None and presentation_mode in (PresentationMode.MODE_TUI, PresentationMode.MODE_DUI):
-        ui_impl.display_message(warning)
+    if ui_impl is not None and presentation_mode in (
+        PresentationMode.MODE_TUI,
+        PresentationMode.MODE_DUI,
+        PresentationMode.MODE_GUI,
+    ):
+        ui_impl.display_warning(warning)
     return True
 
 

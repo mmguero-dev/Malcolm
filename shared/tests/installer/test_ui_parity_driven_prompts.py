@@ -29,9 +29,7 @@ from scripts.installer.configs.constants.configuration_item_keys import (
 )
 from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_AUTO_TWEAKS,
-    KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT,
+    KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
     KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES,
     KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES,
 )
@@ -63,9 +61,7 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
         # Answers for installation items (booleans with simple dependencies)
         self.install_answers = {
             KEY_INSTALLATION_ITEM_AUTO_TWEAKS: True,
-            KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING: True,
-            KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY: True,
-            KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT: False,
+            KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD: "repository",
             # image source exclusivity: pick one
             KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES: True,
             KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES: False,
@@ -283,8 +279,7 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
         # Installation answers remain meaningful but not env-affecting
         self.install_answers.update(
             {
-                KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY: False,
-                KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT: False,
+                KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD: "skip",
                 KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES: False,
                 KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES: False,
             }

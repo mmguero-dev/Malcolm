@@ -36,6 +36,7 @@ from scripts.installer.configs.constants.installation_item_keys import (
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_RUNTIME_BIN
 from scripts.installer.configs.constants.enums import (
     DockerComposeInstallMethod,
+    DockerInstallMethod,
     InstallerResult,
 )
 
@@ -232,31 +233,38 @@ class LinuxInstaller(BaseInstaller):
         elif runtime_bin != "docker":
             return False
 
+        method = install_context.docker_install_method
+        use_repository = method in (
+            DockerInstallMethod.REPOSITORY,
+            DockerInstallMethod.REPOSITORY_THEN_CONVENIENCE_SCRIPT,
+        )
+        use_script = method in (
+            DockerInstallMethod.CONVENIENCE_SCRIPT,
+            DockerInstallMethod.REPOSITORY_THEN_CONVENIENCE_SCRIPT,
+        )
+
         # Dry run: report intended actions, skip changes
         if self.config_only or self.dry_run:
             actions = []
-            if install_context.try_docker_repository_install:
-                actions.append("install from official repository")
-            if install_context.try_docker_convenience_script:
-                actions.append("install via convenience script")
+            if use_repository:
+                actions.append("install from Docker's package repository")
+            if use_script:
+                actions.append(
+                    "install via convenience script" + (" if that fails" if use_repository else "")
+                )
             if not actions:
-                actions.append("no install (skipped by context)")
+                actions.append("no install (Docker Installation Method is skip)")
             InstallerLogger.info(f"Dry run: would attempt Docker installation: {', '.join(actions)}")
             return True
 
-        # Use InstallContext decisions for installation method
-        if not install_context.install_docker_if_missing:
-            return False
-
-        # Try repository installation first
-        if install_context.try_docker_repository_install:
+        if use_repository:
             if self._install_docker_from_repo():
                 return self._finalize_docker_installation(install_context, runtime_bin)
 
-        # Fall back to convenience script
-        if install_context.try_docker_convenience_script:
+        if use_script:
             InstallerLogger.info(
-                "Docker not installed via official repositories. Attempting to install Docker via convenience script (see https://github.com/docker/docker-install)"
+                ("Docker not installed via official repositories. " if use_repository else "")
+                + "Attempting to install Docker via convenience script (see https://github.com/docker/docker-install)"
             )
             if self._install_docker_convenience_script():
                 return self._finalize_docker_installation(install_context, runtime_bin)
