@@ -103,3 +103,35 @@ def place_window(window, width: Optional[int] = None, height: Optional[int] = No
         tkinter.Wm.wm_geometry(window, f"+{x}+{y}")
     except Exception:
         pass  # placement is cosmetic; the window manager's choice is fine
+
+
+def present_dialog(dialog, parent=None) -> None:
+    """Show a dialog in front, focused and modal, whether or not its parent window is showing.
+
+    Tk maps a window that's transient for a hidden (withdrawn) parent in the parent's state, so it
+    stays hidden, and the caller's wait_window() then waits forever: the GUI's yes/no questions
+    before the main window appears (e.g., "Found Malcolm tarball...") never showed. So a dialog is
+    only made transient for a parent that's showing, and it's always shown explicitly. The grab
+    (modality) is retried once if the dialog isn't viewable yet, since grab_set() fails until it is.
+    """
+
+    def attempt(step, *args):
+        try:
+            step(*args)
+            return True
+        except Exception:
+            return False
+
+    try:
+        if parent is not None and parent.winfo_viewable():
+            dialog.transient(parent)
+    except Exception:
+        pass
+    attempt(dialog.deiconify)
+    attempt(dialog.lift)
+    if attempt(dialog.attributes, "-topmost", True):
+        attempt(dialog.after, 150, lambda: attempt(dialog.attributes, "-topmost", False))
+    attempt(dialog.focus_force)
+    attempt(dialog.update_idletasks)
+    if not attempt(dialog.grab_set):
+        attempt(dialog.after, 100, lambda: attempt(dialog.grab_set))

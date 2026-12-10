@@ -19,6 +19,7 @@ from scripts.installer.utils.file_utils import (
 )
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_RUNTIME_BIN
 from scripts.installer.configs.constants.enums import InstallerResult
+from scripts.malcolm_common import DialogCanceledException
 
 
 def _ask_yes_no(ui_impl, question: str, default: bool) -> bool:
@@ -26,6 +27,8 @@ def _ask_yes_no(ui_impl, question: str, default: bool) -> bool:
         if ui_impl is None:
             return default
         return bool(ui_impl.ask_yes_no(question, default=default))
+    except DialogCanceledException:
+        raise  # the user cancelled: stop, rather than carry on with the default
     except Exception:
         return default
 
@@ -36,6 +39,8 @@ def _ask_string(ui_impl, prompt: str, default: str) -> str:
             return default
         value = ui_impl.ask_string(prompt, default)
         return value or default
+    except DialogCanceledException:
+        raise  # the user cancelled: stop, rather than carry on with the default
     except Exception:
         return default
 

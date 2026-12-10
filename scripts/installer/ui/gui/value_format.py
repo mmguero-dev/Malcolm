@@ -9,6 +9,7 @@ Nothing here imports tkinter, so the headless installer tests can cover it. The 
 config_item_widget.py call these and stay thin.
 """
 
+from enum import Enum
 from typing import Any, Iterable, List, Optional, Tuple
 
 from scripts.installer.core.config_item import str_to_list
@@ -83,10 +84,16 @@ def choice_pairs(choices: Iterable[Any]) -> List[Tuple[str, Any]]:
     return pairs
 
 
+def _choice_key(value: Any) -> Any:
+    # an Enum and its value are the same choice: InstallContext offers the Docker install methods
+    #   as strings ("repository") and stores the Enum it converts them to
+    return value.value if isinstance(value, Enum) else value
+
+
 def display_for_value(pairs: List[Tuple[str, Any]], value: Any) -> str:
     """Display text of the choice whose value is value, or "" when none is (nothing picked yet)."""
     for display, choice_value in pairs:
-        if choice_value == value:
+        if _choice_key(choice_value) == _choice_key(value):
             return display
     return ""
 

@@ -39,6 +39,7 @@ from scripts.malcolm_constants import (
 )
 
 from scripts.malcolm_common import (
+    DialogCanceledException,
     ClearScreen,
     DoDynamicImport,
     DotEnvDynamic,
@@ -1215,7 +1216,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, DialogCanceledException):
+        # Ctrl+C, or a prompt cancelled (Cancel/Esc in the DUI and GUI, or closing a GUI dialog)
         InstallerLogger.error("Installation cancelled by user.")
         sys.exit(1)
     except Exception as e:

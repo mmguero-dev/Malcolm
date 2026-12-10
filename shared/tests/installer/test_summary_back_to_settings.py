@@ -118,3 +118,20 @@ def test_interactive_configuration_cancelled(monkeypatch):
 
     ui = _FakeUI([False])
     assert install.run_interactive_configuration(ui, MalcolmConfig(), InstallContext(), False) is False
+
+
+def test_artifact_prompts_pass_a_cancel_through():
+    from scripts.installer.utils import artifact_utils
+    from scripts.malcolm_common import DialogCanceledException
+
+    class Cancels:
+        def ask_yes_no(self, *a, **k):
+            raise DialogCanceledException("closed")
+
+        def ask_string(self, *a, **k):
+            raise DialogCanceledException("closed")
+
+    with pytest.raises(DialogCanceledException):
+        artifact_utils._ask_yes_no(Cancels(), "Use this file?", True)
+    with pytest.raises(DialogCanceledException):
+        artifact_utils._ask_string(Cancels(), "Install path", "/x")

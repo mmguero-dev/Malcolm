@@ -169,11 +169,23 @@ if "$MKDIR" "$DESTDIR"; then
   "$CP" $VERBOSE ./scripts/install.py "$DESTDIR/scripts/"
   "$CP" $VERBOSE ./scripts/install.py "$RUN_PATH/"
   git ls-files ./scripts/installer | rsync -R --files-from=- ./ "$DESTDIR/"
-  "$RM" -rf "$DESTDIR/shared/tests" "$DESTDIR/scripts/installer/ui/gui"
   pushd "./scripts" >/dev/null 2>&1
   git ls-files ./installer | rsync -R --files-from=- ./ "$RUN_PATH/"
-  "$RM" -rf "$RUN_PATH/shared/tests" "$RUN_PATH/installer/ui/gui"
   popd >/dev/null 2>&1
+
+  # the installer's GUI shows the Malcolm and Hedgehog logos; it looks for them in docs/images,
+  #   which isn't packaged, and then in installer/ui/gui/assets, so put copies there
+  for GUI_ASSETS_DIR in "$DESTDIR/scripts/installer/ui/gui/assets" "$RUN_PATH/installer/ui/gui/assets"; do
+    "$MKDIR" $VERBOSE -p "$GUI_ASSETS_DIR"
+    for LOGO in ./docs/images/icon/icon.png \
+                ./docs/images/icon/icon_dark.png \
+                ./docs/images/hedgehog/logo/hedgehog-color-large.png \
+                ./docs/images/hedgehog/logo/hedgehog-color.png; do
+      if [[ -f "$LOGO" ]]; then
+        "$CP" $VERBOSE "$LOGO" "$GUI_ASSETS_DIR/"
+      fi
+    done
+  done
 
   "$CP" $VERBOSE ./scripts/malcolm_common.py "$DESTDIR/scripts/"
   "$CP" $VERBOSE ./scripts/malcolm_common.py "$RUN_PATH/"
@@ -237,6 +249,8 @@ if "$MKDIR" "$DESTDIR"; then
 
   echo ""
   echo "To install and configure Malcolm, run install.py" | "$TEE" -a "$README"
+  echo "  install.py needs these next to it: the installer/ directory, malcolm_common.py," | "$TEE" -a "$README"
+  echo "  malcolm_constants.py and malcolm_utils.py (and the Malcolm .tar.gz to install)" | "$TEE" -a "$README"
   echo "" | "$TEE" -a "$README"
   echo "To start, stop, restart, etc. Malcolm:" | "$TEE" -a "$README"
   echo "  Use the control scripts in the \"scripts/\" directory:" | "$TEE" -a "$README"

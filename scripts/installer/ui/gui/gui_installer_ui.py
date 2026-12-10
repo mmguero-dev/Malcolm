@@ -8,11 +8,11 @@
 from typing import Optional, TYPE_CHECKING
 import customtkinter
 
-from scripts.malcolm_common import UserInterfaceMode
+from scripts.malcolm_common import DialogCanceledException, UserInterfaceMode
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.ui.shared.installer_ui import InstallerUI
 from scripts.installer.ui.gui.components.dialog import show_error_dialog, show_confirmation_dialog
-from scripts.installer.ui.gui.window_placement import place_window
+from scripts.installer.ui.gui.window_placement import place_window, present_dialog
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -65,13 +65,17 @@ class GUIInstallerUI(InstallerUI):
             True for yes, False for no
         """
         self._ensure_root()
-        return show_confirmation_dialog(
+        answer = show_confirmation_dialog(
             self._root,
             message,
             title="Confirm",
             ok_text="Yes",
             cancel_text="No",
         )
+        if answer is None:
+            # closed with the window's close button: cancel, as Cancel/Esc does in the DUI
+            raise DialogCanceledException(message)
+        return answer
 
     def ask_string(self, prompt: str, default: str = "", force_interaction: bool = False) -> Optional[str]:
         """Ask the user for a string input using a GUI dialog.
@@ -82,7 +86,10 @@ class GUIInstallerUI(InstallerUI):
             force_interaction: Force user interaction even if in non-interactive mode
 
         Returns:
-            The user's input string, or None if cancelled
+            The user's input string
+
+        Raises:
+            DialogCanceledException: if the user cancelled (Cancel, Esc, or closing the window)
         """
         self._ensure_root()
 
@@ -92,7 +99,7 @@ class GUIInstallerUI(InstallerUI):
         dialog.title("Input Required")
         dialog.geometry("400x200")
         place_window(dialog, 400, 200, over=self._root)
-        dialog.grab_set()
+        present_dialog(dialog, self._root)
 
         label = customtkinter.CTkLabel(dialog, text=prompt, wraplength=350)
         label.pack(padx=20, pady=20)
@@ -107,7 +114,10 @@ class GUIInstallerUI(InstallerUI):
             dialog.destroy()
 
         def on_cancel():
+            result[0] = None
             dialog.destroy()
+
+        dialog.protocol("WM_DELETE_WINDOW", on_cancel)
 
         button_frame = customtkinter.CTkFrame(dialog, fg_color="transparent")
         button_frame.pack(padx=20, pady=20, fill="x")
@@ -123,6 +133,9 @@ class GUIInstallerUI(InstallerUI):
 
         dialog.wait_window()
 
+        if result[0] is None:
+            # Cancel, Esc or the close button: cancel, as the DUI's prompts do
+            raise DialogCanceledException(prompt)
         return result[0]
 
     def ask_password(self, prompt: str, default: str = "") -> Optional[str]:
@@ -133,7 +146,10 @@ class GUIInstallerUI(InstallerUI):
             default: Default value if user just presses enter
 
         Returns:
-            The user's password input, or None if cancelled
+            The user's password input
+
+        Raises:
+            DialogCanceledException: if the user cancelled (Cancel, Esc, or closing the window)
         """
         self._ensure_root()
 
@@ -143,7 +159,7 @@ class GUIInstallerUI(InstallerUI):
         dialog.title("Password Required")
         dialog.geometry("400x200")
         place_window(dialog, 400, 200, over=self._root)
-        dialog.grab_set()
+        present_dialog(dialog, self._root)
 
         label = customtkinter.CTkLabel(dialog, text=prompt, wraplength=350)
         label.pack(padx=20, pady=20)
@@ -158,7 +174,10 @@ class GUIInstallerUI(InstallerUI):
             dialog.destroy()
 
         def on_cancel():
+            result[0] = None
             dialog.destroy()
+
+        dialog.protocol("WM_DELETE_WINDOW", on_cancel)
 
         button_frame = customtkinter.CTkFrame(dialog, fg_color="transparent")
         button_frame.pack(padx=20, pady=20, fill="x")
@@ -174,6 +193,9 @@ class GUIInstallerUI(InstallerUI):
 
         dialog.wait_window()
 
+        if result[0] is None:
+            # Cancel, Esc or the close button: cancel, as the DUI's prompts do
+            raise DialogCanceledException(prompt)
         return result[0]
 
     def display_message(self, message: str) -> None:
@@ -187,7 +209,7 @@ class GUIInstallerUI(InstallerUI):
         dialog.title("Information")
         dialog.geometry("400x200")
         place_window(dialog, 400, 200, over=self._root)
-        dialog.grab_set()
+        present_dialog(dialog, self._root)
 
         label = customtkinter.CTkLabel(dialog, text=message, wraplength=350)
         label.pack(padx=20, pady=20, fill="both", expand=True)

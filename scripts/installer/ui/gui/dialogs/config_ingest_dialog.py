@@ -21,7 +21,7 @@ from tkinter import filedialog
 
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.ui.gui.components.dialog import show_message_dialog, show_confirmation_dialog
-from scripts.installer.ui.gui.window_placement import place_window
+from scripts.installer.ui.gui.window_placement import place_window, present_dialog
 
 # which version of the dialog to show (see settings_prompt_kind)
 PROMPT_FOUND = "found"
@@ -156,7 +156,6 @@ class LoadSettingsDialog:
         dialog.withdraw()  # shown once its contents are built, not as an empty window first
         self.dialog = dialog
         dialog.title("Malcolm Settings")
-        dialog.transient(self.parent)
         dialog.protocol("WM_DELETE_WINDOW", lambda: self._close(self.choose_cancel))
 
         heading, body = self._text()
@@ -192,15 +191,7 @@ class LoadSettingsDialog:
 
         # size to the content, then center on the monitor with the pointer (the parent is hidden)
         place_window(dialog, over=self.parent)
-        dialog.deiconify()
-        dialog.lift()
-        dialog.attributes("-topmost", True)
-        dialog.after(100, lambda: dialog.attributes("-topmost", False))
-        dialog.focus_force()
-        try:
-            dialog.grab_set()
-        except Exception:
-            pass  # not viewable yet; still works, just not modal
+        present_dialog(dialog, self.parent)
 
         dialog.wait_window()
         return self.result or (False, None)

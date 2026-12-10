@@ -134,3 +134,33 @@ def test_settings_with_choices_use_a_choice_widget():
         if item.choices and item.widget_type not in (WidgetType.SELECT, WidgetType.RADIO)
     ]
     assert free_text == []
+
+
+def test_enum_values_match_their_string_choices():
+    from enum import Enum
+
+    class Method(Enum):
+        REPOSITORY = "repository"
+        SKIP = "skip"
+
+    pairs = choice_pairs(["repository", "skip"])
+    assert display_for_value(pairs, Method.REPOSITORY) == "repository"
+    assert display_for_value(choice_pairs([Method.SKIP]), "skip") == "Method.SKIP"
+
+
+def test_every_installation_option_dropdown_shows_its_value():
+    """InstallContext stores Enums for choices it offers as strings; the dropdown must still show
+    the current value, and keep showing a value after it's picked."""
+    from scripts.installer.core.install_context import InstallContext
+
+    for platform in ("linux", "macos", "windows"):
+        context = InstallContext()
+        context.initialize_for_platform(platform)
+        for key, item in context.items.items():
+            if not item.choices:
+                continue
+            pairs = choice_pairs(item.choices)
+            assert display_for_value(pairs, context.get_value(key)), (platform, key)
+            for display, value in pairs:
+                context.set_value(key, value)
+                assert display_for_value(pairs, context.get_value(key)) == display, (platform, key, value)

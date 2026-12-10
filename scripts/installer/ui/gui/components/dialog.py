@@ -10,7 +10,7 @@ Custom dialog components for the Malcolm installer GUI.
 
 import customtkinter
 
-from scripts.installer.ui.gui.window_placement import place_window
+from scripts.installer.ui.gui.window_placement import place_window, present_dialog
 
 
 def show_message_dialog(parent, message, title="Message", message_type="info", width=400, height=200):
@@ -28,16 +28,8 @@ def show_message_dialog(parent, message, title="Message", message_type="info", w
     dialog = customtkinter.CTkToplevel(parent)
     dialog.title(title)
     dialog.geometry(f"{width}x{height}")
-    dialog.transient(parent)
     place_window(dialog, width, height, over=parent)
-
-    dialog.update_idletasks()
-
-    try:
-        dialog.grab_set()
-    except Exception:
-        # Parent not viewable — dialog still works, just won't be modal
-        pass
+    present_dialog(dialog, parent)
 
     label = customtkinter.CTkLabel(dialog, text=message, wraplength=width - 50)
     label.pack(padx=20, pady=20, fill="both", expand=True)
@@ -86,23 +78,17 @@ def show_confirmation_dialog(
         accent_colors (dict): Optional dict with 'primary', 'hover', 'text' color keys
 
     Returns:
-        bool: True if OK was pressed, False if Cancel was pressed
+        True if OK was pressed, False if Cancel was pressed, or None if the window was closed
+        (its close button) without either; None is falsy, so callers that only care about OK
+        can treat it like Cancel
     """
-    result = [False]  # list wrapper so inner callbacks can mutate
+    result = [None]  # list wrapper so inner callbacks can mutate
 
     dialog = customtkinter.CTkToplevel(parent)
     dialog.title(title)
     dialog.geometry(f"{width}x{height}")
-    dialog.transient(parent)
     place_window(dialog, width, height, over=parent)
-
-    dialog.update_idletasks()
-
-    try:
-        dialog.grab_set()
-    except Exception:
-        # Parent not viewable — dialog still works, just won't be modal
-        pass
+    present_dialog(dialog, parent)
 
     # Message
     label = customtkinter.CTkLabel(dialog, text=message, wraplength=width - 50)
@@ -115,6 +101,10 @@ def show_confirmation_dialog(
     # Set result and close dialog
     def on_ok():
         result[0] = True
+        dialog.destroy()
+
+    def on_cancel():
+        result[0] = False
         dialog.destroy()
 
     # Button styling with accent colors
@@ -134,7 +124,7 @@ def show_confirmation_dialog(
 
     # Cancel button
     cancel_button = customtkinter.CTkButton(
-        button_frame, text=cancel_text, command=dialog.destroy, width=100, **button_kwargs
+        button_frame, text=cancel_text, command=on_cancel, width=100, **button_kwargs
     )
     cancel_button.pack(side="right")
 

@@ -204,7 +204,17 @@ PYCODE
   cp ./.envrc.example "$MALCOLM_DEST_DIR/.envrc.example"
   cp ./scripts/install.py "$MALCOLM_DEST_DIR/scripts/"
   cp -r ./scripts/installer/ "$MALCOLM_DEST_DIR/scripts/"
-  rm -rf "$MALCOLM_DEST_DIR/shared/tests" "$MALCOLM_DEST_DIR/scripts/installer/ui/gui"
+  # the installer's GUI shows the Malcolm and Hedgehog logos; it looks for them in docs/images,
+  #   which isn't copied here, and then in installer/ui/gui/assets, so put copies there
+  mkdir -p "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/"
+  for LOGO in ./docs/images/icon/icon.png \
+              ./docs/images/icon/icon_dark.png \
+              ./docs/images/hedgehog/logo/hedgehog-color-large.png \
+              ./docs/images/hedgehog/logo/hedgehog-color.png; do
+    if [[ -f "$LOGO" ]]; then
+      cp "$LOGO" "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/"
+    fi
+  done
   cp ./scripts/tx-rx-secure.sh "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/control.py "$MALCOLM_DEST_DIR/scripts/"
   pushd "$MALCOLM_DEST_DIR/scripts/" >/dev/null 2>&1

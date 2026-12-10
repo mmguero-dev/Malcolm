@@ -24,6 +24,11 @@ def _malcolm_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent.parent.parent.parent
 
 
+# copies of the logos that scripts/malcolm_appliance_packager.sh puts beside the GUI code, for a
+#   packaged installer that has no docs/ directory next to it
+_ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+
+
 def _load_first_available(paths: List[Path]) -> Image.Image:
     for path in paths:
         if path.exists():
@@ -42,12 +47,16 @@ def load_profile_images() -> Tuple[Image.Image, Image.Image]:
         [
             malcolm_dir / "docs/images/icon/icon.png",
             malcolm_dir / "docs/images/icon/icon_dark.png",
+            _ASSETS_DIR / "icon.png",
+            _ASSETS_DIR / "icon_dark.png",
         ]
     )
     hedgehog_image = _load_first_available(
         [
             malcolm_dir / "docs/images/hedgehog/logo/hedgehog-color-large.png",
             malcolm_dir / "docs/images/hedgehog/logo/hedgehog-color.png",
+            _ASSETS_DIR / "hedgehog-color-large.png",
+            _ASSETS_DIR / "hedgehog-color.png",
         ]
     )
     return malcolm_image, hedgehog_image

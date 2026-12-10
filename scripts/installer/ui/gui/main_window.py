@@ -27,7 +27,7 @@ from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_RUN
 from scripts.installer.ui.gui.model_binding import widget_alive
 from scripts.installer.ui.gui.value_format import format_entry_text
 from scripts.installer.configs.constants.enums import BACK_TO_SETTINGS_LABEL, SummaryChoice
-from scripts.installer.ui.gui.window_placement import place_window
+from scripts.installer.ui.gui.window_placement import place_window, present_dialog
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -592,8 +592,7 @@ class MainWindow:
         dialog = customtkinter.CTkToplevel(self.root)
         dialog.title("Configuration Issues")
         dialog.geometry("650x450")
-        dialog.transient(self.root)
-        dialog.grab_set()
+        present_dialog(dialog, self.root)
 
         place_window(dialog, 650, 450, over=self.root)
 
