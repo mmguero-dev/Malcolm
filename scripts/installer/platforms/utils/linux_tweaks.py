@@ -165,6 +165,15 @@ def apply_sysctl(malcolm_config, config_dir: str, platform, ctx) -> tuple[Instal
     )
 
 
+KERNEL_PARAMETERS_RESTART_REASON = "added cgroup kernel parameters (take effect at the next boot)"
+
+
+def _note_restart(platform, reason: str) -> None:
+    note = getattr(platform, "note_restart_needed", None)
+    if callable(note):
+        note(reason)
+
+
 def apply_security_limits(malcolm_config, config_dir: str, platform, ctx) -> tuple[InstallerResult, str]:
     if not _should_apply_tweak(ctx, "security_limits"):
         return InstallerResult.SKIPPED, "Security limits not selected"
@@ -192,6 +201,8 @@ def apply_security_limits(malcolm_config, config_dir: str, platform, ctx) -> tup
         return InstallerResult.FAILURE, "Security limits exception"
     if ok:
         logger.info(msg)
+        if msg.startswith("Wrote"):
+            _note_restart(platform, f"set file and memory limits in {limits_file} (take effect at the next login)")
         return InstallerResult.SUCCESS, "Security limits applied"
     if "No permission" in msg:
         logger.warning(msg)
@@ -227,6 +238,8 @@ def apply_systemd_limits(malcolm_config, config_dir: str, platform, ctx) -> tupl
         return InstallerResult.FAILURE, "Systemd limits exception"
     if ok:
         logger.info(msg)
+        if msg.startswith("Wrote"):
+            _note_restart(platform, f"changed systemd's default limits in {limits_file}")
         return InstallerResult.SUCCESS, "Systemd limits applied"
     if "No permission" in msg:
         logger.warning(msg)
@@ -299,6 +312,7 @@ def apply_grub_cgroup(
             err, out = platform.run_process(['kernelstub', '-a', ' '.join(params)])
             if err == 0:
                 logger.info("Applied new kernel parameters with kernelstub")
+                _note_restart(platform, KERNEL_PARAMETERS_RESTART_REASON)
                 return InstallerResult.SUCCESS, "cgroup kernel parameters applied"
             logger.error(f"Failed to apply kernel parameters with kernelstub: {' '.join(out)}")
             return InstallerResult.FAILURE, "cgroup kernel parameters failed"
@@ -307,6 +321,7 @@ def apply_grub_cgroup(
             err, out = platform.run_process(['grubby', '--update-kernel=ALL', f"--args={' '.join(params)}"])
             if err == 0:
                 logger.info("Applied new kernel parameters with grubby")
+                _note_restart(platform, KERNEL_PARAMETERS_RESTART_REASON)
                 return InstallerResult.SUCCESS, "cgroup kernel parameters applied"
             logger.error(f"Failed to apply kernel parameters with grubby: {' '.join(out)}")
             return InstallerResult.FAILURE, "cgroup kernel parameters failed"
@@ -352,6 +367,7 @@ def apply_grub_cgroup(
 
                 if err == 0:
                     logger.info(f"Applied new kernel parameters to {grub_file}")
+                    _note_restart(platform, KERNEL_PARAMETERS_RESTART_REASON)
                     return InstallerResult.SUCCESS, "cgroup kernel parameters applied"
                 logger.error(f"Failed to apply cgroup kernel parameters to {grub_file}: {' '.join(out)}")
                 return InstallerResult.FAILURE, "cgroup kernel parameters failed"

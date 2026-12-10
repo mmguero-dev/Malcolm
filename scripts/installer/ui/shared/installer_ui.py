@@ -91,11 +91,13 @@ class InstallerUI(ABC):
         """
         pass
 
-    def run_with_progress(self, title: str, task, description: str = ""):
+    def run_with_progress(self, title: str, task, description: str = "", finished_text=None):
         """Run task() (a long step, like the installation itself) and return what it returns.
 
         The terminal UIs just run it (its log messages print as it goes). The GUI runs it in the
-        background and shows the activity meanwhile, so the window doesn't look frozen.
+        background and shows the activity meanwhile, so the window doesn't look frozen;
+        finished_text (a string, or a callable returning one after the task) is what it shows
+        when the task succeeds.
         """
         return task()
 

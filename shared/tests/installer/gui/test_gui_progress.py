@@ -123,3 +123,21 @@ def test_a_failing_task_is_reported_and_its_error_raised(root, gui):
     with pytest.raises(RuntimeError, match="apt-get failed"):
         gui.run_with_progress("Installing Malcolm", task)
     assert "apt-get failed" in window._progress_status.cget("text")
+
+
+def test_finished_text_is_shown_when_the_task_succeeds(root, gui):
+    window = gui._main_window
+    clicked = []
+    _once_progress_shows(
+        window,
+        lambda: _click_when(
+            root,
+            lambda: window._save_button.cget("state") == "normal",
+            lambda: window._save_button,
+            clicked,
+        ),
+    )
+    assert gui.run_with_progress(
+        "Installing Malcolm", lambda: True, finished_text=lambda: "Finished. Reboot this system before starting Malcolm."
+    )
+    assert window._progress_status.cget("text") == "Finished. Reboot this system before starting Malcolm."

@@ -282,6 +282,7 @@ class LinuxInstaller(BaseInstaller):
 
         # Verify installation
         if self.is_docker_installed(retry=6, retry_sleep_sec=5, runtime_bin=runtime_bin):
+            self.note_restart_needed("installed Docker")
             if runtime_bin == "docker":
                 self._add_users_to_docker_group(install_context.docker_extra_users)
             return True
@@ -503,6 +504,7 @@ class LinuxInstaller(BaseInstaller):
                 continue
             err, out = self.run_process(["usermod", "-a", "-G", "docker", user])
             if err == 0:
+                self.note_restart_needed(f"added {user} to the docker group (takes effect at {user}'s next login)")
                 if self.debug:
                     InstallerLogger.info(f'Adding {user} to "docker" group succeeded')
             else:

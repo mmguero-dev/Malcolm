@@ -291,7 +291,7 @@ class GUIInstallerUI(InstallerUI):
                 return
             call()
 
-    def run_with_progress(self, title: str, task, description: str = ""):
+    def run_with_progress(self, title: str, task, description: str = "", finished_text=None):
         """Run task() in a background thread while the main window shows its progress.
 
         The window stays responsive: a moving progress bar, the latest status, the elapsed time
@@ -341,7 +341,8 @@ class GUIInstallerUI(InstallerUI):
             if "error" in outcome:
                 window.progress_finish(False, f"Failed: {outcome['error']}")
             elif outcome.get("result"):
-                window.progress_finish(True, "Finished. Click Close to finish up.")
+                text = finished_text() if callable(finished_text) else finished_text
+                window.progress_finish(True, text or "Finished. Click Close to finish up.")
             else:
                 window.progress_finish(False, "Failed; see the log above for details.")
 

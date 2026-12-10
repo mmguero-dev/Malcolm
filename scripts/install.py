@@ -76,6 +76,7 @@ from scripts.installer.configs.constants.constants import MAIN_MENU_ITEM_KEYS
 
 from scripts.installer.core.malcolm_config import LoadSource, MalcolmConfig
 from scripts.installer.core.install_context import InstallContext
+from scripts.installer.platforms.base import format_restart_notice
 from scripts.installer.core.validation import (
     validate_required,
     format_validation_summary,
@@ -1187,12 +1188,30 @@ def main():
         InstallerLogger.info("Dry run: executing no-op pass over installation steps for reporting only") # fmt: skip
 
     def run_installation():
-        return platform_installer.run_installation(
+        ok = platform_installer.run_installation(
             malcolm_config,
             dirs.output_dir,
             install_context,
             parsed_args.malcolmComposeFile,
         )
+        # changes that need a reboot (installing Docker, the docker group, limits, kernel
+        #   parameters): say so last, in the log and to the user in every interactive UI
+        restart_reasons = list(getattr(platform_installer, "restart_reasons", None) or [])
+        if ok and restart_reasons:
+            notice = format_restart_notice(restart_reasons)
+            InstallerLogger.warning(notice)
+            if (ui_impl is not None) and presentation_mode in (
+                PresentationMode.MODE_TUI,
+                PresentationMode.MODE_DUI,
+                PresentationMode.MODE_GUI,
+            ):
+                ui_impl.display_warning(notice)
+        return ok
+
+    def finished_text():
+        if getattr(platform_installer, "restart_reasons", None):
+            return "Finished. Reboot this system before starting Malcolm."
+        return "Finished. Click Close to finish up."
 
     if (ui_impl is not None) and not (control_flow.is_dry_run() or control_flow.is_config_only()):
         # the GUI shows activity while this runs (it can take a while); the terminal UIs just run it
@@ -1201,6 +1220,7 @@ def main():
             run_installation,
             "Installing Malcolm can take several minutes (installing Docker, loading or pulling container "
             "images, and so on). Its progress is logged below.",
+            finished_text=finished_text,
         )
     else:
         install_ok = run_installation()
