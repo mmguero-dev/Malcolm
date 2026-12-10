@@ -12,7 +12,7 @@ that are specific to Linux platforms, including Docker installation methods
 and Linux-specific system configuration options.
 """
 
-from scripts.installer.core.config_item import ConfigItem, ListOfStringsConfigItem
+from scripts.installer.core.config_item import ConfigItem, WordListConfigItem
 from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_DOCKER_COMPOSE_INSTALL_METHOD,
     KEY_INSTALLATION_ITEM_DOCKER_EXTRA_USERS,
@@ -67,14 +67,14 @@ CONFIG_ITEM_DOCKER_COMPOSE_INSTALL_METHOD = ConfigItem(
 )
 
 # Docker installation questions (exactly matching original installer prompts)
-CONFIG_ITEM_DOCKER_EXTRA_USERS = ListOfStringsConfigItem(
+CONFIG_ITEM_DOCKER_EXTRA_USERS = WordListConfigItem(
     key=KEY_INSTALLATION_ITEM_DOCKER_EXTRA_USERS,
     label='Docker Users',
     default_value=GetNonRootMalcolmUserNames(),
     accept_blank=True,
     validator=lambda x: isinstance(x, list) and all(isinstance(user, str) for user in x),
     widget_type=WidgetType.TEXT,
-    question="Add non-root users to the 'docker' group during installation (comma separated list, blank for none)",
+    question="Add non-root users to the 'docker' group during installation (separated by commas or spaces, blank for none)",
     metadata={
         "visible_when_runtime": "docker",
     },

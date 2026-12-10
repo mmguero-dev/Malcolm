@@ -12,7 +12,7 @@ including file extraction and preservation configuration.
 from typing import Tuple
 
 
-from scripts.installer.core.config_item import ConfigItem, ListOfStringsConfigItem
+from scripts.installer.core.config_item import ConfigItem, WordListConfigItem
 from scripts.installer.configs.constants.enums import (
     FileExtractionMode,
     FilePreservationMode,
@@ -128,12 +128,12 @@ CONFIG_ITEM_PIPELINE_WORKERS = ConfigItem(
     widget_type=WidgetType.NUMBER,
 )
 
-CONFIG_ITEM_PIPELINE_SCANNERS = ListOfStringsConfigItem(
+CONFIG_ITEM_PIPELINE_SCANNERS = WordListConfigItem(
     key=KEY_CONFIG_ITEM_PIPELINE_SCANNERS,
     label="Enabled Strelka Scanners",
     default_value=["default"],
     validator=lambda x: isinstance(x, str) or (isinstance(x, list) and all(isinstance(dataset, str) for dataset in x)),
-    question='Comma-separated list of Strelka scanners to enable',
+    question='Strelka scanners to enable, separated by commas or spaces',
     widget_type=WidgetType.TEXT,
     accept_blank=True,
 )

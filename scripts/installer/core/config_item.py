@@ -11,7 +11,7 @@ for all Malcolm configuration items.
 """
 
 from dataclasses import dataclass, field, InitVar
-from typing import Any, Callable, Optional, Tuple, Union
+from typing import Any, Callable, List, Optional, Tuple, Union
 
 from scripts.malcolm_constants import WidgetType
 from scripts.installer.utils.logger_utils import InstallerLogger
@@ -151,11 +151,14 @@ def str_to_list(s):
 class ListOfStringsConfigItem(ConfigItem):
     """Custom ConfigItem that converts comma-separated strings to lists of strings"""
 
+    def _to_list(self, value: Any) -> List[str]:
+        return str_to_list(value)
+
     def set_value(self, value: Any) -> Tuple[bool, str]:
         """Set and validate a new value, with automatic string-to-list conversion."""
 
         # Convert string input to list if needed
-        converted_value = str_to_list(value)
+        converted_value = self._to_list(value)
 
         # Now validate the converted value
         if self.validator:
@@ -173,3 +176,12 @@ class ListOfStringsConfigItem(ConfigItem):
         self.is_modified = True
         self.value = converted_value
         return True, ""
+
+
+class WordListConfigItem(ListOfStringsConfigItem):
+    """A list of single words (e.g., user names), typed separated by commas, spaces or both:
+    "vagrant analyst", "vagrant,analyst" and "vagrant, analyst" are all [vagrant, analyst]."""
+
+    def _to_list(self, value: Any) -> List[str]:
+        return [word for item in str_to_list(value) for word in str(item).split()]
+

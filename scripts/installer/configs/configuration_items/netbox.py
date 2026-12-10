@@ -10,7 +10,7 @@ This module contains all configuration items related to NetBox settings,
 including NetBox instance management and network traffic enrichment options.
 """
 
-from scripts.installer.core.config_item import ConfigItem, ListOfStringsConfigItem
+from scripts.installer.core.config_item import ConfigItem, WordListConfigItem
 from scripts.installer.configs.constants.enums import NetboxMode
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_NETBOX_AUTO_POPULATE,
@@ -122,7 +122,7 @@ CONFIG_ITEM_NETBOX_SITE_NAME = ConfigItem(
     widget_type=WidgetType.TEXT,
 )
 
-CONFIG_ITEM_NETBOX_ENRICHED_LOG_TYPES = ListOfStringsConfigItem(
+CONFIG_ITEM_NETBOX_ENRICHED_LOG_TYPES = WordListConfigItem(
     key=KEY_CONFIG_ITEM_LOGSTASH_NETBOX_ENRICHED_LOG_TYPES,
     label="NetBox-Enriched Log Types",
     default_value=["default"],
@@ -131,7 +131,7 @@ CONFIG_ITEM_NETBOX_ENRICHED_LOG_TYPES = ListOfStringsConfigItem(
         isinstance(x, list)
         and all(isinstance(dataset, str) and (dataset in MALCOLM_ENRICHABLE_LOG_TYPES) for dataset in x)
     ),
-    question='Log types to enrich via NetBox ("default", "all", "ics"/"ot" for ICS-tagged logs, provider.dataset pairs, or combinations)',
+    question='Log types to enrich via NetBox, separated by commas or spaces ("default", "all", "ics"/"ot" for ICS-tagged logs, provider.dataset pairs, or combinations)',
     widget_type=WidgetType.TEXT,
     accept_blank=True,
 )

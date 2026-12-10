@@ -14,7 +14,7 @@ from scripts.malcolm_constants import WidgetType
 from scripts.installer.configs.constants.enums import ArkimePCAPCompression
 from scripts.malcolm_utils import get_hostname_without_domain
 
-from scripts.installer.core.config_item import ConfigItem, ListOfStringsConfigItem
+from scripts.installer.core.config_item import ConfigItem, ListOfStringsConfigItem, WordListConfigItem
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_ARKIME_ALLOW_WISE_CONFIG,
     KEY_CONFIG_ITEM_ARKIME_EXPOSE_WISE,
@@ -35,13 +35,13 @@ from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_TWEAK_IFACE,
 )
 
-CONFIG_ITEM_PCAP_IFACE = ListOfStringsConfigItem(
+CONFIG_ITEM_PCAP_IFACE = WordListConfigItem(
     key=KEY_CONFIG_ITEM_PCAP_IFACE,
     label="Capture Interface(s)",
     default_value=[],
     accept_blank=True,
     validator=lambda x: isinstance(x, str) or (isinstance(x, list) and all(isinstance(iface, str) for iface in x)),
-    question="Capture interface(s) (comma-separated)",
+    question="Capture interface(s), separated by commas or spaces",
     widget_type=WidgetType.TEXT,
 )
 

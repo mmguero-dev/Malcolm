@@ -30,6 +30,7 @@ from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING,
     KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES,
     KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
+    KEY_INSTALLATION_ITEM_DOCKER_EXTRA_USERS,
     KEY_INSTALLATION_ITEM_USE_HOMEBREW,
 )
 from scripts.installer.core.visibility import install_item_is_visible
@@ -159,6 +160,11 @@ class InstallContext:
                 InstallerLogger.warning(f"Failed to set value for {key}: {value}")
                 return False
 
+            if key == KEY_INSTALLATION_ITEM_DOCKER_EXTRA_USERS:
+                # the installation reads docker_extra_users; keep it in step with the item (as the
+                #   item parsed it), whichever UI or settings file set it
+                self.docker_extra_users = list(self.items[key].get_value() or [])
+
             if key == "sysctl" and bool(value):
                 for cid in self._sysctl_children_ids:
                     it = self.items.get(cid)
@@ -170,7 +176,11 @@ class InstallContext:
         return False
 
     def set_docker_extra_users(self, users: List[str]) -> None:
-        self.docker_extra_users = users or []
+        item = self.items.get(KEY_INSTALLATION_ITEM_DOCKER_EXTRA_USERS)
+        if item is not None and item.set_value(users or [])[0]:
+            self.docker_extra_users = list(item.get_value() or [])
+        else:
+            self.docker_extra_users = list(users or [])
 
     def get_item(self, key: str):
         return self.items.get(key)
