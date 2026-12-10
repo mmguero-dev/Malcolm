@@ -208,6 +208,107 @@ class GUIInstallerUI(InstallerUI):
             raise DialogCanceledException(prompt)
         return result[0]
 
+    def ask_new_directory(self, prompt: str, default: str = "") -> Optional[str]:
+        """Ask for a folder that doesn't exist yet (where to install Malcolm): the path as text,
+        with Browse to pick the folder to create it in (a directory picker can't pick a folder
+        that doesn't exist). OK stays disabled while the path is empty or already exists.
+
+        Raises:
+            DialogCanceledException: if the user cancelled (Cancel, Esc, or closing the window)
+        """
+        if not self._on_ui_thread():
+            return self._call_on_ui_thread(self.ask_new_directory, prompt, default)
+        import os
+        from tkinter import filedialog
+
+        from scripts.installer.ui.gui.components.styles import ERROR_TEXT_COLOR
+        from scripts.installer.ui.gui.path_choice import (
+            nearest_existing_directory,
+            new_directory_problem,
+            path_after_browsing,
+        )
+
+        self._ensure_root()
+        result = [None]
+
+        dialog = customtkinter.CTkToplevel(self._root)
+        dialog.withdraw()  # shown once it's laid out and placed
+        dialog.title("Installation Folder")
+
+        customtkinter.CTkLabel(dialog, text=prompt, wraplength=520, justify="left", anchor="w").pack(
+            fill="x", padx=20, pady=(20, 4)
+        )
+        customtkinter.CTkLabel(
+            dialog,
+            text="A new folder: the installer creates it. Browse picks the folder to create it in.",
+            text_color="gray",
+            wraplength=520,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", padx=20, pady=(0, 8))
+
+        row = customtkinter.CTkFrame(dialog, fg_color="transparent")
+        row.pack(fill="x", padx=20)
+        entry_var = customtkinter.StringVar(value=default)
+        entry = customtkinter.CTkEntry(row, textvariable=entry_var, width=420)
+        entry.pack(side="left", fill="x", expand=True)
+
+        problem_label = customtkinter.CTkLabel(
+            dialog, text="", text_color=ERROR_TEXT_COLOR, wraplength=520, justify="left", anchor="w"
+        )
+        problem_label.pack(fill="x", padx=20, pady=(4, 0))
+
+        button_frame = customtkinter.CTkFrame(dialog, fg_color="transparent")
+        button_frame.pack(fill="x", padx=20, pady=(12, 20))
+
+        def on_ok():
+            if new_directory_problem(entry_var.get()):
+                return
+            result[0] = os.path.abspath(os.path.expanduser(entry_var.get().strip()))
+            dialog.destroy()
+
+        def on_cancel():
+            result[0] = None
+            dialog.destroy()
+
+        ok_button = customtkinter.CTkButton(button_frame, text="OK", command=on_ok, width=100)
+        ok_button.pack(side="left", padx=(0, 10))
+        customtkinter.CTkButton(button_frame, text="Cancel", command=on_cancel, width=100).pack(side="right")
+
+        def validate(*_args):
+            problem = new_directory_problem(entry_var.get())
+            problem_label.configure(text=problem or "")
+            ok_button.configure(state="disabled" if problem else "normal")
+
+        def browse():
+            chosen = filedialog.askdirectory(
+                parent=dialog,
+                title="Choose the folder to create the Malcolm folder in",
+                initialdir=nearest_existing_directory(os.path.dirname(entry_var.get().strip()) or entry_var.get()),
+                mustexist=True,
+            )
+            if chosen:
+                entry_var.set(path_after_browsing(chosen, entry_var.get()))
+                entry.icursor("end")
+
+        customtkinter.CTkButton(row, text="Browse…", command=browse, width=100).pack(side="left", padx=(8, 0))
+
+        entry_var.trace_add("write", validate)
+        validate()
+        entry.bind("<Return>", lambda _e: on_ok())
+        entry.bind("<Escape>", lambda _e: on_cancel())
+        dialog.protocol("WM_DELETE_WINDOW", on_cancel)
+
+        place_window(dialog, over=self._root)
+        present_dialog(dialog, self._root)
+        entry.focus_set()
+        entry.icursor("end")
+        dialog.wait_window()
+
+        if result[0] is None:
+            raise DialogCanceledException(prompt)
+        return result[0]
+
     def display_message(self, message: str) -> None:
         """Display a message to the user using a GUI dialog.
 

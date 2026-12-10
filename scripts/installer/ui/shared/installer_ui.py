@@ -91,6 +91,14 @@ class InstallerUI(ABC):
         """
         pass
 
+    def ask_new_directory(self, prompt: str, default: str = "") -> Optional[str]:
+        """Ask for a folder that doesn't exist yet (e.g., where to install Malcolm).
+
+        The terminal UIs ask for it as text (showing the default); the GUI adds a Browse button.
+        Raises DialogCanceledException if the user cancels, like ask_string.
+        """
+        return self.ask_string(f"{prompt} [{default}]" if default else prompt, default)
+
     def run_with_progress(self, title: str, task, description: str = "", finished_text=None):
         """Run task() (a long step, like the installation itself) and return what it returns.
 

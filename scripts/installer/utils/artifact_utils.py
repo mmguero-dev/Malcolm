@@ -45,6 +45,19 @@ def _ask_string(ui_impl, prompt: str, default: str) -> str:
         return default
 
 
+def _ask_install_path(ui_impl, install_path: str) -> str:
+    """Ask where to install Malcolm (a folder that doesn't exist yet); the default if left blank.
+
+    A cancel (DialogCanceledException) passes through: it ends the installation.
+    """
+    ask = getattr(ui_impl, "ask_new_directory", None)
+    if callable(ask):
+        answer = ask("Enter installation path for Malcolm", install_path)
+    else:
+        answer = ui_impl.ask_string(f"Enter installation path for Malcolm [{install_path}]", install_path)
+    return answer or install_path
+
+
 def _default_install_path(orig_path: str) -> str:
     return os.path.join(orig_path, "malcolm")
 
@@ -186,13 +199,7 @@ def _maybe_offer_complementary_artifacts(
             ):
                 mfile = det_m[0]
                 if not parsed_args.non_interactive:
-                    install_path = (
-                        ui_impl.ask_string(
-                            f"Enter installation path for Malcolm [{install_path}]",
-                            install_path,
-                        )
-                        or install_path
-                    )
+                    install_path = _ask_install_path(ui_impl, install_path)
         if (mfile and not ifile) and det_i:
             # Offer image file after path has been chosen
             if not parsed_args.non_interactive and ui_impl.ask_yes_no(
@@ -217,13 +224,7 @@ def _handle_cli_artifacts(
     # Front-load install path prompt first when a tarball is involved.
     install_path = _default_install_path(orig_path)
     if mfile and not parsed_args.non_interactive:
-        install_path = (
-            ui_impl.ask_string(
-                f"Enter installation path for Malcolm [{install_path}]",
-                install_path,
-            )
-            or install_path
-        )
+        install_path = _ask_install_path(ui_impl, install_path)
 
     mfile, ifile, install_path = _maybe_offer_complementary_artifacts(mfile, ifile, parsed_args, ui_impl, install_path)
 
@@ -263,13 +264,7 @@ def _handle_detected_artifacts(
             mfile = mal_files[0]
             install_path = _default_install_path(orig_path)
             if not parsed_args.non_interactive:
-                install_path = (
-                    ui_impl.ask_string(
-                        f"Enter installation path for Malcolm [{install_path}]",
-                        install_path,
-                    )
-                    or install_path
-                )
+                install_path = _ask_install_path(ui_impl, install_path)
 
             ifile = None
             if img_files and parsed_args.non_interactive:

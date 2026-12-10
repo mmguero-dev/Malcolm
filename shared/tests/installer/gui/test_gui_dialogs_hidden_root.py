@@ -119,3 +119,29 @@ def test_warning_dialog_shows_and_closes(root, monkeypatch):
     ui.display_warning("This host has about 4 GiB of RAM. " * 8)  # long text wraps instead of clipping
     assert seen == [True]
     assert titles == ["Warning"]
+
+
+def test_installation_folder_dialog(root, monkeypatch, tmp_path):
+    from scripts.installer.ui.gui.gui_installer_ui import GUIInstallerUI
+
+    ui = GUIInstallerUI()
+    monkeypatch.setattr(ui, "_root", root)
+    states = []
+
+    def check_then_ok():
+        dialogs = [w for w in root.winfo_children() if isinstance(w, customtkinter.CTkToplevel)]
+        entry = next(w for w in _descendants(dialogs[-1]) if isinstance(w, customtkinter.CTkEntry))
+        ok = next(w for w in _descendants(dialogs[-1]) if isinstance(w, customtkinter.CTkButton) and w.cget("text") == "OK")
+        entry.delete(0, "end")
+        entry.insert(0, str(tmp_path))  # exists: not allowed
+        root.update_idletasks()
+        states.append(ok.cget("state"))
+        entry.delete(0, "end")
+        entry.insert(0, str(tmp_path / "malcolm"))  # new: fine
+        root.update_idletasks()
+        states.append(ok.cget("state"))
+        ok.invoke()
+
+    root.after(300, check_then_ok)
+    assert ui.ask_new_directory("Enter installation path for Malcolm", "/nonexistent/malcolm") == str(tmp_path / "malcolm")
+    assert states == ["disabled", "normal"]
