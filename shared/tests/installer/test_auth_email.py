@@ -156,7 +156,7 @@ def test_dry_run(tmp_path):
 
 def test_compose_context(tmp_path):
     compose_file = tmp_path / 'docker-compose.yml'
-    compose_file.write_text('services:\n  opensearch:\n    image: ghcr.io/idaholab/malcolm/opensearch:26.12.1\n')
+    compose_file.write_text('services:\n  opensearch:\n    image: ghcr.io/idaholab/malcolm/opensearch:27.01.0\n')
     cfg = MalcolmConfig()
     # the runtime's default comes from MALCOLM_CONTAINER_RUNTIME (read when the installer's modules
     #   are imported), so this test sets it rather than depending on the caller's environment
@@ -166,8 +166,8 @@ def test_compose_context(tmp_path):
             cfg, str(tmp_path / 'config'), str(compose_file), platform=None, malcolm_path=str(tmp_path)
         )
     assert ctx.compose_bin == ['docker', 'compose'] and ctx.docker_bin == 'docker'
-    assert ctx.compose_yaml['services']['opensearch']['image'].endswith(':26.12.1')
-    assert malcolm_auth.service_image_name(ctx, 'opensearch') == 'ghcr.io/idaholab/malcolm/opensearch:26.12.1'
+    assert ctx.compose_yaml['services']['opensearch']['image'].endswith(':27.01.0')
+    assert malcolm_auth.service_image_name(ctx, 'opensearch') == 'ghcr.io/idaholab/malcolm/opensearch:27.01.0'
 
     with mock.patch('scripts.installer.actions.shared.discover_compose_command', return_value=None):
         assert compose_context_for(cfg, str(tmp_path), str(compose_file), platform=None) is None
@@ -176,11 +176,11 @@ def test_compose_context(tmp_path):
 
 
 def test_service_image_available(tmp_path):
-    (tmp_path / 'docker-compose.yml').write_text('    image: ghcr.io/idaholab/malcolm/opensearch:26.12.1\n')
+    (tmp_path / 'docker-compose.yml').write_text('    image: ghcr.io/idaholab/malcolm/opensearch:27.01.0\n')
     ctx = _ctx(tmp_path)
     with mock.patch.object(malcolm_auth, 'run_process', return_value=(0, [])) as run:
         assert malcolm_auth.service_image_available(ctx, 'opensearch')
-    assert run.call_args.args[0] == ['docker', 'image', 'inspect', 'ghcr.io/idaholab/malcolm/opensearch:26.12.1']
+    assert run.call_args.args[0] == ['docker', 'image', 'inspect', 'ghcr.io/idaholab/malcolm/opensearch:27.01.0']
     with mock.patch.object(malcolm_auth, 'run_process', return_value=(1, [])):
         assert not malcolm_auth.service_image_available(ctx, 'opensearch')
     assert not malcolm_auth.service_image_available(ctx, 'nonexistent')

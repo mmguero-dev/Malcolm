@@ -61,7 +61,7 @@ class PresentationMode(Enum):
 ###################################################################################################
 # Constants for Malcolm image prefix and version
 MALCOLM_IMAGE_PREFIX = "ghcr.io/idaholab/malcolm/"
-MALCOLM_VERSION = "26.12.1"
+MALCOLM_VERSION = "27.01.0"
 
 ###################################################################################################
 # Directory path constants
