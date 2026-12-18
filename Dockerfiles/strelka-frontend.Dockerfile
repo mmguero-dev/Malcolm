@@ -1,6 +1,6 @@
 FROM ghcr.io/idaholab/strelka/frontend:malcolm@sha256:eb2366d401d230f99a001068107acdcdd9972ef52b087c9dc22c439f2523a7bc
 
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"
 LABEL org.opencontainers.image.authors='malcolm@inl.gov'
 LABEL org.opencontainers.image.url='https://github.com/idaholab/Malcolm'

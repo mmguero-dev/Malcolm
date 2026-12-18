@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 """The GUI installer's window and taskbar icon: the Malcolm or Hedgehog icon for the run profile.
 

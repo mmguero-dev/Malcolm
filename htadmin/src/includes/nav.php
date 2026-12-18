@@ -1,5 +1,5 @@
 <?php
-// Copyright (c) 2026 Battelle Energy Alliance, LLC. All rights reserved.
+// Copyright (c) 2027 Battelle Energy Alliance, LLC. All rights reserved.
 // Shared Malcolm navigation for the embedded htadmin account manager.
 ?>
 <nav class="navbar navbar-default malcolm-navigation" aria-label="Account management navigation">

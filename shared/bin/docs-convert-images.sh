@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 # Convert the PNG images used by the Malcolm documentation to lossless WebP
 # and rewrite references to them, in place, under a documentation build tree.

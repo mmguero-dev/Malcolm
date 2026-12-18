@@ -5,7 +5,7 @@ ARG TARGETARCH
 
 FROM ghcr.io/mmguero/qemu-live-iso:latest@sha256:bd12c49a35f7101e3ed62eba9aa77ffcb6ff5c6c341069a1f655d89404e9495c AS base
 
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 ARG QEMU_CPU=4
 ARG QEMU_RAM=4096

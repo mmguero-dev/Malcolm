@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 Battelle Energy Alliance, LLC. All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC. All rights reserved.
 """Run the real readiness script against a local HTTP fixture, without OpenSearch."""
 
 from collections import Counter

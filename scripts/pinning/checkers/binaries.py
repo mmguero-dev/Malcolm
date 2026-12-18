@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 """
 Release assets verified by install-verified-binary.sh: the *_VERSION variables that select them

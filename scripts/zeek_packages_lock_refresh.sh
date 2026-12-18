@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 # Superseded by scripts/update_pins.py, which resolves zeek/zeek-packages.list the same way and
 #   reports each changed package with a compare link. This keeps the old entry point working:

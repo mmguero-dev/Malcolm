@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 sleep ${1:-0}
 /usr/local/bin/opensearch_status.sh -w

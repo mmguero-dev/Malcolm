@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 #
 # Fallback yq for the documentation build: pin the release and verify SHA256.
 # The optional manifest and base URL arguments support offline test fixtures.

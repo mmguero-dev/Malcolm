@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 """Everything update_pins.py fetches from the network goes through Net, which caches per run."""
 

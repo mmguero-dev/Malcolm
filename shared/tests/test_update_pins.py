@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 """Tests for scripts/update_pins.py against a small synthetic source tree, with no network access."""
 

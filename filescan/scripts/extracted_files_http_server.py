@@ -418,7 +418,7 @@ class HTTPHandler(SimpleHTTPRequestHandler):
                     with footer(cls='footer bg-light').add(div(cls='container')).add(div(cls='row')):
                         with div(cls="col-lg-6 h-100 text-center text-lg-start my-auto"):
                             p(
-                                "Malcolm © 2026 Battelle Energy Alliance, LLC.",
+                                "Malcolm © 2027 Battelle Energy Alliance, LLC.",
                                 cls="text-muted small mb-4 mb-lg-0",
                             )
 

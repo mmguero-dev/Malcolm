@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 """Loads shared/pins/pins.yml and locates scalar values in it so they can be edited in place."""
 

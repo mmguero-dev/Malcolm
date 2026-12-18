@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 lastmod(){
   expr $(date +%s) - $(stat -c %X "$1")

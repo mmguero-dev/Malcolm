@@ -25,7 +25,7 @@ You can help steer Malcolm's development by sharing your ideas and feedback. Ple
 
 ## <a name="Footer"></a>Copyright and License
 
-Malcolm is Copyright 2026 Battelle Energy Alliance, LLC.
+Malcolm is Copyright 2027 Battelle Energy Alliance, LLC.
 
 Malcolm is licensed under the Apache License, version 2.0. See `LICENSE.txt` for the terms of its release.
 

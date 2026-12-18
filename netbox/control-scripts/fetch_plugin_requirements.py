@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 # Works out what NetBox custom plugins need (runtime dependencies plus build backends) beyond
 #   what is already installed for NetBox, and saves wheels for those packages so they can be

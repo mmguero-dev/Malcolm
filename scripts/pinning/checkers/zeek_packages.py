@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 """
 zeek/zeek-packages.list -> zeek/zeek-packages.lock (supersedes scripts/zeek_packages_lock_refresh.sh).

@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 """
 Upstream source consumed by commit or release tag and verified by SHA-256: *_COMMIT/*_REVISION

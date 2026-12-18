@@ -4,7 +4,7 @@ https://github.com/idaholab/Malcolm
 
 See LICENSE.txt for license terms.
 
-Malcolm is Copyright (c) 2026 Battelle Energy Alliance, LLC. All rights reserved.
+Malcolm is Copyright (c) 2027 Battelle Energy Alliance, LLC. All rights reserved.
 
 ALL RIGHTS RESERVED
 

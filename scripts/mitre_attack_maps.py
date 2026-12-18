@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-# Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 
 # Generate the MITRE ATT&CK lookup dictionaries in logstash/maps from MITRE's ATT&CK STIX data
 #   (https://github.com/mitre-attack/attack-stix-data).

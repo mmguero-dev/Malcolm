@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 Battelle Energy Alliance, LLC. All rights reserved.
+# Copyright (c) 2027 Battelle Energy Alliance, LLC. All rights reserved.
 """Integration tests for log packaging using real gzip and tar files."""
 
 import gzip
