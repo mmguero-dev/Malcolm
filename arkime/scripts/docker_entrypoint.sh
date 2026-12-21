@@ -215,29 +215,28 @@ if [[ ! -f "${ARKIME_CONFIG_FILE}" ]] && [[ -r "${ARKIME_DIR}"/etc/config.orig.i
     # build mappings from Malcolm roles to Arkime roles for config.ini
     #   - https://arkime.com/settings#user-role-mappings
     #   - https://arkime.com/roles
-    # TODO: until Arkime v6.0.0 is out, as per Andy Wick and I's discussion in slack, at the moment not all of the Arkime permissions can be set on roles,
-    #   so creating these doesn't really do us any good. For now, then, Arkime roles (the user-defined ones, at least, the ones that start with role: below)
-    #   are going to be handled purely based on URI path in the NGINX stuff (nginx/lua/nginx_auth_helpers.lua).
-    #   Once all of these permissions are settable at the role level in Arkime, we can uncomment those and revisit it.
-    # -SG 2025.06.17
     if [[ "${ROLE_BASED_ACCESS,,}" =~ ^(1|true|yes|on)$ ]]; then
       RBAC_FILE="$(mktemp)"
       CONFIG_RBAC_FILE="$(mktemp)"
       echo -e "\n[user-role-mappings]" >> "${RBAC_FILE}"
       echo "arkimeUser=true" >> "${RBAC_FILE}"
-      [[ -n "$ROLE_ARKIME_ADMIN" ]] && \
+      if [[ -n "$ROLE_ARKIME_ADMIN" ]]; then
         echo "arkimeAdmin=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_ADMIN')" >> "${RBAC_FILE}"
-      # the OpenSearch admin pages need dbAdmin, arkimeAdmin doesn't include it
-      [[ -n "$ROLE_ARKIME_ADMIN" ]] && \
         echo "dbAdmin=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_ADMIN')" >> "${RBAC_FILE}"
-      # [[ -n "$ROLE_ARKIME_READ_ACCESS" ]]  && \
-      #   echo "role:read_access=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_READ_ACCESS')" >> "${RBAC_FILE}"
-      # [[ -n "$ROLE_ARKIME_READ_WRITE_ACCESS" ]]  && \
-      #   echo "role:read_write_access=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_READ_WRITE_ACCESS')" >> "${RBAC_FILE}"
-      # [[ -n "$ROLE_ARKIME_PCAP_ACCESS" ]]  && \
-      #   echo "role:pcap_access=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_PCAP_ACCESS')" >> "${RBAC_FILE}"
-      # [[ -n "$ROLE_ARKIME_HUNT_ACCESS" ]]  && \
-      #   echo "role:hunt_access=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_HUNT_ACCESS')" >> "${RBAC_FILE}"
+        echo "role:no_files=!(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).some(r => r === '$ROLE_ARKIME_ADMIN')" >> "${RBAC_FILE}"
+        echo "role:no_stats=!(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).some(r => r === '$ROLE_ARKIME_ADMIN')" >> "${RBAC_FILE}"
+      fi
+      [[ -n "$ROLE_ARKIME_READ_ACCESS" ]]  && \
+        echo "role:read_access=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_READ_ACCESS')" >> "${RBAC_FILE}"
+      [[ -n "$ROLE_ARKIME_READ_WRITE_ACCESS" ]]  && \
+        echo "role:read_write_access=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_READ_WRITE_ACCESS')" >> "${RBAC_FILE}"
+      if [[ -n "$ROLE_ARKIME_PCAP_ACCESS" ]]; then
+        [[ -n "$ROLE_ARKIME_ADMIN" ]] && \
+          echo "role:no_pcap=!(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).some(r => r === '$ROLE_ARKIME_PCAP_ACCESS' || r === '$ROLE_ARKIME_ADMIN')" >> "${RBAC_FILE}" \
+          || echo "role:no_pcap=!(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).some(r => r === '$ROLE_ARKIME_PCAP_ACCESS')" >> "${RBAC_FILE}"
+      fi
+      [[ -n "$ROLE_ARKIME_HUNT_ACCESS" ]]  && \
+        echo "role:hunt_access=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_HUNT_ACCESS')" >> "${RBAC_FILE}"
       [[ -n "$ROLE_ARKIME_WISE_READ_ACCESS" ]]  && \
         echo "wiseUser=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_WISE_READ_ACCESS')" >> "${RBAC_FILE}"
       [[ -n "$ROLE_ARKIME_WISE_READ_WRITE_ACCESS" ]]  && \
@@ -257,6 +256,11 @@ if [[ ! -f "${ARKIME_CONFIG_FILE}" ]] && [[ -r "${ARKIME_DIR}"/etc/config.orig.i
           }
       ' "${RBAC_FILE}" "${ARKIME_CONFIG_FILE}" > "${CONFIG_RBAC_FILE}" && mv "${CONFIG_RBAC_FILE}" "${ARKIME_CONFIG_FILE}"
       rm -f "${RBAC_FILE}" "${CONFIG_RBAC_FILE}"
+
+      # these will be controlled by roles instead, comment them out
+      for DEFAULT_PERM in disablePcapDownload hideFiles hidePcap hideStats packetSearch removeEnabled; do
+        sed -i "s/^\($DEFAULT_PERM=\)/# \1/" "${ARKIME_CONFIG_FILE}"
+      done
     fi
 
     # make sure permissions and ownership are nice

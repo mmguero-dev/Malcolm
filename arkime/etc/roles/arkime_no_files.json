@@ -1,0 +1,10 @@
+{
+  "doc": {
+    "disablePcapDownload": false,
+    "hideFiles": true,
+    "hidePcap": false,
+    "hideStats": false,
+    "packetSearch": false,
+    "removeEnabled": false
+  }
+}

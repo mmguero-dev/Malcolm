@@ -1,8 +1,8 @@
 {
   "doc": {
-    "disablePcapDownload": false,
+    "disablePcapDownload": true,
     "hideFiles": false,
-    "hidePcap": false,
+    "hidePcap": true,
     "hideStats": false,
     "packetSearch": false,
     "removeEnabled": false
