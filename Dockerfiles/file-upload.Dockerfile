@@ -142,6 +142,7 @@ COPY --from=ghcr.io/mmguero-dev/gostatic:latest@sha256:cba944f026b430ba5db45f563
 ADD --chmod=755 shared/bin/docker-uid-gid-setup.sh /usr/local/bin/
 ADD --chmod=755 shared/bin/service_check_passthrough.sh /usr/local/bin/
 ADD --chmod=755 file-upload/docker-entrypoint.sh /docker-entrypoint.sh
+ADD --chmod=755 file-upload/prepare-upload-dirs.py /usr/local/bin/prepare-upload-dirs.py
 ADD --chmod=755 container-health-scripts/upload.sh /usr/local/bin/container_health.sh
 ADD --chmod=644 docs/images/logo/Malcolm_banner.png /var/www/upload/Malcolm_banner.png
 ADD --chmod=644 file-upload/nginx/sites-available/default /etc/nginx/sites-available/default
