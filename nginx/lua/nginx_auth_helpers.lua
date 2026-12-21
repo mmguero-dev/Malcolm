@@ -12,14 +12,64 @@ local path_role_envs = {
     }},
 
     -- Arkime PCAP view/export
-    { pattern = "^/arkime/(api/)?sessions?/.+/packets(?:$|[/?])", roles = {
+    --
+    -- Every Arkime route that returns packet bytes or reconstructed session
+    --   payload needs an entry here: the general ^/(arkime|iddash2ark) rule
+    --   below admits every Arkime role, so a payload route not matched by one
+    --   of these patterns is reachable by a user who does not hold
+    --   ROLE_ARKIME_PCAP_ACCESS.
+    --
+    -- As Arkime applies no PCAP permission check of its own in this deployment:
+    --   header-authenticated users are auto-created with hidePcap=false and
+    --   disablePcapDownload=false (arkime/etc/config.ini [user-auto-create]) and
+    --   the role:pcap_access mapping in arkime/scripts/docker_entrypoint.sh is
+    --   commented out until those permissions are settable per role in Arkime
+    --   7.0.0. These patterns are therefore the only gate in front of PCAP.
+    --
+    -- Arkime serves the same bytes under several path shapes, and all of them
+    --   are covered below. "api/" is optional on each, and both "session" and
+    --   "sessions" appear in Arkime's routing table:
+    --     /arkime/api/sessions.pcap                   multi-session export
+    --     /arkime/api/sessions/pcap
+    --     /arkime/api/session/<node>/<id>.pcap        per-session, extension
+    --     /arkime/api/session/<node>/<id>.pcapng
+    --     /arkime/api/session/<node>/<id>/pcap        per-session, segment
+    --     /arkime/api/session/<node>/<id>/packets
+    --     /arkime/api/session/raw/<node>/<id>         reassembled payload
+    --     /arkime/api/session/entire/<node>/<id>.pcap
+    --     /arkime/api/session/<node>/<id>/body/...    reconstructed files
+    --     /arkime/api/sessions/bodyhash/<hash>
+    --
+    -- Patterns match the output of normalize_uri_for_rbac(), which lowercases
+    --   the path, so they are written lowercase ("bodyhash", not "bodyHash").
+    --
+    -- Session metadata routes (/arkime/api/sessions, .../detail, spigraph,
+    --   spiview, connections, sessions/csv) deliberately stay on the general
+    --   rule: ROLE_ARKIME_READ_ACCESS exists to permit exactly those.
+    --
+    -- Add cases to test_arkime_pcap_rbac.lua when changing these.
+    { pattern = "^/arkime/(api/)?sessions?[./]pcap", roles = {
         "ROLE_ADMIN",
         "ROLE_ARKIME_ADMIN",
         "ROLE_ARKIME_PCAP_ACCESS",
         "ROLE_READ_ACCESS",
         "ROLE_READ_WRITE_ACCESS"
     }},
-    { pattern = "^/arkime/(api/)?sessions?[./]pcap", roles = {
+    { pattern = "^/arkime/(api/)?sessions?/(raw|entire|bodyhash)(?:$|[/?])", roles = {
+        "ROLE_ADMIN",
+        "ROLE_ARKIME_ADMIN",
+        "ROLE_ARKIME_PCAP_ACCESS",
+        "ROLE_READ_ACCESS",
+        "ROLE_READ_WRITE_ACCESS"
+    }},
+    { pattern = "^/arkime/(api/)?sessions?/.+/(packets|body|bodyhash)(?:$|[/?])", roles = {
+        "ROLE_ADMIN",
+        "ROLE_ARKIME_ADMIN",
+        "ROLE_ARKIME_PCAP_ACCESS",
+        "ROLE_READ_ACCESS",
+        "ROLE_READ_WRITE_ACCESS"
+    }},
+    { pattern = "^/arkime/(api/)?sessions?/.+[./]pcap(?:ng)?(?:$|[/?])", roles = {
         "ROLE_ADMIN",
         "ROLE_ARKIME_ADMIN",
         "ROLE_ARKIME_PCAP_ACCESS",
