@@ -155,17 +155,17 @@ ARG NGINX_AUTH_LDAP_REVISION=b5e8bce7c102588b033cf69eb349fd34bb9cd43c
 # opm. Each is pinned to an immutable commit and verified by BuildKit against
 # the SHA-256 below; update the revision and SHA-256 together when upgrading.
 # Dependency graph, verified against the rockspecs at the pinned revisions:
-#   lua-resty-openidc 1.9.4  -> lua-resty-http    >= 0.08
-#                            -> lua-resty-session == 4.3.0-1   (equality, not a floor)
+#   lua-resty-openidc 1.9.5  -> lua-resty-http    >= 0.08
+#                            -> lua-resty-session == 4.5.1-1   (equality, not a floor)
 #                            -> lua-resty-jwt     >= 0.4.0
 #                            -> lua-resty-openssl >= 1.8.0
-#   lua-resty-session 4.3.0  -> lua-ffi-zlib      >= 0.5
+#   lua-resty-session 4.5.1  -> lua-ffi-zlib      >= 0.5
 #                            -> lua-resty-openssl >= 1.5.0
 #   lua-resty-jwt     0.4.0  -> lua-resty-openssl >= 1.1.0
-#   lua-resty-openssl 1.8.0  -> (none)
-#   lua-resty-http    0.17.1 -> (none)
+#   lua-resty-openssl 1.10.1 -> (none)
+#   lua-resty-http    0.18.0 -> (none)
 #   lua-resty-hmac    0.06-1 -> (none)
-# lua-resty-openssl 1.8.0 therefore satisfies all three openssl floors, the
+# lua-resty-openssl 1.10.1 therefore satisfies all three openssl floors, the
 #   >= 1.8.0 from openidc being the binding one.
 # NOTE: lua-resty-jwt no longer declares lua-resty-hmac; it vendors its own copy
 #   at third-party/lua-resty-hmac/lib/resty/hmac.lua, which the lib/-only copy
@@ -178,32 +178,30 @@ ARG NGINX_AUTH_LDAP_REVISION=b5e8bce7c102588b033cf69eb349fd34bb9cd43c
 #   pin() { local repo="$1" ref="$2" sha; \
 #     sha="$(git ls-remote "https://github.com/${repo}" "refs/tags/${ref}" "refs/tags/${ref}^{}" | tail -n1 | cut -f1)"; \
 #     echo "${repo} ${ref} ${sha} $(curl -fsSL "https://codeload.github.com/${repo}/tar.gz/${sha}" | sha256sum | cut -d' ' -f1)"; }
-# pin ledgetech/lua-resty-http v0.17.1
-# Satisfies openidc 1.9.3's ">= 0.08" with room to spare, so deliberately NOT
-#   bumped here. Unlike the other Lua modules, Malcolm calls this one directly
+# pin ledgetech/lua-resty-http v0.18.0
+# Unlike the other Lua modules, Malcolm calls this one directly
 #   (nginx_auth_keycloak_basic.conf and nginx_auth_helpers.lua use
 #   http.new/request_uri/set_keepalive), so bump it on its own commit and re-test
 #   the NGINX_KEYCLOAK_BASIC_AUTH service-account path when you do.
-ARG LUA_RESTY_HTTP_REVISION=4ab4269cf442ba52507aa2c718f606054452fcad
-# pin bungle/lua-resty-session v4.2.0
-# openidc 1.9.3's rockspec requires EXACTLY lua-resty-session 4.2.0-1 ("=="), so
+ARG LUA_RESTY_HTTP_REVISION=03995ff9a08194d48d446ed2fa099cd6de38fbef
+# pin bungle/lua-resty-session v4.5.1
+# openidc 1.9.5's rockspec requires EXACTLY lua-resty-session 4.5.1-1 ("=="), so
 #   this is not independently upgradable -- it moves only when openidc moves.
-#   openidc 1.7.x required session 3.x, so the two MUST be bumped together.
+#   The two MUST be bumped together.
 # The 4.x session_opts schema is flat (cookie_secure/cookie_same_site/...) rather
 #   than 3.x's nested cookie={...} table, and 4.x silently ignores unknown keys,
 #   so a stale 3.x-shaped table yields a session cookie with no Secure flag and
 #   no error. See nginx/nginx_auth_keycloak.conf.
 #   Background: https://github.com/zmartzone/lua-resty-openidc/issues/514
-ARG LUA_RESTY_SESSION_REVISION=9c7e43735b62819b69927b3104c9e1f47696c30a
-# pin fffonion/lua-resty-openssl 1.10.0
-# Required directly by openidc 1.9.3 (>= 1.8.0), by session 4.2.0 (>= 1.5.0) and
-#   by jwt (>= 0.6.8). 1.8.0 is the tightest floor, so this sits exactly on it.
-#   Declares no dependencies of its own, but it is a LuaJIT FFI binding to
-#   libssl/libcrypto: check its README compatibility matrix against the OpenSSL
-#   the OpenResty build above links, since the rockspec constrains nothing there.
-ARG LUA_RESTY_OPENSSL_REVISION=532e753201edf68274a3da33664fe8d7bccc5418
+ARG LUA_RESTY_SESSION_REVISION=16283b8836cf18997a6d30a2573ad583a3a175e7
+# pin fffonion/lua-resty-openssl 1.10.1
+# Required directly by openidc 1.9.5 (>= 1.8.0), by session 4.5.1 (>= 1.5.0) and
+#   by jwt (>= 1.1.0). Declares no dependencies of its own, but it is a LuaJIT FFI
+#   binding to libssl/libcrypto: check its README compatibility matrix against the
+#   OpenSSL the OpenResty build above links, since the rockspec constrains nothing there.
+ARG LUA_RESTY_OPENSSL_REVISION=a7bbbb672ec72dc2166a713d6b2863901a0172cd
 # pin hamishforbes/lua-ffi-zlib v0.6
-# Required by lua-resty-session 4.2.0 (>= 0.5) for session payload compression.
+# Required by lua-resty-session 4.5.1 (>= 0.5) for session payload compression.
 #   Transitive via session, so openidc's own rockspec never names it. Easy to
 #   miss, and if session loads it lazily a missing pin would surface on the first
 #   login rather than at build time -- hence the explicit require in the smoke
@@ -215,25 +213,25 @@ ARG LUA_FFI_ZLIB_REVISION=61e95cb434e4047c8bc65a180c293a05bf754416
 #   lib/resty/jwt.lua at LUA_RESTY_JWT_REVISION really does require it before
 #   considering this pin removable.
 ARG LUA_RESTY_HMAC_REVISION=23da759b69f208576526c8ac21b7c5ad66740321
-# cdbattags/lua-resty-jwt v0.4.0 (satisfies openidc 1.9.3's ">= 0.2.0").
+# cdbattags/lua-resty-jwt v0.4.0 (satisfies openidc 1.9.5's ">= 0.4.0").
 #   NB: this repo only carries a dev-0 rockspec (source = "file://."), so its
 #   declared dependencies are indicative rather than release-accurate.
 ARG LUA_RESTY_JWT_REVISION=28775d72c9d68042119e1c709c6a8201365ddbc3
-# pin zmartzone/lua-resty-openidc v1.9.4
-ARG LUA_RESTY_OPENIDC_REVISION=651f73890e7cf863a1a882bd82c9f8d81ae1f9fc
+# pin zmartzone/lua-resty-openidc v1.9.5
+ARG LUA_RESTY_OPENIDC_REVISION=ff506afa67ff10f97330dfa4f28babf423beda8b
 
 # NGINX source
 COPY --from=getresty /usr/local/src/openresty/openresty.tar.gz /openresty.tar.gz
 ADD --checksum=sha256:521941ceb87a431c99576ae275fb5f92f2bcffd103ed16b3bc11021eba4b574f https://codeload.github.com/mmguero-dev/nginx-auth-ldap/tar.gz/$NGINX_AUTH_LDAP_REVISION /nginx-auth-ldap.tar.gz
 
 # Lua module sources (see revisions above)
-ADD --checksum=sha256:89384290054663289026f7072d49a670ae5be04c8c916537a6df3834bb783a61 https://codeload.github.com/ledgetech/lua-resty-http/tar.gz/$LUA_RESTY_HTTP_REVISION /lua-src/lua-resty-http.tar.gz
-ADD --checksum=sha256:97f9536a3ef61a3e4a007294d5f2f9bbc566ea715689b5a5ebc2c07703516d97 https://codeload.github.com/bungle/lua-resty-session/tar.gz/$LUA_RESTY_SESSION_REVISION /lua-src/lua-resty-session.tar.gz
-ADD --checksum=sha256:c51aada451c4e38778d3f06052a35c87fee0d4bf029869660a6f35b9a74871e7 https://codeload.github.com/fffonion/lua-resty-openssl/tar.gz/$LUA_RESTY_OPENSSL_REVISION /lua-src/lua-resty-openssl.tar.gz
+ADD --checksum=sha256:08d1cc3ecac1a6b907a80ec7f109335ab928508b3fa31bcaad8b6a33fb473b61 https://codeload.github.com/ledgetech/lua-resty-http/tar.gz/$LUA_RESTY_HTTP_REVISION /lua-src/lua-resty-http.tar.gz
+ADD --checksum=sha256:988a77b4c79190a711595e519688c4039e9bad1a5b82bab2f9d1e0be7d2606c2 https://codeload.github.com/bungle/lua-resty-session/tar.gz/$LUA_RESTY_SESSION_REVISION /lua-src/lua-resty-session.tar.gz
+ADD --checksum=sha256:a9d6483e809e57a04fee21829478d8a9cfafed713c3fed171891159044c93335 https://codeload.github.com/fffonion/lua-resty-openssl/tar.gz/$LUA_RESTY_OPENSSL_REVISION /lua-src/lua-resty-openssl.tar.gz
 ADD --checksum=sha256:664c5b40d4fefce3c4566f209377d23c9e42e1ac342df314944241aa8e3000bb https://codeload.github.com/hamishforbes/lua-ffi-zlib/tar.gz/$LUA_FFI_ZLIB_REVISION /lua-src/lua-ffi-zlib.tar.gz
 ADD --checksum=sha256:e15c6441d29f4289ed1ec205363c19f7cce989a95a70a650b6e4d0b2a2a57126 https://codeload.github.com/jkeys089/lua-resty-hmac/tar.gz/$LUA_RESTY_HMAC_REVISION /lua-src/lua-resty-hmac.tar.gz
 ADD --checksum=sha256:13d5bbad216ea30e44fd0d5024984de77c971fd656a7ee5dcdd947e4ec22de08 https://codeload.github.com/cdbattags/lua-resty-jwt/tar.gz/$LUA_RESTY_JWT_REVISION /lua-src/lua-resty-jwt.tar.gz
-ADD --checksum=sha256:01040909f11c924ef662602699ef4041d49e4945ae9305f7baab72b16f5b32a5 https://codeload.github.com/zmartzone/lua-resty-openidc/tar.gz/$LUA_RESTY_OPENIDC_REVISION /lua-src/lua-resty-openidc.tar.gz
+ADD --checksum=sha256:f6f685138b5eae527410d2fc0240c2957193d7c9d2ef81e4f74783cdb5b35b4a https://codeload.github.com/zmartzone/lua-resty-openidc/tar.gz/$LUA_RESTY_OPENIDC_REVISION /lua-src/lua-resty-openidc.tar.gz
 
 # component icons from original sources and stuff for offline landing page
 ADD --checksum=sha256:44e0882ef03a40fefc148bab511a9b6bbc394c1865500206f6532f66bf4f4482 https://opensearch.org/wp-content/uploads/2025/01/opensearch_logo_default.svg /usr/share/nginx/html/assets/img/

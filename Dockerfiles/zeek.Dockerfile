@@ -131,7 +131,7 @@ RUN --mount=type=bind,source=shared/bin/install-verified-binary.sh,target=/usr/l
     sh /usr/local/share/install-verified-binary.sh /usr/local/bin/supercronic "${SUPERCRONIC_URL}{arch}" "supercronic_${SUPERCRONIC_VERSION}_linux_{arch}" && \
     sh /usr/local/share/install-verified-binary.sh /usr/local/bin/jq "${JQ_URL}{arch}" "jq_${JQ_VERSION}_linux_{arch}" && \
     cd "${ZEEK_DIR}"/share/zeek/site && \
-      COREPACK_DEFAULT_TO_LATEST=0 /usr/share/nodejs/corepack/shims/npm install redis@6.3.0 && \
+      COREPACK_DEFAULT_TO_LATEST=0 /usr/share/nodejs/corepack/shims/npm install redis@6.4.0 && \
     cd /tmp && \
     mkdir -p "${CCACHE_DIR}" && \
     zkg autoconfig --force && \

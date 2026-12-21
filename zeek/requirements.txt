@@ -1,5 +1,5 @@
 git+https://github.com/mmguero-dev/mandiant-ti-client@88b03a9bcd05ad74f1f763433e07c7cb71480c11
-dateparser==1.5.0
+dateparser==1.5.1
 pymisp==3.0.0
 stix2==3.0.2
 taxii2-client==2.3.0

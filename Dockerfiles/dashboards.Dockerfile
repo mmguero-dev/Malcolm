@@ -5,7 +5,7 @@ FROM opensearchproject/opensearch-dashboards:3.10.0 AS osd
 #   FROM line stays the only place the version is set). A directory with an
 #   opensearch_dashboards.json is a plugin; one without is a shared library that
 #   gets compiled and copied into each plugin's node_modules.
-FROM node:22.23.0 AS plugin-builder
+FROM node:22.24.0 AS plugin-builder
 
 RUN mkdir -p /build && chown node:node /build
 USER node

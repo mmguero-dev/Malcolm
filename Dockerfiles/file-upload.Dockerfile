@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get -q update && \
     apt-get -y -q --allow-downgrades --allow-remove-essential --allow-change-held-packages install --no-install-recommends npm node-encoding git ca-certificates && \
     npm install -g \
-      filepond@4.32.12 \
+      filepond@4.32.16 \
       filepond-plugin-file-validate-size@2.2.8 \
       filepond-plugin-file-validate-type@1.2.9 \
       filepond-plugin-file-metadata@1.0.8 \

@@ -1,4 +1,4 @@
-FROM valkey/valkey:8-alpine
+FROM valkey/valkey:9-alpine
 
 # Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"

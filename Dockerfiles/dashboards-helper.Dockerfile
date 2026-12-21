@@ -57,9 +57,9 @@ ENV JQ_VERSION="1.8.2"
 ENV JQ_URL="https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-linux-"
 
 # Keep the ECS schema revision and archive digest in sync when updating.
-ENV ECS_VERSION="9.5.0"
-ENV ECS_COMMIT="401807e0547301525acd28c4fb667203fec66d59"
-ENV ECS_SHA256="8cc199dba1510d14e5623b52dadf03b5da0f3e7bfca0ef5d7a34a7f6d766f3cd"
+ENV ECS_VERSION="9.6.0"
+ENV ECS_COMMIT="275f65aabcd2c9ffbb6d6fd47b4e8f60d3145662"
+ENV ECS_SHA256="ff4439a20653c7a163a45649d9ab47193881f77afa6c0837cf1247ce2a593cb6"
 ENV ECS_SOURCE_URL="https://codeload.github.com/elastic/ecs/tar.gz/${ECS_COMMIT}"
 
 COPY --from=ghcr.io/mmguero-dev/gostatic:latest@sha256:cba944f026b430ba5db45f563b32b0ad849703ae5996d3a30ce5deffd1ef9112 --chmod=755 /goStatic /usr/bin/goStatic

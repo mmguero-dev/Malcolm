@@ -180,7 +180,7 @@ binaries:
 source_pins:
   ecs:
     repo: elastic/ecs
-    ref: v9.5.0
+    ref: v9.6.0
     commit_var: ECS_COMMIT
     version_var: ECS_VERSION
     sha256_var: ECS_SHA256
@@ -236,21 +236,21 @@ source_pins:
   lua-resty-openidc:
     repo: zmartzone/lua-resty-openidc
     group: openidc
-    ref: v1.9.4
+    ref: v1.9.5
     commit_var: LUA_RESTY_OPENIDC_REVISION
     add_checksum: true
     note: re-read the rockspecs of every openidc dependency (see the nginx.Dockerfile comments)
   lua-resty-session:
     repo: bungle/lua-resty-session
     group: openidc
-    ref: v4.2.0
+    ref: v4.5.1
     commit_var: LUA_RESTY_SESSION_REVISION
     add_checksum: true
     hold: lua-resty-openidc requires this exact version; it moves only when openidc does
   lua-resty-http:
     repo: ledgetech/lua-resty-http
     group: openidc
-    ref: v0.17.1
+    ref: v0.18.0
     commit_var: LUA_RESTY_HTTP_REVISION
     add_checksum: true
     hold: Malcolm calls it directly; bump on its own commit and re-test NGINX_KEYCLOAK_BASIC_AUTH
@@ -258,7 +258,7 @@ source_pins:
     repo: fffonion/lua-resty-openssl
     group: openidc
     tag: '{version}'
-    ref: 1.10.0
+    ref: 1.10.1
     commit_var: LUA_RESTY_OPENSSL_REVISION
     add_checksum: true
   lua-ffi-zlib:

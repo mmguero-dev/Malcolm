@@ -1,4 +1,4 @@
-FROM postgres:18-alpine3.24
+FROM postgres:19-alpine3.24
 
 # Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"
@@ -44,8 +44,8 @@ RUN --mount=type=bind,source=shared/bin/install-verified-binary.sh,target=/usr/l
 RUN apk update --no-cache && \
     apk add --no-cache bash musl-locales procps psmisc rsync shadow tini && \
     # NOTE: as this moves image forward, add old supported versions
-    # here for version-to-version upgrades (e.g., postgresql18 postgresql18-contrib)
-    apk add --no-cache postgresql16 postgresql16-contrib && \
+    # here for version-to-version upgrades (e.g., postgresql19 postgresql19-contrib)
+    apk add --no-cache postgresql16 postgresql16-contrib postgresql18 postgresql18-contrib && \
     rsync -a /usr/local/bin/ /usr/bin/ && \
     rsync -a /usr/local/share/ /usr/share/ && \
     rsync -a /usr/local/lib/ /usr/lib/ && \

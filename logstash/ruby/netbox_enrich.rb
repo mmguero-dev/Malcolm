@@ -827,6 +827,37 @@ def collect_values(
   hashes.reduce({}){ |h, pairs| pairs.each { |k,v| (h[k] ||= []) << v}; h }
 end
 
+# NetBox >= 4.7 serializes select/multi-select custom fields as
+#   {"value" => ..., "label" => ...} rather than the bare value. Unwrap that to the
+#   scalar; a Hash WITHOUT a :value key is not a choice (e.g. a json/object-type custom
+#   field) and yields nil here so callers that need a writable scalar can reject it.
+def cf_scalar(
+  val
+)
+  if val.is_a?(Hash)
+    val.key?(:value) ? val[:value] : nil
+  else
+    val
+  end
+end
+
+# Flatten a NetBox custom_fields dict for merging into enrichment output, unwrapping
+#   choice objects. Hashes that are not choice objects are passed through unchanged
+#   rather than dropped, so json/object-type custom fields keep their data.
+def cf_values(
+  custom_fields
+)
+  (custom_fields || {}).each_with_object({}) do |(k, v), h|
+    h[k] = if v.is_a?(Array)
+             v.map { |e| (e.is_a?(Hash) && e.key?(:value)) ? e[:value] : e }
+           elsif v.is_a?(Hash) && !v.key?(:value)
+             v
+           else
+             cf_scalar(v)
+           end
+  end
+end
+
 def crush(
   thing
 )
@@ -1179,7 +1210,7 @@ def lookup_prefixes(
                         :tags => p.fetch(:tags, nil),
                         :details => @verbose ? p : nil
                       # merge in any NetBox custom_fields (e.g. :purdue_zone) as top-level keys; on key collision, keep our hardcoded value over the custom field
-                      }.merge(p.fetch(:custom_fields, {}) || {}) { |_key, base_val, _custom_val| base_val }
+                      }.merge(cf_values(p.fetch(:custom_fields, {}))) { |_key, base_val, _custom_val| base_val }
         end
         _query[:offset] += _tmp_prefixes.size
         break unless (_tmp_prefixes.size >= @page_size)
@@ -1389,7 +1420,7 @@ def lookup_devices(
                           :manufacturer => ((_manuf = _device.dig(:device_type, :manufacturer)) && _manuf&.has_key?(:name)) ? _manuf[:name] : _manuf&.fetch(:display, nil),
                           :details => @verbose ? _device : nil
                         # merge in any NetBox custom_fields (e.g. :purdue_zone) as top-level keys; on key collision, keep our hardcoded value over the custom field
-                        }.merge(_device.fetch(:custom_fields, {}) || {}) { |_key, base_val, _custom_val| base_val }
+                        }.merge(cf_values(_device.fetch(:custom_fields, {}))) { |_key, base_val, _custom_val| base_val }
           end
         end
         _query[:offset] += _tmp_ip_addresses.size
@@ -1870,24 +1901,43 @@ def netbox_lookup(
       _prefixes = lookup_prefixes(ip_key, site_id, _nb)
 
       # if we autocreated a device/VM and a containing prefix has a purdue_zone custom
-      #   field set, propagate that value to the new object (most specific prefix wins)
+      #   field set, propagate that value to the new object (most specific prefix wins).
+      # NOTE: lookup_prefixes already normalizes custom fields through cf_values, so
+      #   :purdue_zone is a scalar by the time it gets here. It goes through cf_scalar
+      #   again because this is the only path that writes a custom field back to NetBox:
+      #   PATCHing the raw {"value" => ..., "label" => ...} object NetBox >= 4.7 returns
+      #   is rejected as an invalid choice, and a bad write corrupts stored data rather
+      #   than just one event. A plain .to_s.empty? guard does not catch it either --
+      #   {}.to_s is "{}", which is not empty -- hence cf_scalar's nil for a :value-less
+      #   Hash, which fails the guard below and skips the PATCH entirely.
       if !_autopopulate_device.nil? &&
          _autopopulate_device.fetch(:id, nil)&.nonzero? &&
          _prefixes.is_a?(Array) &&
-         (_zone_prefix = _prefixes.select { |p| p.is_a?(Hash) && !p[:purdue_zone].to_s.empty? }
+         (_zone_prefix = _prefixes.select { |p| p.is_a?(Hash) &&
+                                                !cf_scalar(p[:purdue_zone]).to_s.empty? }
+                                  # NOTE: :cidr must still be present for this comparison. It is
+                                  #   not deleted until after the most-specific-prefix reduction
+                                  #   below; moving that delete above this point makes
+                                  #   IPAddr.new(nil.to_s) raise, the rescue scores every prefix
+                                  #   -1, and max_by silently returns an arbitrary one (verified:
+                                  #   a 10.0.0.0/8 parent then beats the 192.168.0.0/24 child and
+                                  #   the wrong zone is propagated, with no error anywhere).
                                   .max_by { |p| (IPAddr.new(p[:cidr].to_s).prefix rescue -1) }) &&
-         (_purdue_zone = _zone_prefix[:purdue_zone])
+         (_zone_value = cf_scalar(_zone_prefix[:purdue_zone]))
       then
         begin
-          _zone_patch_data = { :custom_fields => { :purdue_zone => _purdue_zone } }
+          _zone_patch_data = { :custom_fields => { :purdue_zone => _zone_value } }
           if (_zone_patch_response = _nb.patch("#{_autopopulate_manuf&.fetch(:vm, false) ? 'virtualization/virtual-machines' : 'dcim/devices'}/#{_autopopulate_device[:id]}/", _zone_patch_data.to_json, @nb_headers).body) &&
              _zone_patch_response.is_a?(Hash) &&
              _zone_patch_response.has_key?(:id)
           then
             # reflect the value in this event's enrichment result as well
-            _lookup_result[:purdue_zone] = [ _purdue_zone ] if (@lookup_type == :ip_device) && _lookup_result.is_a?(Hash)
+            _lookup_result[:purdue_zone] = [ _zone_value ] if (@lookup_type == :ip_device) && _lookup_result.is_a?(Hash)
           elsif @debug
-            puts('netbox_lookup (%{name} @ %{site}): _zone_patch_response: %{result}' % { name: ip_key, site: site_id, result: JSON.generate(_zone_patch_response) })
+            # NetBox rejects an invalid custom field value with a 400 whose body carries no
+            #   :id, so this branch -- not the rescue -- is where a bad value surfaces
+            #   unless Faraday's raise_error middleware is in the stack
+            puts('netbox_lookup purdue_zone patch (%{name} @ %{site}): _zone_patch_response: %{result}' % { name: ip_key, site: site_id, result: JSON.generate(_zone_patch_response) })
           end
         rescue Faraday::Error => e
           puts "netbox_lookup purdue_zone patch (#{ip_key}, #{site_id}): #{e.message}" if @debug
@@ -1902,7 +1952,8 @@ def netbox_lookup(
       end
 
       # :cidr was only needed for most-specific-prefix selection above; drop it so
-      #   the ip_prefix enrichment output shape is unchanged
+      #   the ip_prefix enrichment output shape is unchanged. This MUST stay below both
+      #   max_by comparisons (see the note in the purdue_zone block above).
       _prefixes.each { |p| p.delete(:cidr) if p.is_a?(Hash) } if _prefixes.is_a?(Array)
 
       if (_prefixes.nil? || _prefixes.empty?) && @autopopulate_create_prefix

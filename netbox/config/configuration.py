@@ -77,13 +77,20 @@ DATABASES = {
                                                                                            # PostgreSQL password
         'HOST': environ.get('POSTGRES_HOST', environ.get('DB_HOST', 'postgres')),          # Database server
         'PORT': environ.get('PGPORT', environ.get('DB_PORT', '')),                         # Database port (leave blank for default)
-        # Database connection SSLMODE (explicit NetBox override takes precedence over libpq).
-        'OPTIONS': {'sslmode': environ.get('DB_SSLMODE', environ.get('PGSSLMODE', 'prefer'))},
-        'CONN_MAX_AGE': _environ_get_and_map('DB_CONN_MAX_AGE', '300', _AS_INT),           # Max database connection age
+        'OPTIONS': {
+            # Database connection SSLMODE (explicit NetBox override takes precedence over libpq).
+            'sslmode': environ.get('DB_SSLMODE', environ.get('PGSSLMODE', 'prefer')),
+            'pool': _environ_get_and_map('DB_POOL', 'True', _AS_BOOL),
+        },
+        'CONN_MAX_AGE': _environ_get_and_map('DB_CONN_MAX_AGE', '0', _AS_INT),           # Max database connection age
         'DISABLE_SERVER_SIDE_CURSORS': _environ_get_and_map('DB_DISABLE_SERVER_SIDE_CURSORS', 'False', _AS_BOOL),
                                                         # Disable the use of server-side cursors transaction pooling
     }
 }
+
+if DATABASES['default']['OPTIONS']['pool'] and DATABASES['default']['CONN_MAX_AGE'] != 0:
+    print('⚠️ DB_POOL is enabled, forcing DB_CONN_MAX_AGE to 0.')
+    DATABASES['default']['CONN_MAX_AGE'] = 0
 
 # Redis database settings. Redis is used for caching and for queuing background tasks such as webhook events. A separate
 # configuration exists for each. Full connection details are required in both sections, and it is strongly recommended
@@ -171,6 +178,10 @@ BASE_PATH = 'netbox/'
 # Maximum number of days to retain logged changes. Set to 0 to retain changes indefinitely. (Default: 90)
 if 'CHANGELOG_RETENTION' in environ:
     CHANGELOG_RETENTION = _environ_get_and_map('CHANGELOG_RETENTION', None, _AS_INT)
+
+# When pruning retain each non-deleted object's original create change record and its most recent update change record. (Default: False)
+if 'CHANGELOG_RETAIN_CREATE_LAST_UPDATE' in environ:
+    CHANGELOG_RETAIN_CREATE_LAST_UPDATE = _environ_get_and_map('CHANGELOG_RETAIN_CREATE_LAST_UPDATE', 'False', _AS_BOOL)
 
 # Maximum number of days to retain job results (scripts and reports). Set to 0 to retain job results in the database indefinitely. (Default: 90)
 if 'JOB_RETENTION' in environ:

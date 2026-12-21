@@ -1,4 +1,4 @@
-FROM netboxcommunity/netbox:v4.6.10
+FROM netboxcommunity/netbox:v4.7.7
 
 # Copyright (c) 2027 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"
@@ -25,8 +25,8 @@ ENV PGROUP="ubuntu"
 ENV PUSER_PRIV_DROP=true
 USER root
 
-ENV NETBOX_INITIALIZERS_VERSION="v4.6.2"
-ENV NETBOX_TOPOLOGY_VERSION="4.5.1"
+ENV NETBOX_INITIALIZERS_VERSION="v4.7.0"
+ENV NETBOX_TOPOLOGY_VERSION="5.0.3"
 ENV NETBOX_HEALTHCHECK_VERSION="0.4.0"
 
 ENV YQ_VERSION="4.55.1"
@@ -37,11 +37,11 @@ ENV JQ_URL="https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-l
 
 # Keep the device type importer and library fixed and verify each archive before extracting it;
 #   update each commit and SHA-256 together
-ENV NETBOX_DEVICETYPE_LIBRARY_IMPORT_COMMIT="0c065bd718b08a7714aea7b28833caae1e064b25"
-ENV NETBOX_DEVICETYPE_LIBRARY_IMPORT_SHA256="739039581d0e1366e21e4904b7ef839b0f89e712353f996dec3ee5fe9d4952c3"
+ENV NETBOX_DEVICETYPE_LIBRARY_IMPORT_COMMIT="bb5902d72d52ad5f3a9e711822e753836a31a2c3"
+ENV NETBOX_DEVICETYPE_LIBRARY_IMPORT_SHA256="202b52ceb8b89a24756d0d04a4d3d0269b0e6acf4610cacdd88211201c9a14bb"
 ENV NETBOX_DEVICETYPE_LIBRARY_IMPORT_URL="https://codeload.github.com/mmguero-dev/Device-Type-Library-Import/tar.gz/${NETBOX_DEVICETYPE_LIBRARY_IMPORT_COMMIT}"
-ENV NETBOX_DEVICETYPE_LIBRARY_COMMIT="9172c65e220ede300dbbbf1fedaf168e9f73b9fe"
-ENV NETBOX_DEVICETYPE_LIBRARY_SHA256="bda86147b9170d2bf1a502633f05fb990df896322063074f1a1b14057183107e"
+ENV NETBOX_DEVICETYPE_LIBRARY_COMMIT="f9e0a244781a798e73db40fd8084c80ec355c387"
+ENV NETBOX_DEVICETYPE_LIBRARY_SHA256="ac6fac51a7c3ce49595d88d714bb0d7f068435265c0817ef84d1828c1e4ef594"
 ENV NETBOX_DEVICETYPE_LIBRARY_URL="https://codeload.github.com/netbox-community/devicetype-library/tar.gz/${NETBOX_DEVICETYPE_LIBRARY_COMMIT}"
 
 # pip for NetBox's venv, installed from its PyPI wheel (verified against binaries.sha256)

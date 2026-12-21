@@ -1898,6 +1898,7 @@ LOG_IGNORE_REGEX = re.compile(
   | scheduling\s+job\s*id.+opendistro-ism
   | Some\s+characters\s+could\s+not\s+be\s+decoded
   | SSL/TLS\s+verifications\s+disabled
+  | Successfully\s+completed\s+handle
   | Successfully\s+handled\s+GET\s+request\s+for\s+'/'
   | Table\s+_SummaryInformation\s+not\s+found
   | Test\s+run\s+complete.*:failed=>0,\s*:errored=>0\b
@@ -1911,6 +1912,7 @@ LOG_IGNORE_REGEX = re.compile(
   | Warning:\s+app-layer-
   | Warning:\s+Directory\s+has\s+a\s+target
   | WARNING:\s+This\s+is\s+a\s+development\s+server
+  | Worker\s+\w{32}:\s+(default|job)
   | you\s+may\s+need\s+to\s+run\s+securityadmin
 )
 """,
