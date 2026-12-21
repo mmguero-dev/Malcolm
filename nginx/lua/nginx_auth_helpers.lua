@@ -29,12 +29,17 @@ local path_role_envs = {
     --   of these patterns is reachable by a user who does not hold
     --   ROLE_ARKIME_PCAP_ACCESS.
     --
-    -- As Arkime applies no PCAP permission check of its own in this deployment:
-    --   header-authenticated users are auto-created with hidePcap=false and
-    --   disablePcapDownload=false (arkime/etc/config.ini [user-auto-create]) and
-    --   the role:pcap_access mapping in arkime/scripts/docker_entrypoint.sh is
-    --   commented out. These patterns are therefore the only gate in front of
-    --   PCAP, and a route missing from them is an authorization bypass.
+    -- Malcolm roles are mapped to Arkime user-defined roles, so Arkime now
+    --   enforces PCAP access too: arkime/scripts/docker_entrypoint.sh builds
+    --   [user-role-mappings] assigning role:no_pcap (which carries hidePcap and
+    --   disablePcapDownload) to anyone holding neither ROLE_ARKIME_PCAP_ACCESS
+    --   nor ROLE_ARKIME_ADMIN, and comments the per-user permission defaults out
+    --   of [user-auto-create] so the roles are the only thing setting them.
+    --   These URL patterns are an independent second layer: they gate on the
+    --   request path before proxying, whatever state a user's Arkime record is
+    --   in, and they are the only gate when a user record or role record is
+    --   missing or has been edited in Arkime directly. Neither layer is
+    --   redundant, so don't drop one because the other covers it.
     --
     -- The routes are taken from the session API in Arkime's viewer/viewer.js.
     --   Several do not contain a "session" segment at all: the legacy forms are

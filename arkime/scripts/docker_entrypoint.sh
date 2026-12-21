@@ -231,9 +231,11 @@ if [[ ! -f "${ARKIME_CONFIG_FILE}" ]] && [[ -r "${ARKIME_DIR}"/etc/config.orig.i
       [[ -n "$ROLE_ARKIME_READ_WRITE_ACCESS" ]]  && \
         echo "role:read_write_access=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_READ_WRITE_ACCESS')" >> "${RBAC_FILE}"
       if [[ -n "$ROLE_ARKIME_PCAP_ACCESS" ]]; then
-        [[ -n "$ROLE_ARKIME_ADMIN" ]] && \
-          echo "role:no_pcap=!(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).some(r => r === '$ROLE_ARKIME_PCAP_ACCESS' || r === '$ROLE_ARKIME_ADMIN')" >> "${RBAC_FILE}" \
-          || echo "role:no_pcap=!(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).some(r => r === '$ROLE_ARKIME_PCAP_ACCESS')" >> "${RBAC_FILE}"
+        if [[ -n "$ROLE_ARKIME_ADMIN" ]]; then
+          echo "role:no_pcap=!(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).some(r => r === '$ROLE_ARKIME_PCAP_ACCESS' || r === '$ROLE_ARKIME_ADMIN')" >> "${RBAC_FILE}"
+        else
+          echo "role:no_pcap=!(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).some(r => r === '$ROLE_ARKIME_PCAP_ACCESS')" >> "${RBAC_FILE}"
+        fi
       fi
       [[ -n "$ROLE_ARKIME_HUNT_ACCESS" ]]  && \
         echo "role:hunt_access=(vals['x-forwarded-roles'] || '').split(',').map(s => s.trim()).includes('$ROLE_ARKIME_HUNT_ACCESS')" >> "${RBAC_FILE}"
