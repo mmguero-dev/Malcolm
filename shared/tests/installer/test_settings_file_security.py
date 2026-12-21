@@ -83,6 +83,9 @@ def test_item_scopes():
     auth_keys = ('authMode', 'authAdminUsername', 'authArkimePasswordSecret', 'netboxToken', 'opensearchPrimaryPassword')
     for key in auth_keys:
         assert item_in_scope(key, SettingsScope.AUTH) and not item_in_scope(key, SettingsScope.CONFIG), key
+    # fileCarveHttpServeEncryptKey is in config scope on purpose: it only wraps extracted-file downloads
+    #   (and ships as the public string "infected"), so it isn't an authentication secret. Exports are
+    #   owner-only whatever their scope, see test_exports_are_owner_only
     for key in ('netboxMode', 'pcapNodeName', 'fileCarveHttpServeEncryptKey'):
         assert item_in_scope(key, SettingsScope.CONFIG) and not item_in_scope(key, SettingsScope.AUTH), key
     assert item_in_scope('authMode', SettingsScope.ALL) and item_in_scope('netboxMode', SettingsScope.ALL)
@@ -182,6 +185,63 @@ def test_config_scope_export(malcolm_dir, tmp_path):
     assert 'keycloak.env' not in data['raw'] or 'client-secret' not in _raw_text(data, 'keycloak.env')
     assert 'auth.env' not in data['raw']
     assert _assigns(_raw_text(data, 'nginx.env'), 'NGINX_SSL')
+    assert _mode(tmp_path / 'config.json') == 0o600
+
+
+posix_only = pytest.mark.skipif(os.name == 'nt', reason='POSIX file modes')
+
+
+@pytest.fixture
+def umask_022():
+    previous = os.umask(0o022)
+    yield
+    os.umask(previous)
+
+
+@posix_only
+@pytest.mark.parametrize('file_format', ['json', 'yaml'])
+@pytest.mark.parametrize('scope', list(SettingsScope), ids=lambda scope: scope.value)
+def test_exports_are_owner_only(tmp_path, umask_022, scope, file_format):
+    # an unencrypted export is owner-only whatever its scope or format, not just when it holds authentication
+    if file_format == 'yaml':
+        pytest.importorskip('ruamel.yaml')
+    path = tmp_path / f'{scope.value}.{file_format}'
+    _save(MalcolmConfig(), path, scope=scope)
+    assert path.stat().st_size > 0
+    assert _mode(path) == 0o600
+
+
+@posix_only
+@pytest.mark.parametrize('existing', [False, True], ids=['new file', 'existing file'])
+def test_export_is_owner_only_before_anything_is_written(tmp_path, umask_022, existing):
+    # the file is restricted when it's created, or before an existing one is truncated, and not after the fact
+    path = tmp_path / 'settings.json'
+    if existing:
+        path.write_text('previous contents')
+        os.chmod(path, 0o666)
+    modes = []
+    real_dump = json.dump
+
+    def spy(obj, fp, *args, **kwargs):
+        modes.append(_mode(fp.name))
+        return real_dump(obj, fp, *args, **kwargs)
+
+    with mock.patch.object(settings_file_handler.json, 'dump', spy):
+        _save(MalcolmConfig(), path, scope=SettingsScope.CONFIG)
+    assert modes == [0o600]
+    assert _mode(path) == 0o600
+    assert 'previous contents' not in path.read_text()
+
+
+@posix_only
+def test_config_scope_export_of_a_changed_download_password_is_owner_only(tmp_path, umask_022):
+    secret = 'changed-download-password'
+    cfg = MalcolmConfig()
+    cfg.set_value('fileCarveHttpServeEncryptKey', secret)
+    _save(cfg, tmp_path / 'config.json', scope=SettingsScope.CONFIG)
+    data = json.loads((tmp_path / 'config.json').read_text())
+    assert data['configuration']['fileCarveHttpServeEncryptKey'] == secret
+    assert _mode(tmp_path / 'config.json') == 0o600
 
 
 def test_unencrypted_export_warns_and_never_has_identity(malcolm_dir, tmp_path):

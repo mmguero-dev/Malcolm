@@ -47,6 +47,25 @@ from enum import Enum, Flag
 
 CONFIG_FILE_VERSION = get_malcolm_version()
 
+# mode of every settings file the installer exports (owner read/write only)
+SETTINGS_FILE_MODE = 0o600
+
+
+def _make_private_file(path: Path) -> None:
+    """Create path if needed, and restrict it to its owner, before anything is written to it.
+
+    An existing file is restricted before it's truncated, so its old contents are never exposed under
+    a wider mode. The writers that follow open the file with "w", which keeps the mode set here.
+    Windows has no POSIX modes, so the mode is only applied elsewhere.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, SETTINGS_FILE_MODE)
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, SETTINGS_FILE_MODE)
+    finally:
+        os.close(fd)
+
+
 # Version of the settings file layout itself (independent of the Malcolm version that wrote it).
 #   1: (no "format_version" in metadata) original layout
 #   2: blank values of items that accept blanks are written as "" instead of as the item's default
@@ -241,6 +260,10 @@ class SettingsFileHandler:
         try:
             settings_path.parent.mkdir(parents=True, exist_ok=True)
 
+            # every export is owner-only from the moment it exists, whatever its scope: even a
+            #   config-scope file can hold values that shouldn't be readable by other local users
+            _make_private_file(settings_path)
+
             if file_format == "yaml":
                 DumpYaml(settings_data, settings_path)
 
@@ -249,8 +272,6 @@ class SettingsFileHandler:
                 with open(settings_path, "w") as f:
                     json.dump(settings_data, f, indent=2, sort_keys=True)
 
-            if result["encrypted"] or scope.includes_auth:
-                os.chmod(settings_path, 0o600)
             InstallerLogger.debug(f"Settings saved to {settings_file_path} {config_only=} {scope=} {result=}")
         except Exception as e:
             raise FileOperationError(f"Failed to write settings file {settings_file_path}: {e}")
