@@ -1156,9 +1156,22 @@ def ChownRecursive(path, uid, gid):
 
 ###################################################################################################
 # recursively delete a directory tree while excluding specific files based on glob-style patterns
+#
+# A symlink passed as path is removed rather than followed: starting os.walk() at a link
+#   would enumerate and delete the contents of its target, which may lie outside the tree
+#   the caller intends to clear. os.walk()'s followlinks=False default already prevents
+#   descent into links encountered during the walk, but does not protect the root.
 def rmtree_except(path, exclude_patterns=None, ignore_errors=False):
     if exclude_patterns is None:
         exclude_patterns = []
+
+    if os.path.islink(path):
+        try:
+            os.unlink(path)
+        except Exception:
+            if not ignore_errors:
+                raise
+        return
 
     for root, dirs, files in os.walk(path, topdown=False):
         for name in files:
@@ -1191,15 +1204,21 @@ def rmtree_except(path, exclude_patterns=None, ignore_errors=False):
 
 ###################################################################################################
 # recursively remove empty subfolders
+#
+# Unlike rmtree_except this recurses itself rather than using os.walk(), so it has no
+#   followlinks=False to inherit: both the root check and the per-child check below must
+#   exclude symlinks explicitly, or a link anywhere beneath path would be followed and
+#   empty directories removed from its target. Callers pass "." for some bind roots,
+#   which would otherwise apply that to an entire mounted tree.
 def RemoveEmptyFolders(path, removeRoot=True):
-    if not os.path.isdir(path):
+    if os.path.islink(path) or not os.path.isdir(path):
         return
 
     files = os.listdir(path)
     if len(files):
         for f in files:
             fullpath = os.path.join(path, f)
-            if os.path.isdir(fullpath):
+            if os.path.isdir(fullpath) and not os.path.islink(fullpath):
                 RemoveEmptyFolders(fullpath)
 
     files = os.listdir(path)
@@ -1226,6 +1245,26 @@ def remove_suffix(text, suffix):
         return text[: len(text) - len(suffix)]
     else:
         return text
+
+
+###################################################################################################
+# return True if path is a real directory (not a symlink) contained within base_path
+#
+# Used before privileged deletion to confirm a path assembled from a base directory and a
+#   relative name still refers to a directory inside that base, rather than to a symlink
+#   planted by whoever can write there. Returning False for a link is deliberate: callers
+#   decide whether to remove it, and must not follow it.
+def real_dir_within(base_path, path):
+    try:
+        if os.path.islink(path) or not os.path.isdir(path):
+            return False
+        base_real = os.path.realpath(base_path)
+        path_real = os.path.realpath(path)
+        if path_real == base_real:
+            return True
+        return os.path.commonpath([base_real, path_real]) == base_real
+    except Exception:
+        return False
 
 
 ###################################################################################################

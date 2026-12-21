@@ -101,6 +101,7 @@ from malcolm_utils import (
     LoadStrIfJson,
     log_level_is_debug,
     pushd,
+    real_dir_within,
     RemoveEmptyFolders,
     rmtree_except,
     run_process,
@@ -894,6 +895,56 @@ def logs():
 
 
 ###################################################################################################
+# Decide whether a path assembled from a wipe bind mount and a relative directory name may be
+#   deleted, removing a planted symlink instead of following it.
+#
+# The directories named in boundPathsToWipe are created on demand by the services that use them,
+#   so one may legitimately be absent. Anyone who can write to the bind-mounted tree (for the
+#   upload directory, that includes an SFTP uploader) can also unlink one and leave a symlink
+#   under the same name. Deletion here runs with the privileges of whoever invoked this script,
+#   so following such a link would destroy unrelated files on the host.
+#
+# Every component below basePath is checked, not just the final one: a relative_dirs entry can
+#   name a nested path such as "tmp/spool", where the leaf is a real directory reached through a
+#   planted parent link. Checking only the leaf would protect the target but leave the parent
+#   link in place to be followed again on the next wipe.
+#
+# A link is unlinked and logged rather than treated as a hard error: an operator running a wipe
+#   wants it to complete, and aborting would let a planted link deny every subsequent wipe. The
+#   link is removed so a stale one does not survive from one wipe to the next.
+def WipePathRejectingLink(basePath, path):
+    relPath = os.path.relpath(path, basePath)
+    if relPath.startswith(os.pardir):
+        logging.warning(f'Refusing to delete "{path}", which is not under "{basePath}"')
+        return False
+
+    # check each component from basePath down to path, so a planted parent is caught and removed
+    partial = basePath
+    for component in [c for c in relPath.split(os.sep) if c not in ('', os.curdir)]:
+        partial = os.path.join(partial, component)
+        if os.path.islink(partial):
+            logging.warning(
+                f'Refusing to delete through "{partial}", which is a symbolic link rather than a '
+                'directory, and removing the link. An entry of this kind here is not created by '
+                'Malcolm and may indicate an attempt to redirect deletion outside of this directory.'
+            )
+            try:
+                os.unlink(partial)
+            except Exception as e:
+                logging.warning(f'Could not remove "{partial}": {e}')
+            return False
+
+    if not os.path.isdir(path):
+        return False
+
+    if not real_dir_within(basePath, path):
+        logging.warning(f'Refusing to delete "{path}", which does not resolve inside "{basePath}"')
+        return False
+
+    return True
+
+
+###################################################################################################
 def stop(wipe=False):
     global args
     global dockerBin
@@ -986,7 +1037,7 @@ def stop(wipe=False):
                     boundPath.target,
                     GetMalcolmPath(),
                 )
-                if localPath and os.path.isdir(localPath):
+                if localPath and os.path.isdir(localPath) and not os.path.islink(localPath):
                     # delete files
                     if boundPath.files:
                         logging.info(f'Walking "{localPath}" for file deletion')
@@ -1004,14 +1055,21 @@ def stop(wipe=False):
                     if boundPath.relative_dirs:
                         for relDir in get_iterable(boundPath.relative_dirs):
                             tmpPath = os.path.join(localPath, relDir)
-                            if os.path.isdir(tmpPath):
+                            # These directories are created on demand by the services that use
+                            #   them, so an entry here may be absent, and anyone able to write
+                            #   to the bind-mounted tree can leave a symlink in place of one.
+                            #   Deleting through such a link would destroy files elsewhere on
+                            #   the host with the privileges of whoever ran this script, so a
+                            #   link is removed rather than followed and the path is confirmed
+                            #   to still resolve inside the bind mount.
+                            if WipePathRejectingLink(localPath, tmpPath):
                                 logging.info(f'Performing rmtree_except on "{tmpPath}"')
                                 rmtree_except(tmpPath, exclude_patterns=['.gitignore'], ignore_errors=True)
                     # cleanup empty directories
                     if boundPath.clean_empty_dirs:
                         for cleanDir in get_iterable(boundPath.clean_empty_dirs):
                             tmpPath = os.path.join(localPath, cleanDir)
-                            if os.path.isdir(tmpPath):
+                            if WipePathRejectingLink(localPath, tmpPath):
                                 logging.info(f'Performing RemoveEmptyFolders on "{tmpPath}"')
                                 RemoveEmptyFolders(tmpPath, removeRoot=False)
 
