@@ -3,19 +3,21 @@
 -- test_arkime_pcap_rbac.lua -- regression tests for the Arkime PCAP entries in
 -- path_role_envs
 --
--- Arkime serves packet bytes and reconstructed session payload under several
--- different path shapes. check_rbac() grants any path that matches no rule, and
--- the general ^/(arkime|iddash2ark) rule admits every Arkime role, so a payload
--- route that no PCAP pattern matches is reachable by a user who does not hold
--- ROLE_ARKIME_PCAP_ACCESS. Arkime applies no PCAP permission check of its own in
--- this deployment (users are auto-created with hidePcap=false and
--- disablePcapDownload=false, and the role:pcap_access mapping is commented out
--- in arkime/scripts/docker_entrypoint.sh), so these patterns are the only gate.
+-- Malcolm enforces Arkime PCAP access purely by URI path in nginx: Arkime's own
+-- role:pcap_access mapping is commented out in arkime/scripts/docker_entrypoint.sh
+-- and users are auto-created with hidePcap=false and disablePcapDownload=false.
+-- check_rbac() grants any path that matches no rule, and the general /arkime
+-- entry admits every Arkime role, so every viewer route returning packet data
+-- has to land on one of the PCAP entries instead. The routes below are taken
+-- from the session API section of Arkime's viewer/viewer.js.
 --
--- This checks that every route returning packet or payload bytes resolves to the
--- PCAP role set, that session metadata routes stay reachable for the read-access
--- roles they exist for, and that the Arkime routes with their own rules are not
--- captured by the PCAP patterns.
+-- This drives check_rbac() end to end with ROLE_BASED_ACCESS enabled and the
+-- role names from config/auth-common.env.example:
+--   * a user with only arkime_pcap_access is allowed on every PCAP route
+--   * a user with only arkime_read_access (or read/write, hunt, wise) is
+--     denied on every PCAP route
+--   * a user with only arkime_read_access is still allowed on ordinary Arkime
+--     pages and APIs, including session metadata
 --
 -- Usage (from nginx/lua/):
 --   lua test_arkime_pcap_rbac.lua
@@ -35,9 +37,9 @@ if not rex then
 end
 
 -- ---------------------------------------------------------------------------
--- Stubs: minimum ngx surface needed to load nginx_auth_helpers.lua without
--- nginx/OpenResty present. ngx.re.find is backed by PCRE so the patterns in
--- path_role_envs behave as they do in OpenResty.
+-- Stubs: minimum ngx surface needed to load nginx_auth_helpers.lua and run
+-- init() and check_rbac() without nginx/OpenResty present. ngx.re is backed by
+-- PCRE so the patterns in path_role_envs behave as they do in OpenResty.
 -- ---------------------------------------------------------------------------
 ngx = {
     unescape_uri = function(s)
@@ -46,7 +48,12 @@ ngx = {
         end))
     end,
     re   = {
-        match = function() return nil end,
+        match = function(subject, pattern, opts)
+            if subject == nil then return nil end
+            local cf = (opts and opts:find("i")) and "i" or nil
+            local m = rex.match(subject, pattern, 1, cf)
+            return m and { m } or nil
+        end,
         find  = function(subject, pattern) return rex.find(subject, pattern) end,
     },
     log  = function() end,
@@ -80,30 +87,33 @@ if not ok then
     os.exit(1)
 end
 
-local normalize = helpers._normalize_uri_for_rbac
-local path_role_envs = helpers._path_role_envs
-if not normalize or not path_role_envs then
-    io.stderr:write("ERROR: _normalize_uri_for_rbac and _path_role_envs must be exported.\n")
+-- Environment as in config/auth-common.env.example, with RBAC turned on.
+local ENV = {
+    ROLE_BASED_ACCESS                  = "true",
+    ROLE_ADMIN                         = "admin",
+    ROLE_READ_ACCESS                   = "read_access",
+    ROLE_READ_WRITE_ACCESS             = "read_write_access",
+    ROLE_ARKIME_ADMIN                  = "arkime_admin",
+    ROLE_ARKIME_READ_ACCESS            = "arkime_read_access",
+    ROLE_ARKIME_READ_WRITE_ACCESS      = "arkime_read_write_access",
+    ROLE_ARKIME_PCAP_ACCESS            = "arkime_pcap_access",
+    ROLE_ARKIME_HUNT_ACCESS            = "arkime_hunt_access",
+    ROLE_ARKIME_WISE_READ_ACCESS       = "arkime_wise_read_access",
+    ROLE_ARKIME_WISE_READ_WRITE_ACCESS = "arkime_wise_read_write_access",
+}
+helpers.get_environment_variable = function(name) return ENV[name] end
+helpers.init()
+if not helpers.is_role_based_access_enabled() then
+    io.stderr:write("ERROR: ROLE_BASED_ACCESS did not enable RBAC in the stubbed environment\n")
     os.exit(1)
 end
 
--- ---------------------------------------------------------------------------
--- Lookup: the same first-match rule check_rbac() uses, returning the set of
--- role environment variable names allowed for a request URI, or nil when no
--- rule matches (default allow).
--- ---------------------------------------------------------------------------
-local function allowed_role_vars(raw_uri)
-    local uri = normalize(raw_uri)
-    for _, entry in ipairs(path_role_envs) do
-        if ngx.re.find(uri, entry.pattern, "jo") then
-            local set = {}
-            for _, var_name in ipairs(entry.roles) do
-                set[var_name] = true
-            end
-            return set
-        end
-    end
-    return nil
+local function rbac(uri, role)
+    ngx.var.request_uri = uri
+    return helpers.check_rbac({
+        preferred_username = "tester",
+        realm_access = { roles = { role } },
+    })
 end
 
 -- ---------------------------------------------------------------------------
@@ -111,147 +121,135 @@ end
 -- ---------------------------------------------------------------------------
 local pass, fail = 0, 0
 
-local function record(ok, label, input, detail)
-    if ok then
-        io.write(string.format("[PASS] %-46s  %s\n", label, input))
+local function expect(label, uri, role, want)
+    local got = rbac(uri, role)
+    if got == want then
+        io.write(string.format("[PASS] %-40s %-30s %s\n", label, role, uri))
         pass = pass + 1
     else
-        io.write(string.format("[FAIL] %-46s  %s\n         %s\n", label, input, detail))
+        io.write(string.format("[FAIL] %-40s %-30s %s\n         got %s, want %s\n",
+            label, role, uri, tostring(got), tostring(want)))
         fail = fail + 1
     end
 end
 
-local function set_to_string(set)
-    if not set then return "nil (default allow)" end
-    local keys = {}
-    for k, _ in pairs(set) do keys[#keys + 1] = k end
-    table.sort(keys)
-    return "{" .. table.concat(keys, ", ") .. "}"
-end
-
--- The roles that the general /arkime rule admits but the PCAP rules do not.
--- A payload route reachable by any of these is a PCAP authorization bypass.
+-- The roles the general /arkime entry admits but the PCAP entries do not. A
+-- payload route reachable by any of these is an authorization bypass.
 local NON_PCAP_ARKIME_ROLES = {
-    "ROLE_ARKIME_READ_ACCESS",
-    "ROLE_ARKIME_READ_WRITE_ACCESS",
-    "ROLE_ARKIME_HUNT_ACCESS",
-    "ROLE_ARKIME_WISE_READ_ACCESS",
-    "ROLE_ARKIME_WISE_READ_WRITE_ACCESS",
+    "arkime_read_access",
+    "arkime_read_write_access",
+    "arkime_hunt_access",
+    "arkime_wise_read_access",
+    "arkime_wise_read_write_access",
 }
 
--- The URI must match a rule, and must not admit any role that lacks PCAP access.
-local function gated_on_pcap(label, uri)
-    local set = allowed_role_vars(uri)
-    if not set then
-        return record(false, label, uri, "no rule matched (default allow)")
+local function pcap_only(label, uri)
+    expect(label, uri, "arkime_pcap_access", ngx.HTTP_OK)
+    for _, role in ipairs(NON_PCAP_ARKIME_ROLES) do
+        expect(label, uri, role, ngx.HTTP_FORBIDDEN)
     end
-    if not set["ROLE_ARKIME_PCAP_ACCESS"] then
-        return record(false, label, uri,
-            "matched a rule without ROLE_ARKIME_PCAP_ACCESS: " .. set_to_string(set))
-    end
-    local leaked = {}
-    for _, r in ipairs(NON_PCAP_ARKIME_ROLES) do
-        if set[r] then leaked[#leaked + 1] = r end
-    end
-    record(#leaked == 0, label, uri,
-        "reachable without the PCAP role by: " .. table.concat(leaked, ", "))
 end
 
--- The URI must resolve to the same role set as a reference URI.
-local function same_roles_as(label, uri, reference_uri)
-    local got = allowed_role_vars(uri)
-    local want = allowed_role_vars(reference_uri)
-    local same = got ~= nil and want ~= nil
-    if same then
-        for k, _ in pairs(got) do if not want[k] then same = false end end
-        for k, _ in pairs(want) do if not got[k] then same = false end end
-    end
-    record(same, label, uri,
-        "got " .. set_to_string(got) .. ", want " .. set_to_string(want))
+local function read_ok(label, uri)
+    expect(label, uri, "arkime_read_access", ngx.HTTP_OK)
 end
 
 -- ---------------------------------------------------------------------------
 -- Test cases
 -- ---------------------------------------------------------------------------
 
--- Routes returning packet bytes or reconstructed payload. GHSA-wr4f-gf24-5cvj:
--- only the first three of these were covered, and the rest fell through to the
--- general /arkime rule.
-print("=== multi-session export (covered before the fix) ===")
-gated_on_pcap("sessions.pcap",                 "/arkime/api/sessions.pcap")
-gated_on_pcap("sessions/pcap",                 "/arkime/api/sessions/pcap")
-gated_on_pcap("sessions.pcap with query",      "/arkime/api/sessions.pcap?date=-1&ids=abc")
-gated_on_pcap("session/<node>/<id>/packets",   "/arkime/api/session/node1/3@261219-ABC/packets")
+print("=== routes that were already gated ===")
+pcap_only("session packets",          "/arkime/api/session/malcolm/260101-abcDEF/packets?base=hex")
+pcap_only("sessions.pcap",            "/arkime/api/sessions.pcap?date=1&expression=ip.src%3D%3D10.0.0.1")
+pcap_only("sessions/pcap",            "/arkime/api/sessions/pcap")
 
-print("")
-print("=== per-session PCAP, extension form ===")
-gated_on_pcap("<node>/<id>.pcap",              "/arkime/api/session/node1/3@261219-ABC.pcap")
-gated_on_pcap("<node>/<id>.pcapng",            "/arkime/api/session/node1/3@261219-ABC.pcapng")
-gated_on_pcap("<node>/<id>.pcap with query",   "/arkime/api/session/node1/3@261219-ABC.pcap?base=natural")
+print()
+print("=== multi-session export ===")
+pcap_only("sessions pcapng",          "/arkime/api/sessions.pcapng")
+pcap_only("sessions/pcapng",          "/arkime/api/sessions/pcapng")
+pcap_only("legacy sessions.pcap",     "/arkime/sessions.pcap/export.pcap")
+pcap_only("legacy sessions.pcapng",   "/arkime/sessions.pcapng")
+pcap_only("unanchored sessions.pcap", "/arkime/foo/sessions.pcap")
 
-print("")
-print("=== per-session PCAP, segment form ===")
-gated_on_pcap("<node>/<id>/pcap",              "/arkime/api/session/node1/3@261219-ABC/pcap")
+print()
+print("=== single session pcap/pcapng from node ===")
+pcap_only("node pcap",                "/arkime/api/session/malcolm/260101-abcDEF.pcap")
+pcap_only("node pcap slash",          "/arkime/api/session/malcolm/260101-abcDEF/pcap")
+pcap_only("node pcap suffix",         "/arkime/api/session/malcolm/260101-abcDEF.pcap.pcap")
+pcap_only("node pcapng",              "/arkime/api/session/malcolm/260101-abcDEF.pcapng")
+pcap_only("node pcapng slash",        "/arkime/api/session/malcolm/260101-abcDEF/pcapng")
+pcap_only("entire pcap",              "/arkime/api/session/entire/malcolm/260101-abcDEF.pcap")
+pcap_only("legacy node pcap, no api", "/arkime/session/malcolm/260101-abcDEF.pcap")
+pcap_only("node pcap, upper case",    "/ARKIME/API/SESSION/malcolm/260101-abcDEF.PCAP")
 
-print("")
-print("=== reassembled payload and whole-session export ===")
-gated_on_pcap("session/raw/<node>/<id>",       "/arkime/api/session/raw/node1/3@261219-ABC")
-gated_on_pcap("session/raw with query",        "/arkime/api/session/raw/node1/3@261219-ABC?type=src")
-gated_on_pcap("session/entire/<node>/<id>",    "/arkime/api/session/entire/node1/3@261219-ABC.pcap")
+print()
+print("=== raw packets and packet images ===")
+pcap_only("raw packets",              "/arkime/api/session/raw/malcolm/260101-abcDEF?type=src")
+pcap_only("raw packets png",          "/arkime/api/session/raw/malcolm/260101-abcDEF.png?type=dst")
+pcap_only("legacy raw packets",       "/arkime/malcolm/raw/260101-abcDEF?type=src")
+pcap_only("legacy raw, encoded node", "/arkime/mal%2Fcolm/raw/260101-abcDEF")
+pcap_only("raw, doubled slashes",     "/arkime//api//session/raw/malcolm/260101-abcDEF")
+pcap_only("raw, dot segment",         "/arkime/api/./session/raw/malcolm/260101-abcDEF")
 
-print("")
-print("=== reconstructed files from session payload ===")
-gated_on_pcap("<node>/<id>/body/...",          "/arkime/api/session/node1/3@261219-ABC/body/http/1/file.bin")
-gated_on_pcap("<node>/<id>/bodyHash/<hash>",   "/arkime/api/session/node1/3@261219-ABC/bodyHash/deadbeef")
-gated_on_pcap("sessions/bodyHash/<hash>",      "/arkime/api/sessions/bodyHash/deadbeef")
+print()
+print("=== reassembled bodies and files ===")
+pcap_only("session body",             "/arkime/api/session/malcolm/260101-abcDEF/body/http/1/file.bin")
+pcap_only("session bodypng",          "/arkime/api/session/malcolm/260101-abcDEF/bodypng/http/1/file.bin")
+pcap_only("legacy body",              "/arkime/malcolm/260101-abcDEF/body/http/1/file.bin")
+pcap_only("legacy bodypng",           "/arkime/malcolm/260101-abcDEF/bodypng/http/1/file.bin")
+pcap_only("node bodyhash",            "/arkime/api/session/malcolm/260101-abcDEF/bodyhash/d41d8cd98f00b204e9800998ecf8427e")
+pcap_only("sessions bodyhash",        "/arkime/api/sessions/bodyhash/d41d8cd98f00b204e9800998ecf8427e")
+pcap_only("legacy bodyHash",          "/arkime/bodyHash/d41d8cd98f00b204e9800998ecf8427e")
 
-print("")
-print("=== legacy forms without the api/ segment ===")
-gated_on_pcap("legacy <node>/<id>.pcap",       "/arkime/session/node1/3@261219-ABC.pcap")
-gated_on_pcap("legacy session/raw",            "/arkime/session/raw/node1/3@261219-ABC")
-gated_on_pcap("legacy sessions.pcap",          "/arkime/sessions.pcap")
-gated_on_pcap("legacy session/<id>/packets",   "/arkime/session/node1/3@261219-ABC/packets")
+print()
+print("=== CyberChef session data ===")
+pcap_only("cyberchef session",        "/arkime/cyberchef/malcolm/session/260101-abcDEF?type=src")
 
-print("")
-print("=== normalization variants (see test_normalize_uri.lua) ===")
-gated_on_pcap("uppercase",                     "/ARKIME/API/SESSION/node1/3@abc.PCAP")
-gated_on_pcap("doubled slashes",               "//arkime//api//session//node1//3@abc.pcap")
-gated_on_pcap("dot segment",                   "/arkime/api/./session/node1/3@abc.pcap")
-gated_on_pcap("percent-encoded",               "/arkime/api/session/node1/3@abc%2Epcap")
-gated_on_pcap("traversal back into arkime",     "/arkime/api/hunt/../session/node1/3@abc.pcap")
+print()
+print("=== ordinary Arkime routes still admit read-only Arkime users ===")
+-- ROLE_ARKIME_READ_ACCESS exists to permit session metadata and the UI. These
+-- must not be captured by the PCAP patterns, or the fix breaks the role it is
+-- meant to protect. The names here deliberately resemble the payload routes
+-- above (sessions.csv next to sessions.pcap, cyberchef.html next to the
+-- cyberchef session route, the CyberChef module JS under /arkime/session/).
+read_ok("sessions page",              "/arkime/sessions?date=1")
+read_ok("sessions api",               "/arkime/api/sessions?date=1")
+read_ok("session json",               "/arkime/api/session/260101-abcDEF")
+read_ok("session detail",             "/arkime/api/session/malcolm/260101-abcDEF/detail")
+read_ok("sessions csv",               "/arkime/api/sessions.csv")
+read_ok("spiview",                    "/arkime/api/spiview")
+read_ok("spigraph",                   "/arkime/api/spigraph?exp=ip.src")
+read_ok("connections",                "/arkime/api/connections")
+read_ok("unique",                     "/arkime/api/unique?exp=ip.src")
+read_ok("files list",                 "/arkime/api/files")
+read_ok("decodings",                  "/arkime/api/sessions/decodings")
+read_ok("sessions summary",           "/arkime/api/sessions/summary")
+read_ok("fields",                     "/arkime/api/fields")
+read_ok("current user",               "/arkime/api/user")
+read_ok("static asset",               "/arkime/assets/app.js")
+read_ok("vue bundle",                 "/arkime/static/index.js")
+read_ok("cyberchef page",             "/arkime/cyberchef.html")
+read_ok("cyberchef module",           "/arkime/session/260101-abcDEF/modules/Regex.js")
+read_ok("arkime root",                "/arkime/")
+read_ok("dashboards pivot",           "/iddash2ark/ip.src==10.0.0.1")
 
-print("")
-print("=== session metadata stays reachable for read-access roles ===")
--- ROLE_ARKIME_READ_ACCESS exists to permit these; the PCAP patterns must not
--- capture them, or the fix would break the role it is protecting.
-local GENERAL = "/arkime/api/fields"
-same_roles_as("session list",                  "/arkime/api/sessions",                       GENERAL)
-same_roles_as("session detail",                "/arkime/api/session/node1/3@261219-ABC/detail", GENERAL)
-same_roles_as("spigraph",                      "/arkime/api/spigraph",                       GENERAL)
-same_roles_as("spiview",                       "/arkime/api/spiview",                        GENERAL)
-same_roles_as("connections",                   "/arkime/api/connections",                    GENERAL)
-same_roles_as("sessions/csv",                  "/arkime/api/sessions/csv",                   GENERAL)
-same_roles_as("arkime root",                   "/arkime/",                                   GENERAL)
-same_roles_as("cyberchef module js",           "/arkime/session/node1/3@abc/modules/Regex.js", GENERAL)
-same_roles_as("iddash2ark pivot",              "/iddash2ark/ip.src%20%3D%3D%201.2.3.4",      GENERAL)
+print()
+print("=== neighbouring gated routes keep their own roles ===")
+expect("hunt list (hunt role)",       "/arkime/api/hunts",            "arkime_hunt_access", ngx.HTTP_OK)
+expect("hunt list (read role)",       "/arkime/api/hunts",            "arkime_read_access", ngx.HTTP_FORBIDDEN)
+expect("add tags (rw role)",          "/arkime/api/sessions/addtags", "arkime_read_write_access", ngx.HTTP_OK)
+expect("add tags (pcap role)",        "/arkime/api/sessions/addtags", "arkime_pcap_access", ngx.HTTP_FORBIDDEN)
+expect("remove tags (rw role)",       "/arkime/api/sessions/removetags", "arkime_read_write_access", ngx.HTTP_OK)
+expect("esadmin (arkime admin)",      "/arkime/api/esadmin",          "arkime_admin", ngx.HTTP_OK)
+expect("esadmin (pcap role)",         "/arkime/api/esadmin",          "arkime_pcap_access", ngx.HTTP_FORBIDDEN)
+expect("delete (rw role)",            "/arkime/api/delete",           "arkime_read_write_access", ngx.HTTP_OK)
 
-print("")
-print("=== Arkime routes with their own rules keep them ===")
--- These must not be swallowed by the PCAP patterns: addtags is read-write, and
--- hunt/esadmin/delete have narrower role sets of their own.
-local function matches_rule_without_pcap(label, uri)
-    local set = allowed_role_vars(uri)
-    if not set then
-        return record(false, label, uri, "no rule matched (default allow)")
-    end
-    record(not set["ROLE_ARKIME_PCAP_ACCESS"], label, uri,
-        "unexpectedly resolved to a PCAP rule: " .. set_to_string(set))
-end
-matches_rule_without_pcap("sessions/addtags",   "/arkime/api/sessions/addtags")
-matches_rule_without_pcap("sessions/removetags", "/arkime/api/sessions/removetags")
-matches_rule_without_pcap("hunt",               "/arkime/api/hunt")
-matches_rule_without_pcap("esadmin",            "/arkime/api/esadmin")
-matches_rule_without_pcap("delete",             "/arkime/api/delete")
+print()
+print("=== generic roles reach PCAP, as the entries list them ===")
+expect("pcap (generic read role)",    "/arkime/api/session/raw/malcolm/260101-abcDEF", "read_access", ngx.HTTP_OK)
+expect("pcap (generic rw role)",      "/arkime/api/session/raw/malcolm/260101-abcDEF", "read_write_access", ngx.HTTP_OK)
+expect("pcap (arkime admin)",         "/arkime/api/sessions.pcap",    "arkime_admin", ngx.HTTP_OK)
+expect("pcap (admin)",                "/arkime/api/sessions.pcap",    "admin", ngx.HTTP_OK)
 
 -- ---------------------------------------------------------------------------
 io.write(string.format("\n%d passed, %d failed\n", pass, fail))

@@ -2,6 +2,16 @@ local _M = {}
 
 local cjson = require("cjson.safe")
 
+-- Roles permitted to retrieve packet data (PCAP, raw packets, reassembled
+--   bodies) from Arkime, shared by the Arkime PCAP entries in path_role_envs.
+local arkime_pcap_roles = {
+    "ROLE_ADMIN",
+    "ROLE_ARKIME_ADMIN",
+    "ROLE_ARKIME_PCAP_ACCESS",
+    "ROLE_READ_ACCESS",
+    "ROLE_READ_WRITE_ACCESS"
+}
+
 -- URI -> ENV VARS mapping for RBAC (ordered, specific to general)
 local path_role_envs = {
     -- Special cases (if you add deeper patterns, put them up here)
@@ -23,59 +33,44 @@ local path_role_envs = {
     --   header-authenticated users are auto-created with hidePcap=false and
     --   disablePcapDownload=false (arkime/etc/config.ini [user-auto-create]) and
     --   the role:pcap_access mapping in arkime/scripts/docker_entrypoint.sh is
-    --   commented out until those permissions are settable per role in Arkime
-    --   7.0.0. These patterns are therefore the only gate in front of PCAP.
+    --   commented out. These patterns are therefore the only gate in front of
+    --   PCAP, and a route missing from them is an authorization bypass.
     --
-    -- Arkime serves the same bytes under several path shapes, and all of them
-    --   are covered below. "api/" is optional on each, and both "session" and
-    --   "sessions" appear in Arkime's routing table:
-    --     /arkime/api/sessions.pcap                   multi-session export
-    --     /arkime/api/sessions/pcap
-    --     /arkime/api/session/<node>/<id>.pcap        per-session, extension
-    --     /arkime/api/session/<node>/<id>.pcapng
-    --     /arkime/api/session/<node>/<id>/pcap        per-session, segment
-    --     /arkime/api/session/<node>/<id>/packets
-    --     /arkime/api/session/raw/<node>/<id>         reassembled payload
-    --     /arkime/api/session/entire/<node>/<id>.pcap
-    --     /arkime/api/session/<node>/<id>/body/...    reconstructed files
-    --     /arkime/api/sessions/bodyhash/<hash>
+    -- The routes are taken from the session API in Arkime's viewer/viewer.js.
+    --   Several do not contain a "session" segment at all: the legacy forms are
+    --   node-prefixed (/<nodeName>/raw/<id>, /<nodeName>/<id>/body/...), and
+    --   /bodyHash/<hash> has neither. Others are matched by Arkime as
+    --   unanchored expressions. Anchoring on "sessions?/" therefore cannot
+    --   cover them, which is why the patterns below allow any prefix after
+    --   /arkime rather than requiring a fixed path shape.
     --
     -- Patterns match the output of normalize_uri_for_rbac(), which lowercases
     --   the path, so they are written lowercase ("bodyhash", not "bodyHash").
     --
     -- Session metadata routes (/arkime/api/sessions, .../detail, spigraph,
-    --   spiview, connections, sessions/csv) deliberately stay on the general
-    --   rule: ROLE_ARKIME_READ_ACCESS exists to permit exactly those.
+    --   spiview, connections, sessions.csv, sessions/decodings, the CyberChef
+    --   page and its module JS) deliberately stay on the general rule:
+    --   ROLE_ARKIME_READ_ACCESS exists to permit exactly those.
     --
     -- Add cases to test_arkime_pcap_rbac.lua when changing these.
-    { pattern = "^/arkime/(api/)?sessions?[./]pcap", roles = {
-        "ROLE_ADMIN",
-        "ROLE_ARKIME_ADMIN",
-        "ROLE_ARKIME_PCAP_ACCESS",
-        "ROLE_READ_ACCESS",
-        "ROLE_READ_WRITE_ACCESS"
-    }},
-    { pattern = "^/arkime/(api/)?sessions?/(raw|entire|bodyhash)(?:$|[/?])", roles = {
-        "ROLE_ADMIN",
-        "ROLE_ARKIME_ADMIN",
-        "ROLE_ARKIME_PCAP_ACCESS",
-        "ROLE_READ_ACCESS",
-        "ROLE_READ_WRITE_ACCESS"
-    }},
-    { pattern = "^/arkime/(api/)?sessions?/.+/(packets|body|bodyhash)(?:$|[/?])", roles = {
-        "ROLE_ADMIN",
-        "ROLE_ARKIME_ADMIN",
-        "ROLE_ARKIME_PCAP_ACCESS",
-        "ROLE_READ_ACCESS",
-        "ROLE_READ_WRITE_ACCESS"
-    }},
-    { pattern = "^/arkime/(api/)?sessions?/.+[./]pcap(?:ng)?(?:$|[/?])", roles = {
-        "ROLE_ADMIN",
-        "ROLE_ARKIME_ADMIN",
-        "ROLE_ARKIME_PCAP_ACCESS",
-        "ROLE_READ_ACCESS",
-        "ROLE_READ_WRITE_ACCESS"
-    }},
+    --
+    --   /api/session/<node>/<id>/packets
+    { pattern = "^/arkime/(api/)?sessions?/.+/packets(?:$|[/?])", roles = arkime_pcap_roles },
+    --   /api/sessions[./]pcap, /api/sessions[./]pcapng, /sessions.pcap*, /sessions.pcapng*
+    { pattern = "^/arkime.*/sessions?[./]pcap", roles = arkime_pcap_roles },
+    --   /api/session/<node>/<id>[/.]pcap*, /api/session/<node>/<id>[/.]pcapng,
+    --   /api/session/entire/<node>/<id>[/.]pcap
+    { pattern = "^/arkime.*/api/session/.+[/.]pcap", roles = arkime_pcap_roles },
+    --   /api/session/raw/<node>/<id>[.png], /<node>/raw/<id>,
+    --   [/api/session]/<node>/<id>/body/..., [/api/session]/<node>/<id>/bodypng/...,
+    --   /api/session/<node>/<id>/bodyhash/<hash>, /api/sessions/bodyhash/<hash>, /bodyHash/<hash>
+    { pattern = "^/arkime.*/(raw|body|bodypng|bodyhash)/", roles = arkime_pcap_roles },
+    --   /cyberchef/<node>/session/<id> (session packet data loaded into CyberChef)
+    { pattern = "^/arkime.*/cyberchef/.+/session/", roles = arkime_pcap_roles },
+    --   the same three without a trailing slash, which the pattern above requires
+    { pattern = "^/arkime/(api/)?sessions?/(raw|entire|bodyhash)(?:$|[/?])", roles = arkime_pcap_roles },
+    --   legacy per-session export without the api/ segment: /session/<node>/<id>[./]pcap[ng]
+    { pattern = "^/arkime/(api/)?sessions?/.+[./]pcap(?:ng)?(?:$|[/?])", roles = arkime_pcap_roles },
     { pattern = "^/arkime/(api/)?sessions?/(add|remove)tags", roles = {
         "ROLE_ADMIN",
         "ROLE_ARKIME_ADMIN",
